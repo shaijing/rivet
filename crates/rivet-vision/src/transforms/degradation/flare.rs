@@ -1,5 +1,5 @@
 use crate::errors::{RivetResult, invalid_argument};
-use rivet_core::{DType, Generator, HostStorageRef, Tensor};
+use rivet_core::{DType, Generator, Tensor};
 
 type FlareRoi = (f64, f64, f64, f64);
 
@@ -235,11 +235,15 @@ fn render_flare(
                 })
             }};
         }
-        match storage {
-            HostStorageRef::U8(values) => {
+        match storage.dtype() {
+            rivet_core::DType::U8 => {
+                let values = storage.as_slice::<u8>()?;
                 write_flare!(values, 1.0 / 255.0, |v: f64| (v * 255.0).round() as u8)
             }
-            HostStorageRef::F32(values) => write_flare!(values, 1.0, |v| v as f32),
+            rivet_core::DType::F32 => {
+                let pixels = storage.as_slice::<f32>()?;
+                write_flare!(pixels, 1.0, |v| v as f32)
+            }
             _ => unreachable!(),
         }
     })?)

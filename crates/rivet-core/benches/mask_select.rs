@@ -1,7 +1,6 @@
 //! Compare direct exact-size compaction with one pass into a growable Vec.
 //! Inputs are shared across candidates and excluded from the timed loop.
 use criterion::{Criterion, criterion_group, criterion_main};
-use rivet_core::HostElement;
 use rivet_core::{Device, Result, Tensor};
 use std::hint::black_box;
 use std::time::Duration;
@@ -10,9 +9,9 @@ mod support;
 fn growing(input: &Tensor, mask: &Tensor) -> Result<Tensor> {
     let mut output = Vec::new();
     input.with_host_storage(|values, layout| {
-        let data = f32::host_storage_ref_as_slice(values)?;
+        let data = values.as_slice::<f32>()?;
         mask.with_host_storage(|mask_values, mask_layout| {
-            let flags = u8::host_storage_ref_as_slice(mask_values)?;
+            let flags = mask_values.as_slice::<u8>()?;
             if let (Some((a, b)), Some((c, d))) = (
                 layout.contiguous_offsets(),
                 mask_layout.contiguous_offsets(),

@@ -12,7 +12,7 @@ mod product;
 mod scalar;
 mod structured;
 
-use rivet_host::HostElement;
+use rivet_host::BufferElement;
 mod options;
 pub use options::{MatrixSide, RankOptions, RankUpdate, TriangularOptions};
 use rivet_host::{StridedBufferRef, StridedLayoutRef as LayoutRef};
@@ -36,7 +36,7 @@ use structured::gram_into;
 use rivet_blas_sys::cblas::prelude::*;
 
 pub(crate) trait LinearFloat:
-    HostElement
+    BufferElement
     + Copy
     + Send
     + Sync

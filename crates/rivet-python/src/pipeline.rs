@@ -581,11 +581,11 @@ impl PyTransform {
         let matrix = rivet_core::Tensor::from_vec(
             matrix.into_iter().flatten().collect::<Vec<_>>(),
             [n, n],
-            &rivet_core::Device::Cpu,
+            &rivet_core::Device::Host,
         )
         .map_err(to_py_err)?;
         let n_mean = mean.len();
-        let mean = rivet_core::Tensor::from_vec(mean, [n_mean], &rivet_core::Device::Cpu)
+        let mean = rivet_core::Tensor::from_vec(mean, [n_mean], &rivet_core::Device::Host)
             .map_err(to_py_err)?;
         Ok(Self {
             inner: self.inner.clone().linear_transform(
@@ -3258,11 +3258,11 @@ impl PyImagePipeline {
         let matrix = rivet_core::Tensor::from_vec(
             matrix.into_iter().flatten().collect::<Vec<_>>(),
             [n, n],
-            &rivet_core::Device::Cpu,
+            &rivet_core::Device::Host,
         )
         .map_err(to_py_err)?;
         let n_mean = mean.len();
-        let mean = rivet_core::Tensor::from_vec(mean, [n_mean], &rivet_core::Device::Cpu)
+        let mean = rivet_core::Tensor::from_vec(mean, [n_mean], &rivet_core::Device::Host)
             .map_err(to_py_err)?;
         Ok(Self {
             inner: self.inner.clone().linear_transform(

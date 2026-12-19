@@ -102,7 +102,7 @@ fn outputs(c: &mut Criterion) {
                 .unwrap();
             inplace(op, &mut output, a, b, &x);
             let expected = allocated(op, &seed, a, b, &x);
-            let checked = output.into_tensor();
+            let checked = output.into_tensor().expect("restore tensor");
             assert_eq!(
                 checked.to_vec::<f32>().unwrap(),
                 expected.to_vec::<f32>().unwrap()

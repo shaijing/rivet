@@ -171,6 +171,7 @@ impl LoweringRegistration {
 
     pub(crate) fn compiles(self, device: crate::Device, kind: crate::OpKind) -> bool {
         match device {
+            crate::Device::Host => false,
             crate::Device::Cuda(_) => cfg!(feature = "cuda-13") && !self.shared_dtypes.is_empty(),
             crate::Device::Cpu => {
                 !self.shared_dtypes.is_empty()

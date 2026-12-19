@@ -3,7 +3,7 @@ use super::resize::InterpolationMode;
 use crate::errors::{RivetResult, invalid_argument, invalid_shape};
 use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageSample};
 use crate::transforms::logical_offset;
-use rivet_core::{DType, Generator, HostStorageRef, Tensor};
+use rivet_core::{DType, Generator, Tensor};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Point2 {
@@ -927,7 +927,7 @@ where
         )));
     }
     let values = input.with_host_storage(|storage, layout| {
-        let HostStorageRef::U8(values) = storage else {
+        let Ok(values) = storage.as_slice::<u8>() else {
             return Err(rivet_core::Error::UnexpectedDType {
                 expected: DType::U8,
                 actual: input.dtype(),

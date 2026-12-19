@@ -1,6 +1,6 @@
 use crate::errors::{RivetResult, invalid_argument};
 use crate::transforms::{contiguous_values, photometric::pca::diagonalize};
-use rivet_core::{DType, Generator, HostStorageRef, Tensor, TensorElement};
+use rivet_core::{DType, Generator, Tensor, TensorElement};
 
 type Vector = [f64; 3];
 
@@ -201,19 +201,23 @@ impl HEStainConfig {
             ));
         }
         let input = input.contiguous()?;
-        Ok(input.with_host_storage(|storage, layout| match storage {
-            HostStorageRef::U8(v) => {
-                self.write(&input, contiguous_values(v, layout)?, 255.0, rng, |v| {
-                    (255.0 * v).round() as u8
-                })
-            }
-            HostStorageRef::F32(v) => {
-                self.write(&input, contiguous_values(v, layout)?, 1.0, rng, |v| {
-                    v as f32
-                })
-            }
-            _ => unreachable!("validated HEStain dtype"),
-        })?)
+        Ok(
+            input.with_host_storage(|storage, layout| match storage.dtype() {
+                rivet_core::DType::U8 => {
+                    let v = storage.as_slice::<u8>()?;
+                    self.write(&input, contiguous_values(v, layout)?, 255.0, rng, |v| {
+                        (255.0 * v).round() as u8
+                    })
+                }
+                rivet_core::DType::F32 => {
+                    let v = storage.as_slice::<f32>()?;
+                    self.write(&input, contiguous_values(v, layout)?, 1.0, rng, |v| {
+                        v as f32
+                    })
+                }
+                _ => unreachable!("validated HEStain dtype"),
+            })?,
+        )
     }
 
     fn write<T: TensorElement + Into<f64>>(

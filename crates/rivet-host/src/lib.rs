@@ -10,7 +10,7 @@ pub use view::{BufferElement, BufferMut, BufferRef, checked_element_count};
 pub use allocator::TensorAllocator;
 pub use buffer::{AlignedBuffer, AlignedBufferBuilder, HOST_STORAGE_ALIGNMENT};
 pub use dtype::{DType, WithDType};
-pub use storage::{HostLayout, HostStorage, HostStorageMutRef, HostStorageRef};
+pub use storage::{BufferView, BufferViewMut, HostBuffer, HostLayout};
 
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -41,34 +41,30 @@ pub enum Error {
 
 mod allocation;
 mod copy;
+#[cfg(test)]
 mod element;
 mod materialize;
 mod strided;
 pub use allocation::{ones, zeros};
 pub use copy::copy_logical;
-pub use element::HostElement;
+
 pub use strided::{StridedBufferRef, StridedIndex, StridedLayoutRef};
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn assert_aligned(storage: &HostStorage) {
-        match storage {
-            HostStorage::U8(data) => assert!(data.is_aligned_to(HOST_STORAGE_ALIGNMENT)),
-            HostStorage::U32(data) => assert!(data.is_aligned_to(HOST_STORAGE_ALIGNMENT)),
-            HostStorage::I16(data) => assert!(data.is_aligned_to(HOST_STORAGE_ALIGNMENT)),
-            HostStorage::I32(data) => assert!(data.is_aligned_to(HOST_STORAGE_ALIGNMENT)),
-            HostStorage::I64(data) => assert!(data.is_aligned_to(HOST_STORAGE_ALIGNMENT)),
-            HostStorage::BF16(data) => assert!(data.is_aligned_to(HOST_STORAGE_ALIGNMENT)),
-            HostStorage::F16(data) => assert!(data.is_aligned_to(HOST_STORAGE_ALIGNMENT)),
-            HostStorage::F32(data) => assert!(data.is_aligned_to(HOST_STORAGE_ALIGNMENT)),
-            HostStorage::F64(data) => assert!(data.is_aligned_to(HOST_STORAGE_ALIGNMENT)),
-        }
+    fn assert_aligned(storage: &HostBuffer) {
+        assert!(
+            storage
+                .base_ptr()
+                .addr()
+                .is_multiple_of(HOST_STORAGE_ALIGNMENT)
+        );
     }
 
     #[test]
-    fn all_owned_host_storage_variants_are_aligned() {
+    fn all_owned_buffer_variants_are_aligned() {
         for dtype in [
             DType::U8,
             DType::U32,

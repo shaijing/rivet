@@ -1,29 +1,19 @@
 use crate::{
-    AlignedBufferBuilder, DType, Error, HostStorage, Result, StridedLayoutRef as LayoutRef,
+    AlignedBufferBuilder, DType, Error, HostBuffer, Result, StridedLayoutRef as LayoutRef,
 };
 use half::{bf16, f16};
-impl HostStorage {
+impl HostBuffer {
     pub fn try_clone<'a>(&self, layout: impl Into<LayoutRef<'a>>) -> Result<Self> {
         let layout = layout.into();
         layout.validate_for_storage(self.len())?;
-        Ok(match self {
-            Self::U8(v) => Self::U8(v.try_clone()?),
-            Self::U32(v) => Self::U32(v.try_clone()?),
-            Self::I16(v) => Self::I16(v.try_clone()?),
-            Self::I32(v) => Self::I32(v.try_clone()?),
-            Self::I64(v) => Self::I64(v.try_clone()?),
-            Self::BF16(v) => Self::BF16(v.try_clone()?),
-            Self::F16(v) => Self::F16(v.try_clone()?),
-            Self::F32(v) => Self::F32(v.try_clone()?),
-            Self::F64(v) => Self::F64(v.try_clone()?),
-        })
+        Self::from_bytes(self.view().bytes(), self.dtype())
     }
 }
 
 impl crate::HostLayout for LayoutRef<'_> {
     type Error = Error;
 
-    fn byte_offset(self, storage: &HostStorage) -> Result<usize> {
+    fn byte_offset(self, storage: &HostBuffer) -> Result<usize> {
         self.validate_for_storage(storage.len())?;
         if self.checked_elem_count()? == 0 {
             return Ok(0);
@@ -34,7 +24,7 @@ impl crate::HostLayout for LayoutRef<'_> {
     }
 
     /// Materializes a logical layout into a new contiguous storage.
-    fn materialize(self, storage: &HostStorage, dtype: DType) -> Result<HostStorage> {
+    fn materialize(self, storage: &HostBuffer, dtype: DType) -> Result<HostBuffer> {
         if dtype == storage.dtype() {
             return storage.copy_logical(self);
         }
@@ -45,7 +35,7 @@ impl crate::HostLayout for LayoutRef<'_> {
                 for index in self.strided_index() {
                     builder.write_next($convert(value_at(storage, index)?.to_f64()))?;
                 }
-                Ok(HostStorage::$variant(builder.finish()?))
+                Ok(HostBuffer::from(builder.finish()?))
             }};
         }
 
@@ -62,33 +52,62 @@ impl crate::HostLayout for LayoutRef<'_> {
         }
     }
 }
-fn value_at(storage: &HostStorage, index: usize) -> Result<HostValue> {
-    let value = match storage {
-        HostStorage::U8(data) => HostValue::U8(*data.get(index).ok_or(Error::StorageOutOfBounds)?),
-        HostStorage::U32(data) => {
-            HostValue::U32(*data.get(index).ok_or(Error::StorageOutOfBounds)?)
-        }
-        HostStorage::I16(data) => {
-            HostValue::I16(*data.get(index).ok_or(Error::StorageOutOfBounds)?)
-        }
-        HostStorage::I32(data) => {
-            HostValue::I32(*data.get(index).ok_or(Error::StorageOutOfBounds)?)
-        }
-        HostStorage::I64(data) => {
-            HostValue::I64(*data.get(index).ok_or(Error::StorageOutOfBounds)?)
-        }
-        HostStorage::BF16(data) => {
-            HostValue::BF16(*data.get(index).ok_or(Error::StorageOutOfBounds)?)
-        }
-        HostStorage::F16(data) => {
-            HostValue::F16(*data.get(index).ok_or(Error::StorageOutOfBounds)?)
-        }
-        HostStorage::F32(data) => {
-            HostValue::F32(*data.get(index).ok_or(Error::StorageOutOfBounds)?)
-        }
-        HostStorage::F64(data) => {
-            HostValue::F64(*data.get(index).ok_or(Error::StorageOutOfBounds)?)
-        }
+fn value_at(storage: &HostBuffer, index: usize) -> Result<HostValue> {
+    let value = match storage.dtype() {
+        DType::U8 => HostValue::U8(
+            *storage
+                .as_slice::<u8>()?
+                .get(index)
+                .ok_or(Error::StorageOutOfBounds)?,
+        ),
+        DType::U32 => HostValue::U32(
+            *storage
+                .as_slice::<u32>()?
+                .get(index)
+                .ok_or(Error::StorageOutOfBounds)?,
+        ),
+        DType::I16 => HostValue::I16(
+            *storage
+                .as_slice::<i16>()?
+                .get(index)
+                .ok_or(Error::StorageOutOfBounds)?,
+        ),
+        DType::I32 => HostValue::I32(
+            *storage
+                .as_slice::<i32>()?
+                .get(index)
+                .ok_or(Error::StorageOutOfBounds)?,
+        ),
+        DType::I64 => HostValue::I64(
+            *storage
+                .as_slice::<i64>()?
+                .get(index)
+                .ok_or(Error::StorageOutOfBounds)?,
+        ),
+        DType::BF16 => HostValue::BF16(
+            *storage
+                .as_slice::<half::bf16>()?
+                .get(index)
+                .ok_or(Error::StorageOutOfBounds)?,
+        ),
+        DType::F16 => HostValue::F16(
+            *storage
+                .as_slice::<half::f16>()?
+                .get(index)
+                .ok_or(Error::StorageOutOfBounds)?,
+        ),
+        DType::F32 => HostValue::F32(
+            *storage
+                .as_slice::<f32>()?
+                .get(index)
+                .ok_or(Error::StorageOutOfBounds)?,
+        ),
+        DType::F64 => HostValue::F64(
+            *storage
+                .as_slice::<f64>()?
+                .get(index)
+                .ok_or(Error::StorageOutOfBounds)?,
+        ),
     };
     Ok(value)
 }

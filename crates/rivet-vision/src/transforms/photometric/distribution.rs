@@ -1,6 +1,6 @@
 use crate::errors::{RivetResult, invalid_argument};
 use crate::transforms::{ReferenceImages, contiguous_values};
-use rivet_core::{Generator, HostStorageRef, Tensor, TensorElement};
+use rivet_core::{Generator, Tensor, TensorElement};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,31 +77,33 @@ impl PixelDistributionAdaptationConfig {
         let source = statistics(input)?;
         let (gain, s0, t0) = affine(&source, target, self.mode);
         let input = input.contiguous()?;
-        Ok(input.with_host_storage(|storage, layout| match storage {
-            HostStorageRef::U8(v) => write(
-                &input,
-                contiguous_values(v, layout)?,
-                gain,
-                s0,
-                t0,
-                blend,
-                channels,
-                1.0 / 255.0,
-                |v| (v * 255.0).round() as u8,
-            ),
-            HostStorageRef::F32(v) => write(
-                &input,
-                contiguous_values(v, layout)?,
-                gain,
-                s0,
-                t0,
-                blend,
-                channels,
-                1.0,
-                |v| v as f32,
-            ),
-            _ => unreachable!(),
-        })?)
+        Ok(
+            input.with_host_storage(|storage, layout| match storage.dtype() {
+                rivet_core::DType::U8 => write(
+                    &input,
+                    contiguous_values(storage.as_slice::<u8>()?, layout)?,
+                    gain,
+                    s0,
+                    t0,
+                    blend,
+                    channels,
+                    1.0 / 255.0,
+                    |v| (v * 255.0).round() as u8,
+                ),
+                rivet_core::DType::F32 => write(
+                    &input,
+                    contiguous_values(storage.as_slice::<f32>()?, layout)?,
+                    gain,
+                    s0,
+                    t0,
+                    blend,
+                    channels,
+                    1.0,
+                    |v| v as f32,
+                ),
+                _ => unreachable!(),
+            })?,
+        )
     }
 }
 
@@ -118,18 +120,24 @@ fn channels(input: &Tensor) -> RivetResult<usize> {
 fn statistics(input: &Tensor) -> RivetResult<Statistics> {
     let channels = channels(input)?;
     let input = input.contiguous()?;
-    Ok(input.with_host_storage(|storage, layout| match storage {
-        HostStorageRef::U8(v) => Ok(measure(
-            contiguous_values(v, layout)?,
-            channels,
-            1.0 / 255.0,
-        )),
-        HostStorageRef::F32(v) => Ok(measure(contiguous_values(v, layout)?, channels, 1.0)),
-        other => Err(rivet_core::Error::UnexpectedDType {
-            expected: rivet_core::DType::F32,
-            actual: other.dtype(),
-        }),
-    })?)
+    Ok(
+        input.with_host_storage(|storage, layout| match storage.dtype() {
+            rivet_core::DType::U8 => Ok(measure(
+                contiguous_values(storage.as_slice::<u8>()?, layout)?,
+                channels,
+                1.0 / 255.0,
+            )),
+            rivet_core::DType::F32 => Ok(measure(
+                contiguous_values(storage.as_slice::<f32>()?, layout)?,
+                channels,
+                1.0,
+            )),
+            other => Err(rivet_core::Error::UnexpectedDType {
+                expected: rivet_core::DType::F32,
+                actual: other,
+            }),
+        })?,
+    )
 }
 
 fn measure<T: Copy + Into<f64>>(data: &[T], channels: usize, scale: f64) -> Statistics {

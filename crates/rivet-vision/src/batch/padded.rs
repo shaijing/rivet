@@ -55,10 +55,10 @@ pub fn pad_image_batch<T: TensorElement>(
     let labels = Tensor::from_exact_iter(
         samples.iter().map(|sample| sample.label),
         [samples.len()],
-        &Device::Cpu,
+        &Device::Host,
     )?;
     let valid_mask =
-        Tensor::from_exact_writer([samples.len(), height, width], &Device::Cpu, |out| {
+        Tensor::from_exact_writer([samples.len(), height, width], &Device::Host, |out| {
             for sample in samples {
                 let dims = sample.image.dims();
                 for _ in 0..dims[h] {

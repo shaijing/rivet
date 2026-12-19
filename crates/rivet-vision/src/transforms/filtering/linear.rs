@@ -55,12 +55,14 @@ impl LinearTransformationConfig {
                 "linear transformation matrix dimension must equal C*H*W",
             ));
         }
-        let flat = chw.reshape([1, n])?;
-        let centered = flat.sub(&self.mean_vector.broadcast_as([1, n])?)?;
+        // Whitening is a matrix computation. Stage it explicitly on XLA CPU.
+        let flat = chw.cpu()?.reshape([1, n])?;
+        let centered = flat.sub(&self.mean_vector.cpu()?.broadcast_as([1, n])?)?;
         // torchvision multiplies row vectors by the supplied matrix (no transpose).
         let output = centered
-            .matmul(&self.transformation_matrix)?
-            .reshape(shape)?;
+            .matmul(&self.transformation_matrix.cpu()?)?
+            .reshape(shape)?
+            .to_device(chw.device())?;
         let image = match axis {
             ImageAxisOrder::Hwc => output.permute(&[1, 2, 0])?.contiguous()?,
             ImageAxisOrder::Chw => output,

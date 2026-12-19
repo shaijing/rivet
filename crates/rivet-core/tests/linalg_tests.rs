@@ -1,4 +1,4 @@
-use rivet_core::{DType, Device, Error, HostStorageRef, Shape, Tensor};
+use rivet_core::{DType, Device, Error, Shape, Tensor};
 
 fn tensor(values: &[f64], shape: impl Into<Shape>, dtype: DType) -> Tensor {
     Tensor::from_vec(values.to_vec(), shape, &Device::Cpu)
@@ -211,15 +211,19 @@ fn exclusive_axpy_scale_preserve_allocation_offsets_and_ownership() {
         let x = tensor(&[3.0, 4.0], 2, dtype);
         exclusive.axpy(2.0, &x).unwrap();
         exclusive.scale(0.5).unwrap();
-        let output = exclusive.into_tensor();
+        let output = exclusive.into_tensor().expect("restore tensor");
         assert_eq!(output.storage_base_ptr(), pointer);
         assert_eq!(output.layout().expect("concrete result").start_offset(), 1);
         check(&output, &[3.5, 5.0]);
         output
             .with_host_storage(|storage, _| {
-                match storage {
-                    HostStorageRef::F32(values) => assert_eq!(values, &[99.0, 3.5, 5.0, 99.0]),
-                    HostStorageRef::F64(values) => assert_eq!(values, &[99.0, 3.5, 5.0, 99.0]),
+                match storage.dtype() {
+                    rivet_core::DType::F32 => {
+                        assert_eq!(storage.as_slice::<f32>().unwrap(), &[99.0, 3.5, 5.0, 99.0])
+                    }
+                    rivet_core::DType::F64 => {
+                        assert_eq!(storage.as_slice::<f64>().unwrap(), &[99.0, 3.5, 5.0, 99.0])
+                    }
                     _ => unreachable!(),
                 }
                 Ok(())
@@ -241,7 +245,7 @@ fn exclusive_axpy_accepts_strided_sources_and_rejects_strided_destinations() {
         .get_on_dim(1, 1)
         .unwrap();
     output.axpy(2.0, &x).unwrap();
-    check(&output.into_tensor(), &[5.0, 9.0]);
+    check(&output.into_tensor().expect("restore tensor"), &[5.0, 9.0]);
     let base = tensor(&[1.0, 2.0, 3.0, 4.0], (2, 2), DType::F64);
     let transposed = base.transpose(0, 1).unwrap();
     drop(base);
@@ -250,7 +254,10 @@ fn exclusive_axpy_accepts_strided_sources_and_rejects_strided_destinations() {
         exclusive.scale(2.0),
         Err(Error::UnsupportedLayoutForOp { op: "scale" })
     ));
-    check(&exclusive.into_tensor(), &[1.0, 3.0, 2.0, 4.0]);
+    check(
+        &exclusive.into_tensor().expect("restore tensor"),
+        &[1.0, 3.0, 2.0, 4.0],
+    );
 }
 
 #[test]
@@ -380,10 +387,10 @@ fn exclusive_zero_updates_and_invalid_inputs_are_consistent() {
             .unwrap();
         let nan = tensor(&[f64::NAN, f64::NAN], 2, dtype);
         y.axpy(0.0, &nan).unwrap();
-        check(&y.into_tensor(), &[1.0, 1.0]);
+        check(&y.into_tensor().expect("restore tensor"), &[1.0, 1.0]);
         let mut y = nan.try_into_exclusive().unwrap();
         y.scale(0.0).unwrap();
-        check(&y.into_tensor(), &[0.0, 0.0]);
+        check(&y.into_tensor().expect("restore tensor"), &[0.0, 0.0]);
         let mut y = Tensor::ones(2, dtype, &Device::Cpu)
             .unwrap()
             .try_into_exclusive()
@@ -393,7 +400,7 @@ fn exclusive_zero_updates_and_invalid_inputs_are_consistent() {
             y.axpy(1.0, &bad),
             Err(Error::ShapeMismatchBinary { .. })
         ));
-        check(&y.into_tensor(), &[1.0, 1.0]);
+        check(&y.into_tensor().expect("restore tensor"), &[1.0, 1.0]);
         let mut empty = Tensor::zeros(0, dtype, &Device::Cpu)
             .unwrap()
             .try_into_exclusive()
@@ -402,7 +409,7 @@ fn exclusive_zero_updates_and_invalid_inputs_are_consistent() {
         empty
             .axpy(1.0, &Tensor::zeros(0, dtype, &Device::Cpu).unwrap())
             .unwrap();
-        assert_eq!(empty.into_tensor().elem_count(), 0);
+        assert_eq!(empty.into_tensor().expect("restore tensor").elem_count(), 0);
     }
 }
 

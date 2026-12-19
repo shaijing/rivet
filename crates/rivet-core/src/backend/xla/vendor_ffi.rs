@@ -103,8 +103,8 @@ impl<Op: VendorOp> CudaHandler for Handler<Op> {
     }
 }
 
-type Input<'a> = (&'a crate::TensorSpec, crate::HostStorageRef<'a>);
-type Output<'a> = (&'a [usize], crate::HostStorageMutRef<'a>);
+type Input<'a> = (&'a crate::TensorSpec, crate::BufferView<'a>);
+type Output<'a> = (&'a [usize], crate::BufferViewMut<'a>);
 
 fn invalid(e: impl std::fmt::Display) -> FfiError {
     FfiError::invalid_argument(e.to_string())
@@ -198,7 +198,7 @@ fn execute(id: OpId, adapter: Adapter, frame: &FfiCallFrame<'_>) -> Result<(), F
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{HostStorageMutRef, HostStorageRef, LoweringRule, OpParams, PrimitiveId};
+    use crate::{LoweringRule, OpParams, PrimitiveId};
 
     // Exercise the optional adapter ABI without adding a production lowering.
     struct TestAdd;
@@ -218,18 +218,11 @@ mod tests {
         inputs: &[Input<'_>],
         outputs: &mut [Output<'_>],
     ) -> crate::Result<()> {
-        let (
-            [(_, HostStorageRef::I32(a)), (_, HostStorageRef::I32(b))],
-            [(_, HostStorageMutRef::I32(out))],
-            OpParams::None,
-        ) = (inputs, outputs, params)
-        else {
-            return Err(crate::Error::InvalidArgument {
-                op: "test_slice_add",
-                reason: "unexpected signature",
-            });
-        };
-        for ((x, y), dst) in a.iter().zip(*b).zip(out.iter_mut()) {
+        let _ = params;
+        let a = inputs[0].1.as_slice::<i32>()?;
+        let b = inputs[1].1.as_slice::<i32>()?;
+        let dst = outputs[0].1.as_mut_slice::<i32>()?;
+        for ((x, y), dst) in a.iter().zip(b).zip(dst) {
             *dst = x.wrapping_add(*y);
         }
         Ok(())
@@ -240,7 +233,7 @@ mod tests {
         use crate::{DType, LoweringContext, LoweringPlan, LoweringRegistration};
         let rule = LoweringRegistration::of::<TestAdd>(Some(&[DType::I32]), &[]);
         let registration = rule.vendor_ffi.expect("slice binding");
-        let cpu = LoweringContext::for_location(Device::Cpu);
+        let cpu = LoweringContext::for_location(Device::Cpu)?;
         assert_eq!(
             rule.plan(cpu, DType::I32, true),
             Some(LoweringPlan::VendorFfi(registration.cpu_target))

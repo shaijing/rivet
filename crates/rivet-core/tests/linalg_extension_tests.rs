@@ -293,7 +293,7 @@ fn in_place_matrix_updates_keep_allocations_and_views() {
         let expected = view.addmm(&a, &b, 2., 3.).unwrap();
         let mut owned = view.try_into_exclusive().unwrap();
         owned.addmm(&a, &b, 2., 3.).unwrap();
-        let out = owned.into_tensor();
+        let out = owned.into_tensor().expect("restore tensor");
         assert_eq!(ptr, out.storage_base_ptr());
         same(&out, &expected);
         let x = t(&[2., 3.], 2, dtype);
@@ -301,12 +301,12 @@ fn in_place_matrix_updates_keep_allocations_and_views() {
         let expected = seed.addmv(&a, &x, 2., 3.).unwrap();
         let mut owned = seed.try_into_exclusive().unwrap();
         owned.addmv(&a, &x, 2., 3.).unwrap();
-        same(&owned.into_tensor(), &expected);
+        same(&owned.into_tensor().expect("restore tensor"), &expected);
         let seed = t(&[1.; 4], (2, 2), dtype);
         let expected = seed.addr(&x, &x, 2., 3.).unwrap();
         let mut owned = seed.try_into_exclusive().unwrap();
         owned.addr(&x, &x, 2., 3.).unwrap();
-        same(&owned.into_tensor(), &expected);
+        same(&owned.into_tensor().expect("restore tensor"), &expected);
     }
 }
 #[test]
@@ -318,19 +318,19 @@ fn axpby_copy_and_positive_stride_axpy() {
         let mut y = t(&[10., 20., 30.], 3, dtype).try_into_exclusive().unwrap();
         y.axpby(2., &x, 3.).unwrap();
         y.axpy(2., &x).unwrap();
-        check(&y.into_tensor(), &[34., 68., 102.]);
+        check(&y.into_tensor().expect("restore tensor"), &[34., 68., 102.]);
         let mut y = t(&[f64::NAN; 3], 3, dtype).try_into_exclusive().unwrap();
         y.axpby(2., &x, 0.).unwrap();
-        check(&y.into_tensor(), &[2., 4., 6.]);
+        check(&y.into_tensor().expect("restore tensor"), &[2., 4., 6.]);
         let nan = t(&[f64::NAN; 3], 3, dtype);
         let mut y = t(&[1., 2., 3.], 3, dtype).try_into_exclusive().unwrap();
         y.axpby(0., &nan, 2.).unwrap();
         y.copy_from(&x).unwrap();
-        check(&y.into_tensor(), &[1., 2., 3.]);
+        check(&y.into_tensor().expect("restore tensor"), &[1., 2., 3.]);
         let x = t(&[2.], 1, dtype).broadcast_as(3).unwrap();
         let mut y = t(&[1.; 3], 3, dtype).try_into_exclusive().unwrap();
         y.axpby(2., &x, 3.).unwrap();
-        check(&y.into_tensor(), &[7.; 3]);
+        check(&y.into_tensor().expect("restore tensor"), &[7.; 3]);
     }
 }
 #[test]
@@ -401,20 +401,20 @@ fn rotations_and_swaps_work_in_existing_allocations() {
         let mut x = x.try_into_exclusive().unwrap();
         let mut y = t(&[3., 4.], 2, dtype).try_into_exclusive().unwrap();
         x.rotate(&mut y, 0.6, 0.8).unwrap();
-        check(&x.into_tensor(), &[3., 4.4]);
-        let y = y.into_tensor();
+        check(&x.into_tensor().expect("restore tensor"), &[3., 4.4]);
+        let y = y.into_tensor().expect("restore tensor");
         assert_ne!(ptr, y.storage_base_ptr());
         check(&y, &[1., 0.8]);
         let mut x = t(&[1., 2.], 2, dtype).try_into_exclusive().unwrap();
         let mut y = t(&[3., 4.], 2, dtype).try_into_exclusive().unwrap();
         x.swap(&mut y).unwrap();
-        check(&x.into_tensor(), &[3., 4.]);
-        check(&y.into_tensor(), &[1., 2.]);
+        check(&x.into_tensor().expect("restore tensor"), &[3., 4.]);
+        check(&y.into_tensor().expect("restore tensor"), &[1., 2.]);
         let mut x = t(&[f64::NAN; 2], 2, dtype).try_into_exclusive().unwrap();
         let mut y = t(&[f64::NAN; 2], 2, dtype).try_into_exclusive().unwrap();
         x.rotate(&mut y, 0., 0.).unwrap();
-        check(&x.into_tensor(), &[0.; 2]);
-        check(&y.into_tensor(), &[0.; 2]);
+        check(&x.into_tensor().expect("restore tensor"), &[0.; 2]);
+        check(&y.into_tensor().expect("restore tensor"), &[0.; 2]);
     }
 }
 #[test]
@@ -452,7 +452,7 @@ fn invalid_updates_do_not_modify_destination() {
     let a = t(&[1.; 6], (2, 3), DType::F32);
     let b = t(&[1.; 4], (2, 2), DType::F32);
     assert!(c.addmm(&a, &b, 1., 0.).is_err());
-    check(&c.into_tensor(), &[1.; 4]);
+    check(&c.into_tensor().expect("restore tensor"), &[1.; 4]);
     let bad = t(&[1.; 4], (2, 2), DType::F32).transpose(0, 1).unwrap();
     let mut bad = bad.try_into_exclusive().unwrap();
     let x = t(&[1.; 4], (2, 2), DType::F32);
@@ -503,7 +503,7 @@ fn in_place_coefficients_ignore_nan_values_and_work_at_unaligned_offsets() {
         let pointer = view.storage_base_ptr();
         let mut dst = view.try_into_exclusive().unwrap();
         dst.addmm(&a, &b, 2., 0.).unwrap();
-        let out = dst.into_tensor();
+        let out = dst.into_tensor().expect("restore tensor");
         assert_eq!(pointer, out.storage_base_ptr());
         check(&out, &[38., 44., 86., 100.]);
         let nan = t(&[f64::NAN; 4], (2, 2), dtype);
@@ -511,10 +511,10 @@ fn in_place_coefficients_ignore_nan_values_and_work_at_unaligned_offsets() {
             .try_into_exclusive()
             .unwrap();
         dst.addmm(&nan, &nan, 0., 0.).unwrap();
-        check(&dst.into_tensor(), &[0.; 4]);
+        check(&dst.into_tensor().expect("restore tensor"), &[0.; 4]);
         let mut dst = t(&[10., 20.], 2, dtype).try_into_exclusive().unwrap();
         let x = t(&[2., 3.], 2, dtype);
         dst.addmv(&a.transpose(0, 1).unwrap(), &x, 2., 3.).unwrap();
-        check(&dst.into_tensor(), &[52., 92.]);
+        check(&dst.into_tensor().expect("restore tensor"), &[52., 92.]);
     }
 }

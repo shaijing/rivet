@@ -272,11 +272,30 @@ write!(Axpby, [&'a Tensor; 1], |x,
     y,
     *beta
 ));
-write!(
-    CopyFrom,
-    [&'a Tensor; 1],
-    |x, [y], OpParams::None, id| linear_update!(x.dtype(), id.name(), update_copy, x, y)
-);
+write!(CopyFrom, [&'a Tensor; 1], |x, [y], OpParams::None, id| {
+    if x.device().is_host() {
+        // Inference already checked the shape, device and dtype. A Host
+        // destination may be a non-overlapping view with arbitrary strides.
+        let (storage, dest) = x.storage_and_layout_mut();
+        let source = y.layout()?;
+        numeric_type!(y.dtype(), |T| {
+            let src = y.storage()?.as_slice::<T>()?;
+            let dst = storage.as_mut_slice::<T>()?;
+            if let (Some((a, b)), Some((c, d))) =
+                (dest.contiguous_offsets(), source.contiguous_offsets())
+            {
+                dst[a..b].copy_from_slice(&src[c..d]);
+            } else {
+                for (to, from) in dest.strided_index().zip(source.strided_index()) {
+                    dst[to] = src[from];
+                }
+            }
+            Ok(())
+        })
+    } else {
+        linear_update!(x.dtype(), id.name(), update_copy, x, y)
+    }
+});
 write!(
     Rotate,
     &'a mut ExclusiveTensor,

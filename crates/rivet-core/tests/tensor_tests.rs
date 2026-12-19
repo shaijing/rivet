@@ -1,6 +1,4 @@
-use rivet_core::{
-    DType, Device, Error, HOST_STORAGE_ALIGNMENT, HostStorageRef, Layout, Shape, Tensor,
-};
+use rivet_core::{DType, Device, Error, HOST_STORAGE_ALIGNMENT, Layout, Shape, Tensor};
 
 #[test]
 fn shape_and_layout_metadata_match_candle_semantics() {
@@ -171,7 +169,7 @@ fn borrowed_host_storage_exposes_view_layout_without_materializing() {
 
     let values = transpose
         .with_host_storage(|storage, layout| {
-            let HostStorageRef::U8(storage) = storage else {
+            let Ok(storage) = storage.as_slice::<u8>() else {
                 panic!("expected uint8 storage");
             };
             Ok(layout

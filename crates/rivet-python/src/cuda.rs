@@ -14,6 +14,11 @@ impl PyTensor {
             .map(Self::from)
             .map_err(super::tensor::transfer_error)
     }
+    fn host(&self, py: Python<'_>) -> PyResult<Self> {
+        py.detach(|| self.inner.host())
+            .map(Self::from)
+            .map_err(crate::error::to_py_err)
+    }
     fn cpu(&self, py: Python<'_>) -> PyResult<Self> {
         py.detach(|| self.inner.cpu())
             .map(Self::from)

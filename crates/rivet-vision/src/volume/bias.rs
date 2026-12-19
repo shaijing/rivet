@@ -4,7 +4,7 @@ use super::{
 };
 use crate::errors::{RivetResult, invalid_argument};
 use crate::{Generator, transforms::degradation::noise::normal_pair};
-use rivet_core::{DType, HostStorageRef, Tensor};
+use rivet_core::{DType, Tensor};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BiasFieldConfig {
@@ -103,9 +103,15 @@ impl BiasFieldConfig {
                     })
                 }};
             }
-            match storage {
-                HostStorageRef::U8(v) => write!(v, |v: f64| v.round() as u8),
-                HostStorageRef::F32(v) => write!(v, |v: f64| v.clamp(0.0, 1.0) as f32),
+            match storage.dtype() {
+                rivet_core::DType::U8 => {
+                    let pixels = storage.as_slice::<u8>()?;
+                    write!(pixels, |v: f64| v.round() as u8)
+                }
+                rivet_core::DType::F32 => {
+                    let pixels = storage.as_slice::<f32>()?;
+                    write!(pixels, |v: f64| v.clamp(0.0, 1.0) as f32)
+                }
                 _ => unreachable!("validated BiasField dtype"),
             }
         })?)

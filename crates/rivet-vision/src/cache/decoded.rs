@@ -1,6 +1,6 @@
 use crate::errors::{RivetResult, invalid_argument, invalid_shape};
 use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageBatch};
-use rivet_core::{DType, Device, Error, HostStorageRef, Shape, Tensor};
+use rivet_core::{DType, Device, Error, Shape, Tensor};
 use rivet_data::dataset::MemoryDataset;
 use rivet_data::dataset::source::{Dataset, validate_indices};
 use rivet_data::errors::{DataError, DataResult};
@@ -211,10 +211,10 @@ impl PackedImageMemoryDataset {
         let labels = Tensor::from_exact_iter(
             indices.iter().map(|&index| self.entries[index].label),
             [indices.len()],
-            &Device::Cpu,
+            &Device::Host,
         )?;
         let images = if indices.is_empty() {
-            Tensor::zeros([0, shape[0], shape[1], shape[2]], DType::U8, &Device::Cpu)?
+            Tensor::zeros([0, shape[0], shape[1], shape[2]], DType::U8, &Device::Host)?
         } else if let Some(image) = self.consecutive_batch_view(indices)? {
             image
         } else {
@@ -336,10 +336,10 @@ impl PackedImageMemoryBuilder {
         } else {
             Shape::from([slab_bytes])
         };
-        let pixels = Tensor::from_exact_writer::<u8, _, _>(slab_shape, &Device::Cpu, |output| {
+        let pixels = Tensor::from_exact_writer::<u8, _, _>(slab_shape, &Device::Host, |output| {
             for sample in &samples {
                 sample.image.with_host_storage(|storage, layout| {
-                    let HostStorageRef::U8(values) = storage else {
+                    let Ok(values) = storage.as_slice::<u8>() else {
                         return Err(Error::UnexpectedDType {
                             expected: DType::U8,
                             actual: storage.dtype(),
@@ -467,7 +467,7 @@ impl DecodedImageMemoryDataset {
         let labels = items.iter().map(|sample| sample.label).collect::<Vec<_>>();
         let image_refs = items.iter().map(|sample| &sample.image).collect::<Vec<_>>();
         let images = Tensor::stack(&image_refs, 0)?;
-        let labels = Tensor::from_vec(labels, [items.len()], &Device::Cpu)?;
+        let labels = Tensor::from_vec(labels, [items.len()], &Device::Host)?;
         Ok(Self::Dense(DenseImageMemoryDataset::new(images, labels)?))
     }
 

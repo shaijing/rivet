@@ -58,7 +58,7 @@ fn stable_sort_round_trip() -> Result<()> {
     )?;
     let module = p.stablehlo_ir_with(rivet_core::LoweringContext::for_location(
         client.device().to_owned(),
-    ))?;
+    )?)?;
     assert!(module.contains("stablehlo.sort") && !module.contains("custom_call"));
     let ys = client.compile_stablehlo(&module)?.run(&[x])?;
     assert_eq!(ys[0].to_vec::<f32>()?, [3., 2.]);
@@ -142,7 +142,7 @@ fn cpu_composed_graph_uses_standard_ops() -> Result<()> {
         },
         std::slice::from_ref(x.spec()),
     )?;
-    let module = p.stablehlo_ir_with(rivet_core::LoweringContext::for_location(Device::Cpu))?;
+    let module = p.stablehlo_ir_with(rivet_core::LoweringContext::for_location(Device::Cpu)?)?;
     for op in ["stablehlo.dot_general", "stablehlo.reduce", "stablehlo.fft"] {
         assert!(module.contains(op), "missing {op}");
     }

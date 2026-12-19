@@ -1,5 +1,8 @@
 //! Dense row-major views. The shape and storage are borrowed together.
-use crate::{DType, Error, HostStorageMutRef, HostStorageRef, Result, WithDType};
+use crate::{
+    AlignedBuffer, AlignedBufferBuilder, BufferView, BufferViewMut, DType, Error, HostBuffer,
+    Result, WithDType,
+};
 use half::{bf16, f16};
 
 mod private {
@@ -7,36 +10,35 @@ mod private {
 }
 
 /// The nine fixed-width scalar types with an exact Rivet host representation.
-pub trait BufferElement: WithDType + private::Sealed {
-    #[doc(hidden)]
-    fn read(storage: HostStorageRef<'_>) -> Result<&[Self]>;
-    #[doc(hidden)]
-    fn write(storage: HostStorageMutRef<'_>) -> Result<&mut [Self]>;
+pub trait BufferElement: WithDType + private::Sealed + bytemuck::Pod {
+    fn into_buffer(data: Vec<Self>) -> Result<HostBuffer> {
+        Ok(HostBuffer::from(AlignedBuffer::from_vec(data)?))
+    }
+    fn into_buffer_iter(data: impl ExactSizeIterator<Item = Self>) -> Result<HostBuffer> {
+        Self::into_buffer_writer(data.len(), |writer| writer.extend_exact(data))
+    }
+    fn try_into_buffer_iter<E: From<crate::Error>>(
+        data: impl ExactSizeIterator<Item = std::result::Result<Self, E>>,
+    ) -> std::result::Result<HostBuffer, E> {
+        let mut out = AlignedBufferBuilder::new(data.len())?;
+        for value in data {
+            out.write_next(value?)?;
+        }
+        Ok(HostBuffer::from(out.finish()?))
+    }
+    fn into_buffer_writer(
+        len: usize,
+        fill: impl FnOnce(&mut AlignedBufferBuilder<Self>) -> Result<()>,
+    ) -> Result<HostBuffer> {
+        let mut out = AlignedBufferBuilder::new(len)?;
+        fill(&mut out)?;
+        Ok(HostBuffer::from(out.finish()?))
+    }
 }
-
 macro_rules! element {
     ($ty:ty, $kind:ident) => {
         impl private::Sealed for $ty {}
-        impl BufferElement for $ty {
-            fn read(storage: HostStorageRef<'_>) -> Result<&[Self]> {
-                match storage {
-                    HostStorageRef::$kind(data) => Ok(data),
-                    other => Err(Error::BufferDType {
-                        expected: Self::DTYPE,
-                        actual: other.dtype(),
-                    }),
-                }
-            }
-            fn write(storage: HostStorageMutRef<'_>) -> Result<&mut [Self]> {
-                match storage {
-                    HostStorageMutRef::$kind(data) => Ok(data),
-                    other => Err(Error::BufferDType {
-                        expected: Self::DTYPE,
-                        actual: other.dtype(),
-                    }),
-                }
-            }
-        }
+        impl BufferElement for $ty {}
     };
 }
 crate::for_each_dtype!(element);
@@ -100,8 +102,8 @@ impl<'a, T: BufferElement> BufferRef<'a, T> {
         check(shape, data.len())?;
         Ok(Self { data, shape })
     }
-    pub fn from_storage(storage: HostStorageRef<'a>, shape: &'a [usize]) -> Result<Self> {
-        Self::new(T::read(storage)?, shape)
+    pub fn from_storage(storage: BufferView<'a>, shape: &'a [usize]) -> Result<Self> {
+        Self::new(storage.as_slice()?, shape)
     }
     pub fn as_slice(&self) -> &'a [T] {
         self.data
@@ -114,8 +116,8 @@ impl<'a, T: BufferElement> BufferMut<'a, T> {
         check(shape, data.len())?;
         Ok(Self { data, shape })
     }
-    pub fn from_storage(storage: HostStorageMutRef<'a>, shape: &'a [usize]) -> Result<Self> {
-        Self::new(T::write(storage)?, shape)
+    pub fn from_storage(storage: BufferViewMut<'a>, shape: &'a [usize]) -> Result<Self> {
+        Self::new(storage.into_mut_slice()?, shape)
     }
     pub fn as_slice(&self) -> &[T] {
         self.data

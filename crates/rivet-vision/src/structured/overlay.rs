@@ -1,7 +1,7 @@
 use super::StructuredSample;
 use crate::errors::{RivetResult, invalid_argument, invalid_shape};
 use crate::sample::image::ImageAxisOrder;
-use rivet_core::{DType, Generator, HostStorageRef, Tensor, TensorElement};
+use rivet_core::{DType, Generator, Tensor, TensorElement};
 
 #[derive(Clone, Debug)]
 pub struct OverlayElement {
@@ -131,17 +131,17 @@ impl StructuredSample {
             return Ok(self);
         }
         let base = base.contiguous()?;
-        let output = base.with_host_storage(|storage, layout| match storage {
-            HostStorageRef::U8(v) => Ok(compose(
+        let output = base.with_host_storage(|storage, layout| match storage.dtype() {
+            rivet_core::DType::U8 => Ok(compose(
                 &base,
-                crate::transforms::contiguous_values(v, layout)?,
+                crate::transforms::contiguous_values(storage.as_slice::<u8>()?, layout)?,
                 &config.elements,
                 &pixels,
                 c,
             )),
-            HostStorageRef::F32(v) => Ok(compose(
+            rivet_core::DType::F32 => Ok(compose(
                 &base,
-                crate::transforms::contiguous_values(v, layout)?,
+                crate::transforms::contiguous_values(storage.as_slice::<f32>()?, layout)?,
                 &config.elements,
                 &pixels,
                 c,
@@ -163,16 +163,17 @@ impl StructuredSample {
                 self.masks = Some(
                     mask.with_host_storage(|storage, layout| {
                         let start = layout.start_offset();
-                        match storage {
-                            HostStorageRef::I64(v) => Tensor::from_exact_iter(
-                                v[start..start + h * w]
+                        match storage.dtype() {
+                            rivet_core::DType::I64 => Tensor::from_exact_iter(
+                                storage.as_slice::<i64>()?[start..start + h * w]
                                     .iter()
                                     .zip(&ids)
                                     .map(|(&v, id)| id.unwrap_or(v)),
                                 [h, w],
                                 mask.device(),
                             ),
-                            HostStorageRef::U8(v) => {
+                            rivet_core::DType::U8 => {
+                                let v = storage.as_slice::<u8>()?;
                                 Tensor::from_exact_writer([h, w], mask.device(), |out| {
                                     for (&v, id) in v[start..start + h * w].iter().zip(&ids) {
                                         let v = u8::try_from(id.unwrap_or(i64::from(v)))

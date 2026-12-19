@@ -94,3 +94,16 @@ def test_image_folder_pipeline_returns_readonly_zero_copy_numpy_views(
     assert normalized.dtype == np.float32
     assert not normalized.flags.owndata
     assert not normalized.flags.writeable
+
+
+@pytest.mark.parametrize("device", ["host", "cpu"])
+def test_loader_places_complete_batches(tmp_path: Path, device: str) -> None:
+    (tmp_path / "cat").mkdir()
+    (tmp_path / "cat" / "one.png").write_bytes(PNG_1X1)
+    loader = rivet.DataLoader(rivet.ImageFolder(tmp_path), batch_size=1, device=device)
+    batch = next(loader)
+    assert batch["images"].device == batch["labels"].device == device
+    np.testing.assert_array_equal(batch["images"].numpy(), [[[[255, 0, 0]]]])
+    np.testing.assert_array_equal(batch["labels"].numpy(), [0])
+    with pytest.raises(StopIteration):
+        next(loader)

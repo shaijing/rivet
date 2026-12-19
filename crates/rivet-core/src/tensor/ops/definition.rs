@@ -15,6 +15,10 @@ macro_rules! define_ops {
     (@cpu_dtypes cpu_mask) => { Some($crate::ir::dtypes::mask) };
     (@cpu_dtypes cpu_linalg) => { Some($crate::ir::dtypes::linalg) };
 
+    (@host $kind:ident $group:ident) => { $crate::ir::dtypes::$group };
+    (@host View) => { $crate::ir::dtypes::all };
+    (@host Transfer) => { $crate::ir::dtypes::all };
+    (@host $kind:ident) => { &[] };
     (@eager $kind:ident shared $group:ident) => { Some($crate::tensor::ops::primitive::EagerDTypes::Shared($crate::ir::dtypes::$group)) };
     (@eager $kind:ident cpu $group:ident) => { Some($crate::tensor::ops::primitive::EagerDTypes::Cpu($crate::ir::dtypes::$group)) };
     (@eager View) => { Some($crate::tensor::ops::primitive::EagerDTypes::Shared($crate::ir::dtypes::all)) };
@@ -79,7 +83,7 @@ macro_rules! define_ops {
     (@key $method:ident) => { stringify!($method) };
     (@key $method:ident $key:literal) => { $key };
     ($family:ident; $($(#[$doc:meta])* $slot:literal: $id:ident => $owner:ident::$method:ident $(as $key:literal)? $(aliases [$($alias:literal),+])?,
-        $kind:ident, $arity:ident($($count:tt),+) -> $output:ident [$($param:ident),*] => $rule:ident $(($source:ident))? $(, $forward:ident)? $(eager($target:ident $eager:ident))? jvp($strategy:ident) $(jet($jet:ident))? $(ir($codec:ident $wire:literal) lowering($lower:ident $(kernel($kernel:path))? $(, $cpu:ident)? $(shared($types:ident))? $(=> $emit:ident $(($vendor:ident))?)?))?;)+) => {
+        $kind:ident, $arity:ident($($count:tt),+) -> $output:ident [$($param:ident),*] => $rule:ident $(($source:ident))? $(, $forward:ident)? $(eager($target:ident $eager:ident))? $(host($host:ident))? jvp($strategy:ident) $(jet($jet:ident))? $(ir($codec:ident $wire:literal) lowering($lower:ident $(kernel($kernel:path))? $(, $cpu:ident)? $(shared($types:ident))? $(=> $emit:ident $(($vendor:ident))?)?))?;)+) => {
         mod ir_ops {
             #[allow(unused_imports)]
             use pliron::builtin::op_interfaces::{NOpdsInterface, NResultsInterface};
@@ -126,6 +130,7 @@ macro_rules! define_ops {
                     jet_kind: <$crate::primitives::$id as $crate::tensor::ad::JetRegistration>::JET_KIND,
                     jvp_kind: $crate::JvpKind::$strategy,
                     ir_kind: $crate::tensor::ops::define_ops!(@staging $output $kind [$($param),*] $($codec)?),
+                    host_dtypes:define_ops!(@host $kind $($host)?),
                     eager_dtypes: define_ops!(@eager $kind $($target $eager)?),
                     lowering: define_ops!(@lowering $id $($lower [$($cpu)?] [$($types)?])?),
                     ir: <$crate::primitives::$id as $crate::ir::IrRegistration>::DEFINITION,

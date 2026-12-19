@@ -1,7 +1,7 @@
 use super::{VolumeInterpolation, VolumeSample, resample::IntoVolumeFloat};
 use crate::Generator;
 use crate::errors::{RivetResult, invalid_argument};
-use rivet_core::{DType, HostStorageRef, Tensor, TensorElement};
+use rivet_core::{DType, Tensor, TensorElement};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VolumeBorder {
@@ -196,14 +196,21 @@ fn warp_with_rows<Row: Fn(usize) -> [f64; 3]>(
                 )
             }};
         }
-        match storage {
-            HostStorageRef::U8(v) => run!(
-                v,
-                |c| mask_fill.map_or_else(|| channel_fill(c).round() as u8, |m| m as u8),
-                |x: f64| x.round() as u8
-            ),
-            HostStorageRef::F32(v) => run!(v, channel_fill, |x: f64| x as f32),
-            HostStorageRef::I64(v) => {
+        match storage.dtype() {
+            rivet_core::DType::U8 => {
+                let pixels = storage.as_slice::<u8>()?;
+                run!(
+                    pixels,
+                    |c| mask_fill.map_or_else(|| channel_fill(c).round() as u8, |m| m as u8),
+                    |x: f64| x.round() as u8
+                )
+            }
+            rivet_core::DType::F32 => {
+                let pixels = storage.as_slice::<f32>()?;
+                run!(pixels, channel_fill, |x: f64| x as f32)
+            }
+            rivet_core::DType::I64 => {
+                let v = storage.as_slice::<i64>()?;
                 run!(v, |_| mask_fill.expect("validated mask fill"), |x: f64| x
                     as i64)
             }
@@ -448,7 +455,7 @@ mod tests {
                 for block in blocks {
                     let tensor = block.join().unwrap();
                     tensor.with_host_storage(|storage, _| {
-                        let HostStorageRef::F32(values) = storage else {
+                        let Ok(values) = storage.as_slice::<f32>() else {
                             unreachable!()
                         };
                         out.extend_from_slice(values)

@@ -1,4 +1,4 @@
-use crate::{AlignedBuffer, AlignedBufferBuilder, DType, HostStorage, Result};
+use crate::{AlignedBuffer, AlignedBufferBuilder, DType, HostBuffer, Result};
 
 use half::{bf16, f16};
 
@@ -8,32 +8,32 @@ fn filled<T: Copy>(value: T, count: usize) -> Result<AlignedBuffer<T>> {
     builder.finish()
 }
 
-pub fn zeros(shape: &[usize], dtype: DType) -> Result<HostStorage> {
+pub fn zeros(shape: &[usize], dtype: DType) -> Result<HostBuffer> {
     let count = crate::checked_element_count(shape)?;
     Ok(match dtype {
-        DType::U8 => HostStorage::U8(filled(0, count)?),
-        DType::U32 => HostStorage::U32(filled(0, count)?),
-        DType::I16 => HostStorage::I16(filled(0, count)?),
-        DType::I32 => HostStorage::I32(filled(0, count)?),
-        DType::I64 => HostStorage::I64(filled(0, count)?),
-        DType::BF16 => HostStorage::BF16(filled(bf16::from_f32(0.0), count)?),
-        DType::F16 => HostStorage::F16(filled(f16::from_f32(0.0), count)?),
-        DType::F32 => HostStorage::F32(filled(0.0, count)?),
-        DType::F64 => HostStorage::F64(filled(0.0, count)?),
+        DType::U8 => HostBuffer::from(filled::<u8>(0, count)?),
+        DType::U32 => HostBuffer::from(filled::<u32>(0, count)?),
+        DType::I16 => HostBuffer::from(filled::<i16>(0, count)?),
+        DType::I32 => HostBuffer::from(filled::<i32>(0, count)?),
+        DType::I64 => HostBuffer::from(filled::<i64>(0, count)?),
+        DType::BF16 => HostBuffer::from(filled::<half::bf16>(bf16::from_f32(0.0), count)?),
+        DType::F16 => HostBuffer::from(filled::<half::f16>(f16::from_f32(0.0), count)?),
+        DType::F32 => HostBuffer::from(filled::<f32>(0.0, count)?),
+        DType::F64 => HostBuffer::from(filled::<f64>(0.0, count)?),
     })
 }
 
-pub fn ones(shape: &[usize], dtype: DType) -> Result<HostStorage> {
+pub fn ones(shape: &[usize], dtype: DType) -> Result<HostBuffer> {
     let count = crate::checked_element_count(shape)?;
     Ok(match dtype {
-        DType::U8 => HostStorage::U8(filled(1, count)?),
-        DType::U32 => HostStorage::U32(filled(1, count)?),
-        DType::I16 => HostStorage::I16(filled(1, count)?),
-        DType::I32 => HostStorage::I32(filled(1, count)?),
-        DType::I64 => HostStorage::I64(filled(1, count)?),
-        DType::BF16 => HostStorage::BF16(filled(bf16::from_f32(1.0), count)?),
-        DType::F16 => HostStorage::F16(filled(f16::from_f32(1.0), count)?),
-        DType::F32 => HostStorage::F32(filled(1.0, count)?),
-        DType::F64 => HostStorage::F64(filled(1.0, count)?),
+        DType::U8 => HostBuffer::from(filled::<u8>(1, count)?),
+        DType::U32 => HostBuffer::from(filled::<u32>(1, count)?),
+        DType::I16 => HostBuffer::from(filled::<i16>(1, count)?),
+        DType::I32 => HostBuffer::from(filled::<i32>(1, count)?),
+        DType::I64 => HostBuffer::from(filled::<i64>(1, count)?),
+        DType::BF16 => HostBuffer::from(filled::<half::bf16>(bf16::from_f32(1.0), count)?),
+        DType::F16 => HostBuffer::from(filled::<half::f16>(f16::from_f32(1.0), count)?),
+        DType::F32 => HostBuffer::from(filled::<f32>(1.0, count)?),
+        DType::F64 => HostBuffer::from(filled::<f64>(1.0, count)?),
     })
 }

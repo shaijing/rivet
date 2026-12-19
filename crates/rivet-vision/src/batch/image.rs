@@ -63,14 +63,14 @@ impl ImageBatchBuilder {
     }
 
     pub fn finish(self) -> RivetResult<ImageBatch> {
-        let labels = Tensor::from_vec(self.labels, [self.images.len()], &Device::Cpu)?;
+        let labels = Tensor::from_vec(self.labels, [self.images.len()], &Device::Host)?;
         Self::finish_images(self.images, labels)
     }
 
     pub(crate) fn finish_reusing_labels(self, staging: &mut Vec<i64>) -> RivetResult<ImageBatch> {
         // Tensor construction copies into independent aligned storage. The
         // staging vector remains reusable even while prior batches are live.
-        let labels = Tensor::from_slice(&self.labels, [self.images.len()], &Device::Cpu);
+        let labels = Tensor::from_slice(&self.labels, [self.images.len()], &Device::Host);
         *staging = self.labels;
         staging.clear();
         Self::finish_images(self.images, labels?)
@@ -78,7 +78,7 @@ impl ImageBatchBuilder {
 
     fn finish_images(samples: Vec<Tensor>, labels: Tensor) -> RivetResult<ImageBatch> {
         let images = if samples.is_empty() {
-            Tensor::from_vec(Vec::<u8>::new(), [0usize], &Device::Cpu)?
+            Tensor::from_vec(Vec::<u8>::new(), [0usize], &Device::Host)?
         } else {
             let refs: Vec<&Tensor> = samples.iter().collect();
             Tensor::stack(&refs, 0)?

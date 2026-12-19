@@ -1,6 +1,6 @@
 use super::{Resize3DConfig, VolumeSample};
 use crate::errors::{RivetResult, invalid_argument, invalid_shape};
-use rivet_core::{DType, HostStorageRef, Tensor, TensorElement};
+use rivet_core::{DType, Tensor, TensorElement};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pad3DConfig {
@@ -149,11 +149,22 @@ fn pad_tensor(
                 )
             }};
         }
-        match storage {
-            HostStorageRef::U8(v) => run!(v, |c| mask_fill
-                .map_or_else(|| fill[fill_index(c)].round() as u8, |v| v as u8)),
-            HostStorageRef::F32(v) => run!(v, |c| fill[fill_index(c)]),
-            HostStorageRef::I64(v) => run!(v, |_| mask_fill.expect("validated int64 mask")),
+        match storage.dtype() {
+            rivet_core::DType::U8 => {
+                let pixels = storage.as_slice::<u8>()?;
+                run!(pixels, |c| mask_fill.map_or_else(
+                    || fill[fill_index(c)].round() as u8,
+                    |v| v as u8
+                ))
+            }
+            rivet_core::DType::F32 => {
+                let pixels = storage.as_slice::<f32>()?;
+                run!(pixels, |c| fill[fill_index(c)])
+            }
+            rivet_core::DType::I64 => {
+                let pixels = storage.as_slice::<i64>()?;
+                run!(pixels, |_| mask_fill.expect("validated int64 mask"))
+            }
             _ => unreachable!("validated padding dtype"),
         }
     })?)

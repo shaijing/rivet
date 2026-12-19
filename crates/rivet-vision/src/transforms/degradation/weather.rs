@@ -1,6 +1,6 @@
 use crate::errors::{RivetResult, invalid_argument};
 use crate::transforms::contiguous_values;
-use rivet_core::{DType, Generator, HostStorageRef, Tensor};
+use rivet_core::{DType, Generator, Tensor};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RainType {
@@ -102,9 +102,13 @@ pub(in crate::transforms) fn random_rain(
                 })
             }};
         }
-        match storage {
-            HostStorageRef::U8(values) => overlay!(values, 1.0, |v: f64| v.round() as u8),
-            HostStorageRef::F32(values) => {
+        match storage.dtype() {
+            rivet_core::DType::U8 => {
+                let pixels = storage.as_slice::<u8>()?;
+                overlay!(pixels, 1.0, |v: f64| v.round() as u8)
+            }
+            rivet_core::DType::F32 => {
+                let values = storage.as_slice::<f32>()?;
                 overlay!(values, 1.0 / 255.0, |v: f64| v.clamp(0.0, 1.0) as f32)
             }
             _ => unreachable!(),
@@ -217,11 +221,15 @@ pub(in crate::transforms) fn write_weather_rgb(
                 })
             }};
         }
-        match storage {
-            HostStorageRef::U8(values) => {
+        match storage.dtype() {
+            rivet_core::DType::U8 => {
+                let values = storage.as_slice::<u8>()?;
                 write_pixels!(values, 1.0 / 255.0, |v: f64| (v * 255.0).round() as u8)
             }
-            HostStorageRef::F32(values) => write_pixels!(values, 1.0, |v| v as f32),
+            rivet_core::DType::F32 => {
+                let pixels = storage.as_slice::<f32>()?;
+                write_pixels!(pixels, 1.0, |v| v as f32)
+            }
             _ => unreachable!(),
         }
     })?)

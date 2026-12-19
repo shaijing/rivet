@@ -19,7 +19,7 @@ impl PhysicalOperator for Allocate {
         "Allocate"
     }
     fn execute(&self, mut morsel: Morsel) -> RuntimeResult<Morsel> {
-        let tensor = Tensor::from_vec(vec![0u8; self.0], [self.0], &Device::Cpu).unwrap();
+        let tensor = Tensor::from_vec(vec![0u8; self.0], [self.0], &Device::Host).unwrap();
         morsel.bytes = self.0;
         morsel.values = vec![ExecutionValue::Tensor(tensor)];
         Ok(morsel)
@@ -65,7 +65,7 @@ fn diamond(fresh_branches: bool) -> ExecutableGraph {
 }
 #[test]
 fn views_charge_full_storage_once_and_logical_regions_separately() {
-    let base = Tensor::from_vec(vec![0u8; 64], [64], &Device::Cpu).unwrap();
+    let base = Tensor::from_vec(vec![0u8; 64], [64], &Device::Host).unwrap();
     let a = tensor_morsel(base.narrow(0, 1, 2).unwrap());
     let b = tensor_morsel(base.narrow(0, 8, 2).unwrap());
     let snapshot = observe_live_morsels([&a, &b]);
@@ -237,7 +237,7 @@ fn disabled_profiling_keeps_accounting_absent_and_default_limits_compatible() {
 }
 #[test]
 fn empty_storage_and_accounting_overflow_are_explicit() {
-    let empty = tensor_morsel(Tensor::from_vec(Vec::<u8>::new(), [0], &Device::Cpu).unwrap());
+    let empty = tensor_morsel(Tensor::from_vec(Vec::<u8>::new(), [0], &Device::Host).unwrap());
     let snapshot = observe_live_morsels([&empty]);
     assert!(snapshot.is_complete());
     assert_eq!(snapshot.unique_backing_allocations, 0);

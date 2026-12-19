@@ -39,11 +39,11 @@
 ]
 
 |group#storage| "Storage & devices" { cell: 2 2; } [
-  |box#storage_trait| "PjrtStorage\nshared buffer and host mirror" .storage
-  |box#cpu| "rivet-host\nHostStorage + allocation" .storage
-  |box#device| "Device\nPJRT CPU or CUDA ordinal" .storage
+  |box#storage_trait| "Storage\nHost or PJRT buffer" .storage
+  |box#cpu| "rivet-host\naligned HostBuffer" .storage
+  |box#device| "Device\nHost, CPU or CUDA ordinal" .storage
 
-  storage_trait -> cpu "mirrors"
+  storage_trait -> cpu "owns on Host"
   device -> storage_trait "places"
 ]
 

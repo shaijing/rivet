@@ -4,7 +4,7 @@ use super::{
 };
 use crate::errors::{RivetResult, invalid_argument};
 use crate::sample::image::ImageAxisOrder;
-use rivet_core::{DType, Generator, HostStorageRef, Tensor};
+use rivet_core::{DType, Generator, Tensor};
 
 #[derive(Clone, Debug)]
 pub struct CopyPasteDonor {
@@ -294,17 +294,17 @@ impl StructuredSample {
             base.with_host_storage(|storage, layout| {
                 let start = layout.start_offset();
                 // The base is contiguous. Only the selected samples are read.
-                match storage {
-                    HostStorageRef::U8(v) => Ok(overlay::compose(
+                match storage.dtype() {
+                    rivet_core::DType::U8 => Ok(overlay::compose(
                         &base,
-                        &v[start..start + h * w * channels],
+                        &storage.as_slice::<u8>()?[start..start + h * w * channels],
                         &layers,
                         &pixels,
                         channels,
                     )),
-                    HostStorageRef::F32(v) => Ok(overlay::compose(
+                    rivet_core::DType::F32 => Ok(overlay::compose(
                         &base,
-                        &v[start..start + h * w * channels],
+                        &storage.as_slice::<f32>()?[start..start + h * w * channels],
                         &layers,
                         &pixels,
                         channels,

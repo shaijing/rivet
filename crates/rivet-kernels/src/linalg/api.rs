@@ -101,7 +101,7 @@ fn same_len(expected: usize, actual: usize) -> Result<()> {
 macro_rules! operations {
     ($(fn $name:ident($($arg:ident: $ty:ty),* $(,)?) -> Result<()> $body:block)*) => {
         /// Linear algebra over checked inputs and exclusive destinations.
-        pub trait Blas: HostElement {
+        pub trait Blas: BufferElement {
             $(fn $name($($arg: $ty),*) -> Result<()>;)*
         }
 

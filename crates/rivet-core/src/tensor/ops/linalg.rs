@@ -32,7 +32,7 @@ crate::tensor::ops::define_ops! { Linalg;
     350: MatrixCopy => Tensor::matrix_copy, Kernel, Fixed(1) -> Tensor [transpose, alpha] => matrix_copy jvp(Linear) ir(MatrixCopy "rivet.matrix_copy") lowering(Decomposition, cpu_linalg);
     351: ArgMaxAbs => Tensor::argmax_abs, Kernel, Fixed(1) -> Index [] => no_tensor eager(cpu linalg) jvp(Zero);
     352: Axpby => ExclusiveTensor::axpby, InPlace, Fixed(2) -> Unit [alpha, beta] => no_tensor jvp(NonDifferentiable);
-    353: CopyFrom => ExclusiveTensor::copy_from, InPlace, Fixed(2) -> Unit [] => no_tensor jvp(NonDifferentiable);
+    353: CopyFrom => ExclusiveTensor::copy_from, InPlace, Fixed(2) -> Unit [] => no_tensor host(all) jvp(NonDifferentiable);
     354: Rotate => ExclusiveTensor::rotate, InPlace, Fixed(2) -> Unit [c, s] => no_tensor jvp(NonDifferentiable);
     355: Swap => ExclusiveTensor::swap, InPlace, Fixed(2) -> Unit [] => no_tensor jvp(NonDifferentiable);
     356: BatchMv => Tensor::batch_mv, Kernel, Fixed(2) -> Tensor [transpose] => batch_mv jvp(Bilinear) ir(Transpose "rivet.batch_mv") lowering(Decomposition shared(linalg));

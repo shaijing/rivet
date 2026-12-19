@@ -147,7 +147,7 @@ impl StructuredSample {
                 b[1] = b[1].clamp(0.0, h as f32);
                 b[3] = b[3].clamp(0.0, h as f32);
             }
-            let boxes = Tensor::from_vec(out, b.dims(), &Device::Cpu)?;
+            let boxes = Tensor::from_vec(out, b.dims(), &Device::Host)?;
             self.boxes = Some(convert_boxes(&boxes, BoxFormat::Xyxy, self.box_format)?);
         }
         Ok(self)
@@ -387,7 +387,7 @@ impl StructuredSample {
                         b.fill(0.0);
                     }
                 }
-                let xy = Tensor::from_vec(bv, xy.dims(), &Device::Cpu)?;
+                let xy = Tensor::from_vec(bv, xy.dims(), &Device::Host)?;
                 out.boxes = Some(convert_boxes(&xy, BoxFormat::Xyxy, out.box_format)?);
                 return Ok(out);
             }
@@ -475,7 +475,7 @@ pub(super) fn convert_boxes(boxes: &Tensor, from: BoxFormat, to: BoxFormat) -> R
             ],
         });
     }
-    Ok(Tensor::from_vec(out, boxes.dims(), &Device::Cpu)?)
+    Ok(Tensor::from_vec(out, boxes.dims(), &Device::Host)?)
 }
 fn select_instances(input: &Tensor, keep: &[usize]) -> RivetResult<Tensor> {
     let mut dims = input.dims().to_vec();
@@ -486,7 +486,7 @@ fn select_instances(input: &Tensor, keep: &[usize]) -> RivetResult<Tensor> {
             macro_rules! select {
                 ($v:expr,$ty:ty) => {{
                     let v = $v;
-                    Tensor::from_exact_writer::<$ty, _, _>(dims.clone(), &Device::Cpu, |out| {
+                    Tensor::from_exact_writer::<$ty, _, _>(dims.clone(), &Device::Host, |out| {
                         for &i in keep {
                             let view = input.narrow(0, i, 1)?;
                             let layout = view.layout()?;
@@ -508,10 +508,19 @@ fn select_instances(input: &Tensor, keep: &[usize]) -> RivetResult<Tensor> {
                 }};
             }
             let _ = layout;
-            match storage {
-                rivet_core::HostStorageRef::U8(v) => select!(v, u8),
-                rivet_core::HostStorageRef::I64(v) => select!(v, i64),
-                rivet_core::HostStorageRef::F32(v) => select!(v, f32),
+            match storage.dtype() {
+                rivet_core::DType::U8 => {
+                    let pixels = storage.as_slice::<u8>()?;
+                    select!(pixels, u8)
+                }
+                rivet_core::DType::I64 => {
+                    let pixels = storage.as_slice::<i64>()?;
+                    select!(pixels, i64)
+                }
+                rivet_core::DType::F32 => {
+                    let pixels = storage.as_slice::<f32>()?;
+                    select!(pixels, f32)
+                }
                 _ => unreachable!(),
             }
         })

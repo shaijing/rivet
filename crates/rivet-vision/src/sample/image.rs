@@ -51,6 +51,17 @@ pub struct ImageBatch {
     pub axis_order: ImageAxisOrder,
 }
 
+impl ImageBatch {
+    /// Transfer both tensors once, after worker transforms and batching.
+    pub fn to_device(&self, device: &rivet_core::Device) -> RivetResult<Self> {
+        Ok(Self {
+            images: self.images.to_device(device)?,
+            labels: self.labels.to_device(device)?,
+            axis_order: self.axis_order,
+        })
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum ImageSample {
     Encoded(EncodedImageSample),

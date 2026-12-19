@@ -582,7 +582,8 @@ def test_host_buffer_downloads_only_logical_values():
     buffer = x[:, 1:].t().host_buffer()
     assert len(buffer) == 4 and buffer.nbytes == 16
     host = buffer.to_tensor((2, 2))
-    assert host.device == "cpu"
+    assert host.device == "host"
+    assert host.cpu().device == "cpu"
     np.testing.assert_array_equal(host.numpy(), [[2, 5], [3, 6]])
     np.testing.assert_array_equal(host.to_device(CPU).cpu().numpy(), host.numpy())
 

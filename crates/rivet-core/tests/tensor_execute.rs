@@ -41,7 +41,12 @@ fn exclusive_matrix_checks_every_input_before_writing() -> Result<()> {
     assert!(dest.addmm(&a, &a.to_dtype(DType::F32)?, 1., 1.).is_err());
     assert!(dest.addmm(&a, &a.unsqueeze(0)?, 1., 1.).is_err());
     dest.addmm(&a, &a, 1., 1.)?;
-    assert_eq!(dest.into_tensor().to_vec::<f64>()?, [3.; 4]);
+    assert_eq!(
+        dest.into_tensor()
+            .expect("restore tensor")
+            .to_vec::<f64>()?,
+        [3.; 4]
+    );
     Ok(())
 }
 
@@ -126,8 +131,14 @@ fn typed_bind_consumes_state_once() -> Result<()> {
         (),
         (2, DType::F32, &Device::Cpu, &mut rng),
     )?;
-    assert_eq!(a.into_tensor().to_vec::<f32>()?, [0., 0.]);
-    assert_eq!(b.into_tensor().to_vec::<f32>()?, [1., 1.]);
+    assert_eq!(
+        a.into_tensor().expect("restore tensor").to_vec::<f32>()?,
+        [0., 0.]
+    );
+    assert_eq!(
+        b.into_tensor().expect("restore tensor").to_vec::<f32>()?,
+        [1., 1.]
+    );
     let expected = Tensor::rand(2, DType::F32, &Device::Cpu, &mut reference)?;
     assert_eq!(output.to_vec::<f32>()?, expected.to_vec::<f32>()?);
     assert_eq!(rng.next_u64(), reference.next_u64());

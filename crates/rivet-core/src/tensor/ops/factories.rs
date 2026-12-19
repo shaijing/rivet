@@ -5,12 +5,12 @@ use crate::{bind, primitives};
 use rivet_kernels::factory;
 
 crate::tensor::ops::define_ops! { Factories;
-    109: FullLike => Tensor::full_like, Factory, Fixed(1) -> Tensor [value] => preserve eager(shared all) jvp(Zero) ir(Scalar "rivet.full_like") lowering(StableHlo);
-    110: Eye => Tensor::eye, Factory, Fixed(0) -> Tensor [rows, cols, diagonal, dtype, device] => factory eager(cpu all) jvp(Independent);
-    111: Linspace => Tensor::linspace, Factory, Fixed(0) -> Tensor [start, end, steps, endpoint, dtype, device] => factory eager(cpu all) jvp(Independent);
+    109: FullLike => Tensor::full_like, Factory, Fixed(1) -> Tensor [value] => preserve eager(shared all) host(all) jvp(Zero) ir(Scalar "rivet.full_like") lowering(StableHlo);
+    110: Eye => Tensor::eye, Factory, Fixed(0) -> Tensor [rows, cols, diagonal, dtype, device] => factory eager(cpu all) host(all) jvp(Independent);
+    111: Linspace => Tensor::linspace, Factory, Fixed(0) -> Tensor [start, end, steps, endpoint, dtype, device] => factory eager(cpu all) host(all) jvp(Independent);
     112: Meshgrid => Tensor::meshgrid, View, Variadic(1) -> List [indexing] => join jvp(Custom) jet(Recurrence) ir(GridIndexing "rivet.meshgrid") lowering(Decomposition, cpu_all => meshgrid);
     113: CartesianGrid => Tensor::cartesian_grid, Composite, Variadic(1) -> Tensor [indexing] => join jvp(Composite) ir(GridIndexing "rivet.cartesian_grid") lowering(Decomposition, cpu_all);
-    140: Logspace => Tensor::logspace, Factory, Fixed(0) -> Tensor [start, end, steps, base, endpoint, dtype, device] => factory eager(cpu float) jvp(Independent);
+    140: Logspace => Tensor::logspace, Factory, Fixed(0) -> Tensor [start, end, steps, base, endpoint, dtype, device] => factory eager(cpu float) host(all) jvp(Independent);
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

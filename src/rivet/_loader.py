@@ -20,7 +20,11 @@ class DataLoader:
             x = batch["images"]      # numpy array (or bytes when
             y = batch["labels"]      # as_numpy=False)
 
-    NumPy batches are read-only zero-copy views over Rust-owned CPU storage;
+    Set device="host" to return Rivet tensors in host memory. With
+    device="cpu" or device="cuda:N", Rust transfers each completed batch
+    to PJRT. Setting device takes precedence over as_numpy.
+
+    NumPy batches are read-only zero-copy views over Rust-owned host memory.
     keep a reference to the batch while using the views. Use
     :meth:`next_dlpack` for a zero-copy framework handoff or
     :meth:`next_torch` for a Torch tensor batch.
@@ -42,6 +46,7 @@ class DataLoader:
         *,
         batch_size: int | None = None,
         as_numpy: bool = True,
+        device: str | None = None,
     ) -> None:
         if isinstance(source, Pipeline):
             if batch_size is not None:
@@ -55,11 +60,17 @@ class DataLoader:
             )
 
         self.as_numpy = as_numpy
+        self.device = device
 
     def __iter__(self) -> DataLoader:
         return self
 
     def __next__(self) -> dict[str, Any]:
+        if self.device is not None:
+            batch = self._inner.next_tensors(self.device)
+            if batch is None:
+                raise StopIteration
+            return batch
         return _maybe_numpy_batch(next(self._inner), self.as_numpy)
 
     def next_dlpack(self) -> dict[str, Any]:

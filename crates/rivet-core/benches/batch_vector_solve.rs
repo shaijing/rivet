@@ -139,7 +139,7 @@ fn solves(c: &mut Criterion) {
                         .try_into_exclusive()
                         .unwrap();
                     owned.batch_triangular_solve(&a, o).unwrap();
-                    let checked = owned.into_tensor();
+                    let checked = owned.into_tensor().expect("restore tensor");
                     same(&checked, &out);
                     let mut owned = checked.try_into_exclusive().unwrap();
                     let id = format!(

@@ -5,12 +5,15 @@ use pyo3::{exceptions::PyValueError, prelude::*};
 use rivet_core::{DType, Device, Tensor};
 
 pub(crate) fn tensor_from_numpy(value: &Bound<'_, PyAny>) -> PyResult<Tensor> {
+    tensor_from_numpy_on(value, Device::Cpu)
+}
+pub(crate) fn tensor_from_numpy_on(value: &Bound<'_, PyAny>, device: Device) -> PyResult<Tensor> {
     macro_rules! read {
         ($ty:ty) => {
             if let Ok(array) = value.cast::<PyArrayDyn<$ty>>() {
                 let read = array.readonly();
                 let view = read.as_array();
-                return Tensor::from_exact_iter(view.iter().copied(), view.shape(), &Device::Cpu)
+                return Tensor::from_exact_iter(view.iter().copied(), view.shape(), &device)
                     .map_err(to_py_err);
             }
         };
@@ -26,7 +29,7 @@ pub(crate) fn tensor_from_numpy(value: &Bound<'_, PyAny>) -> PyResult<Tensor> {
         return Tensor::from_exact_iter(
             view.iter().map(|&v| u8::from(v != 0)),
             view.shape(),
-            &Device::Cpu,
+            &device,
         )
         .map_err(to_py_err);
     }

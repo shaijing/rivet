@@ -157,7 +157,7 @@ impl XlaClient {
     }
 
     fn accepts(&self, spec: &TensorSpec) -> bool {
-        spec.device.is_host_accessible() || spec.device.same_device(&self.target.device)
+        spec.device.is_cpu() || spec.device.same_device(&self.target.device)
     }
 
     /// Upload a concrete Rivet tensor once to this PJRT device.
@@ -243,7 +243,7 @@ impl XlaClient {
         }
         let text = program.stablehlo_ir_with(rivet_core::LoweringContext::for_location(
             self.device().to_owned(),
-        ))?;
+        )?)?;
         let (module_key, executable) = self.compile_module(&text, Some(&program))?;
         Ok(XlaExecutable {
             client: self.clone(),

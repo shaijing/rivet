@@ -149,7 +149,10 @@ fn random_like_draws_once_and_mutations_fail_before_writing() -> Result<()> {
         )
         .is_err()
     );
-    assert_eq!(dst.into_tensor().to_vec::<f32>()?, [2.; 3]);
+    assert_eq!(
+        dst.into_tensor().expect("restore tensor").to_vec::<f32>()?,
+        [2.; 3]
+    );
     Ok(())
 }
 

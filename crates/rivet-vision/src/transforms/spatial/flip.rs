@@ -2,7 +2,7 @@ use crate::errors::{RivetResult, invalid_argument, invalid_shape};
 use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageSample};
 use crate::transforms::{from_rgb_image, into_rgb_image, with_rgb_pixels};
 use image::imageops::{flip_horizontal, flip_vertical};
-use rivet_core::{DType, Generator, HostStorageRef, Tensor};
+use rivet_core::{DType, Generator, Tensor};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FlipDirection {
@@ -172,7 +172,7 @@ fn flip_decoded(
     }
 
     let output = sample.image.with_host_storage(|storage, layout| {
-        let HostStorageRef::U8(values) = storage else {
+        let Ok(values) = storage.as_slice::<u8>() else {
             return Err(rivet_core::Error::UnexpectedDType {
                 expected: DType::U8,
                 actual: sample.image.dtype(),

@@ -1,9 +1,7 @@
 #![deny(clippy::unwrap_used)]
 
 pub use rivet_host as host;
-pub use rivet_host::{
-    BufferElement, BufferMut, BufferRef, HostStorage, HostStorageMutRef, HostStorageRef,
-};
+pub use rivet_host::{BufferElement, BufferMut, BufferRef, BufferView, BufferViewMut};
 pub use rivet_kernels as kernels;
 pub mod backend;
 pub use backend::xla::VendorFfiRegistration;
@@ -22,7 +20,7 @@ pub fn cuda_device_count() -> Result<usize> {
     rivet_pjrt::PjrtClient::cuda_device_count().map_err(Error::Pjrt)
 }
 pub use error::{Error, Result};
-pub use rivet_host::{HOST_STORAGE_ALIGNMENT, HostElement, TensorAllocator, allocator};
+pub use rivet_host::{HOST_STORAGE_ALIGNMENT, TensorAllocator, allocator};
 pub use rivet_kernels::lapack::openblas_info;
 pub use tensor::ad::{
     DerivativeTree, DiffValue, JetSpec, JetTerms, LinearMap, Pullback, grad, hessian, jacfwd,
@@ -36,8 +34,8 @@ pub use tensor::ops::{
 pub use tensor::{
     AdvancedIndex, ConvOptions, CpuTensorView, DType, Device, ExactOutput, ExclusiveTensor,
     FftNorm, Generator, GridIndexing, GridPadding, GridSampleOptions, HostBuffer, InferredTensor,
-    Layout, LayoutRef, LinspaceElement, MatrixSide, PadMode, PaddingSide, PjrtStorage,
-    Pool2dOptions, RangeElement, ResizeMode, ResizeOptions, Shape, SpatialLayout, StftOptions,
+    Layout, LayoutRef, LinspaceElement, MatrixSide, PadMode, PaddingSide, Pool2dOptions,
+    RangeElement, ResizeMode, ResizeOptions, Shape, SpatialLayout, StftOptions, Storage,
     StorageLayout, StridedIndex, StridedLayout, Tensor, TensorDimIter, TensorElement, TensorId,
     TensorIndex, TensorSpec, TraceId, TransformContext, TransformFrame, TransformKind,
     TriangularOptions, WithDType, givens_rotation, random,

@@ -1,3 +1,4 @@
+use crate::Storage;
 use crate::tensor::Tensor;
 use crate::tensor::ops::Eager;
 use crate::{DType, Device, Result};
@@ -15,6 +16,11 @@ crate::tensor::ops::define_ops! { Convert;
 }
 
 impl Tensor {
+    /// Materialize logical values in independent host memory.
+    pub fn host(&self) -> Result<Self> {
+        self.to_device(&Device::Host)
+    }
+
     /// Transfer to the selected GPU, preserving same-device views.
     pub fn cuda(&self, index: usize) -> Result<Self> {
         self.to_device(&Device::Cuda(index))
@@ -78,7 +84,8 @@ impl Eager<[&Tensor; 1], &Device> for primitives::ToDevice {
             return Ok(this.clone());
         }
 
-        this.copy_to(device)
+        let storage = this.storage()?.to_device(this.layout()?, device)?;
+        Tensor::from_exact_owned_storage(storage, this.shape().clone())
     }
 }
 
@@ -86,7 +93,12 @@ impl Eager<[&Tensor; 1], &Device> for primitives::CopyTo {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], device: &Device) -> Result<Self::Output> {
-        let storage = this.storage()?.to_device(this.layout()?, device)?;
+        let storage = match (this.storage()?, device) {
+            (Storage::Host(host), Device::Cpu) => {
+                Storage::import_cpu(Arc::new(host.copy_logical(this.layout()?)?), this.dims())?
+            }
+            (source, _) => source.to_device(this.layout()?, device)?,
+        };
         Tensor::from_exact_owned_storage(storage, this.shape().clone())
     }
 }

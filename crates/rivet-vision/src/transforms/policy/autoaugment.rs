@@ -7,7 +7,7 @@ use crate::transforms::{
     InvertConfig, PosterizeConfig, SaturationConfig, SharpnessConfig, SolarizeConfig,
     with_rgb_pixels,
 };
-use rivet_core::{Device, Generator, HostStorageRef, Tensor};
+use rivet_core::{Device, Generator, Tensor};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AugmentOp {
@@ -181,7 +181,7 @@ fn tensor_color(sample: ImageSample, op: AugmentOp, m: f32) -> RivetResult<Image
         let inverse = (-f64::from(m)) as f32;
         Ok(Tensor::from_exact_writer::<u8, _, _>(
             [h, w, 3],
-            &Device::Cpu,
+            &Device::Host,
             |out| {
                 for y in 0..h {
                     for x in 0..w {
@@ -637,7 +637,7 @@ impl AugMixConfig {
             Ok(Tensor::from_exact_iter(
                 pixels.iter().map(|&v| f32::from(v) * plan.original_weight),
                 [h, w, 3],
-                &Device::Cpu,
+                &Device::Host,
             )?)
         })?;
         for (chain, &weight) in plan.chains.iter().zip(&plan.chain_weights) {
@@ -648,7 +648,7 @@ impl AugMixConfig {
             let aug = aug.into_decoded()?;
             mix = with_rgb_pixels(&aug.image, "AugMix", |pixels, _, _| {
                 Ok(mix.with_host_storage(|storage, _| {
-                    let HostStorageRef::F32(values) = storage else {
+                    let Ok(values) = storage.as_slice::<f32>() else {
                         unreachable!()
                     };
                     Tensor::from_exact_iter(
@@ -657,19 +657,19 @@ impl AugMixConfig {
                             .zip(pixels)
                             .map(|(&value, &pixel)| value + weight * f32::from(pixel)),
                         [h, w, 3],
-                        &Device::Cpu,
+                        &Device::Host,
                     )
                 })?)
             })?;
         }
         let image = mix.with_host_storage(|storage, _| {
-            let HostStorageRef::F32(values) = storage else {
+            let Ok(values) = storage.as_slice::<f32>() else {
                 unreachable!()
             };
             Tensor::from_exact_iter(
                 values.iter().map(|&v| v.clamp(0.0, 255.0) as u8),
                 [h, w, 3],
-                &Device::Cpu,
+                &Device::Host,
             )
         })?;
         Ok(ImageSample::Decoded(DecodedSample {

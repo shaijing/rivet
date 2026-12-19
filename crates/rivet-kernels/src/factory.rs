@@ -1,6 +1,6 @@
 //! Host factories write directly into caller-owned typed buffers.
 use crate::ReduceElement;
-use rivet_host::{AlignedBufferBuilder, HostElement, StridedBufferRef};
+use rivet_host::{AlignedBufferBuilder, BufferElement, StridedBufferRef};
 use std::ops::Add;
 
 #[derive(Debug, thiserror::Error)]
@@ -14,7 +14,7 @@ pub enum Error {
 }
 type Result<T> = std::result::Result<T, Error>;
 /// Numeric element contract for integer and floating-point ranges.
-pub trait RangeElement: HostElement + PartialEq + PartialOrd + Add<Output = Self> {
+pub trait RangeElement: BufferElement + PartialEq + PartialOrd + Add<Output = Self> {
     fn zero() -> Self;
     fn one() -> Self;
     fn checked_add(self, rhs: Self) -> Option<Self>;
@@ -112,7 +112,7 @@ impl_range_element_float!(half::f16);
 
 /// A numeric endpoint that can be interpolated without converting integer
 /// endpoints to floating point.
-pub trait LinspaceElement: HostElement {
+pub trait LinspaceElement: BufferElement {
     #[doc(hidden)]
     fn interpolate(start: Self, end: Self, index: usize, intervals: usize) -> Self;
 }

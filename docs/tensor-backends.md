@@ -147,13 +147,13 @@ top-level modules `device`, `dtype`, `layout`, `shape`, `storage` and
 | Aligned host allocations and typed views | [rivet-host](../crates/rivet-host/README.md) |
 | Host kernels | [slice kernels and audit](../crates/rivet-kernels/README.md), [custom call adapters](../crates/rivet-core/src/backend/xla/vendor_ffi.rs), [layout and storage adapters](../crates/rivet-host/src/strided.rs) |
 
-Use `rivet_core::HostStorage` and `rivet_core::HostBuffer` for host data.
+Use `rivet_host::HostBuffer` and `rivet_core::HostBuffer` for host data.
 Borrow a typed view with `host.as_buffer_ref::<f32>(&[2, 3])`. The
 [buffer examples](../crates/rivet-host/README.md#typed-buffer-views)
 show how to borrow an output with `rivet_core::BufferMut`.
 
 Python views retain their storage and require aligned, native-endian,
-C-contiguous arrays. `BufferRef` also accepts a contiguous CPU tensor.
+C-contiguous arrays. `BufferRef` also accepts a contiguous Host or CPU tensor.
 Use `tensor.host_buffer().as_buffer_ref(shape)` to pack a strided view.
 BF16 requires NumPy support for `bfloat16` (for example via `ml_dtypes`).
 
@@ -178,7 +178,7 @@ operation family owns its parameters. The [spatial inference rules](../crates/ri
 validate ranks, channels and output dimensions before dispatch. The
 [spatial lowering](../crates/rivet-core/src/ir/hlo/spatial.rs) emits StableHLO for XLA.
 Keep operation dispatch in the backend and outside element loops. Use
-`PjrtStorage` for allocation access, materialization and transfers.
+`Storage` for allocation access, materialization and transfers.
 
 ### Logical primitives
 
@@ -547,7 +547,7 @@ The registry identifies mutations with `OpKind::InPlace`. Rust callers can trans
 `ExclusiveTensor::copy_from_tensor`. Both types expose borrowed metadata
 through `spec()` and `layout()`. Transferring ownership preserves the shape,
 strides and element offset. Rust's `ExclusiveTensor::into_parts()` returns
-`(PjrtStorage, StridedLayout, TensorSpec)` and consumes the handle.
+`(Storage, StridedLayout, TensorSpec)` and consumes the handle.
 
 The destination counts as the first operand in the schema. Named updates
 such as `axpy` borrow immutable tensors. `rotate` and `swap` require a
@@ -673,7 +673,7 @@ require a contiguous copy or fail its layout check.
 
 Use `T: WithDType` for the scalar-to-dtype mapping. Generic functions that
 construct or read tensors now require `T: TensorElement`. Move direct CPU
-storage conversions to `rivet_host::HostElement`.
+storage conversions to `rivet_host::BufferElement`.
 The built-in scalar types implement all three traits.
 
 ```rust
@@ -692,8 +692,8 @@ For a backed value, `Tensor::layout()?` returns a copyable `LayoutRef` that borr
 and the tensor's `StridedLayout` (element strides and start offset).
 The tensor node stores its identity and `TensorSpec` separately from
 `TensorRepr`. The `Concrete` variant pairs shared storage
-(`Arc<PjrtStorage>`) with a physical layout. An `ExclusiveTensor` always
-owns its storage directly through `ConcreteTensor<PjrtStorage>`.
+(`Arc<Storage>`) with a physical layout. An `ExclusiveTensor` always
+owns its storage directly through `ConcreteTensor<Storage>`.
 View transformations return an owned `Layout`. Call `layout.as_ref()` to
 pass it to a kernel or `tensor.layout()?.to_owned()` to retain a layout
 independently of the tensor.
@@ -712,16 +712,31 @@ assert view.storage_bounds() == (5, 10)
 view.validate_for_storage(11)  # The last element is at offset 10.
 ```
 
-## CPU execution
+## Host memory and CPU execution
 
-`Device::Cpu` (Python `cpu`) supports host reads and exclusive writes.
-`Device::Cuda(index)` (Python `cuda:N`) uses opaque PJRT storage.
+`Device::Cpu` (Python `cpu`) is the default XLA device. `Device::Host`
+(Python `host`) holds aligned data independently of PJRT. It supports
+construction, views, packing, casts, transfers and exclusive `copy_from` writes.
+Transfer to a compute device before arithmetic, JIT or differentiation.
 
-A data writer initializes host storage directly. The first compiled use
-uploads it to PJRT. Subsequent operations reuse the shared buffer. A result
-starts with its PJRT allocation and materializes a host mirror on first CPU
-access. Exclusive writes discard the cached upload. A previously exported
-PJRT handle keeps its original immutable values.
+```python
+from rivet import Tensor
+
+batch = Tensor([[1., 2.]], device="host")
+result = batch.cpu().square().host()
+assert result.numpy().tolist() == [[1., 4.]]
+```
+
+`DataLoader(pipeline, device="host")` returns the packed images and labels as
+Host tensors. Set `device="cpu"` or `device="cuda:0"` to transfer whole batches.
+Omit the device to preserve the existing NumPy or bytes interface.
+
+Each allocation is either `Storage::Host` or `Storage::Pjrt`. CPU imports
+can retain an aligned Host allocation by reference. CPU reads pin dense
+PJRT memory for the lifetime of the handle. Exclusive writes can reuse an
+unshared imported allocation. Other PJRT outputs and live snapshots require
+a separate writable allocation. Rust callers use `exclusive.into_tensor()?`
+to restore the original device.
 
 The [primitive compiler](../crates/rivet-core/src/backend/xla/primitive.rs)
 and JIT share the [static lowering rules](../crates/rivet-core/src/ir/lowering.rs)
@@ -740,10 +755,10 @@ support. The XLA CPU runtime is included in the default build.
 ## PJRT devices
 
 Use `Device::Cpu` or `Device::Cuda(index)` in Rust and `cpu` or `cuda:N`
-in Python. Enable `cuda-13` to run on CUDA. All concrete tensors share
-the same [PJRT storage implementation](../crates/rivet-core/src/backend/xla/mod.rs).
-Same-device `to_device` shares storage. Cross-device `to_device` and every
-`copy_to` copy the logical view into independent contiguous storage.
+in Python. Enable `cuda-13` to run on CUDA. Both compute devices use
+[PJRT storage](../crates/rivet-core/src/backend/xla/mod.rs).
+Same-device `to_device` shares storage. A full dense Host tensor can share
+its immutable allocation with CPU. Use `copy_to` for an independent copy.
 `copy` preserves the original layout and copies the entire allocation.
 
 ## Batch copies and execution

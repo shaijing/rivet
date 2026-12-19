@@ -1,7 +1,7 @@
 //! Terminal batch augmentation. Randomness is keyed by output batch ordinal.
 use crate::errors::{RivetResult, invalid_argument, invalid_shape};
 use crate::sample::image::{ImageAxisOrder, ImageBatch};
-use rivet_core::{DType, Device, Generator, HostStorageRef, LayoutRef, Tensor, TensorElement};
+use rivet_core::{DType, Device, Generator, LayoutRef, Tensor, TensorElement};
 
 #[derive(Clone, Debug)]
 pub struct BatchMixConfig {
@@ -100,22 +100,25 @@ impl BatchMixConfig {
                 "MixUp requires float32 images; call to_dtype(scale=True) first",
             ));
         }
-        let images =
-            batch
-                .images
-                .with_host_storage(|storage, layout| match (storage, rectangle) {
-                    (HostStorageRef::F32(values), None) => mix_images(values, layout, lam),
-                    (HostStorageRef::F32(values), Some(rect)) => {
-                        cut_images(values, layout, batch.axis_order, rect, &batch.images)
-                    }
-                    (HostStorageRef::U8(values), Some(rect)) => {
-                        cut_images(values, layout, batch.axis_order, rect, &batch.images)
-                    }
-                    _ => Err(rivet_core::Error::UnsupportedDType {
-                        dtype: batch.images.dtype(),
-                        op: "batch mixing",
-                    }),
-                })?;
+        let images = batch.images.with_host_storage(|storage, layout| {
+            match (storage.dtype(), rectangle) {
+                (rivet_core::DType::F32, None) => {
+                    mix_images(storage.as_slice::<f32>()?, layout, lam)
+                }
+                (rivet_core::DType::F32, Some(rect)) => {
+                    let values = storage.as_slice::<f32>()?;
+                    cut_images(values, layout, batch.axis_order, rect, &batch.images)
+                }
+                (rivet_core::DType::U8, Some(rect)) => {
+                    let values = storage.as_slice::<u8>()?;
+                    cut_images(values, layout, batch.axis_order, rect, &batch.images)
+                }
+                _ => Err(rivet_core::Error::UnsupportedDType {
+                    dtype: batch.images.dtype(),
+                    op: "batch mixing",
+                }),
+            }
+        })?;
         Ok(ImageBatch {
             images,
             labels: mixed_labels,
@@ -134,7 +137,7 @@ fn mix_images(values: &[f32], layout: LayoutRef<'_>, lambda: f32) -> rivet_core:
     let weight = 1.0 - lambda;
     let start = layout.start_offset();
     let stride = layout.stride();
-    Tensor::from_exact_writer::<f32, _, _>(layout.dims(), &Device::Cpu, |out| {
+    Tensor::from_exact_writer::<f32, _, _>(layout.dims(), &Device::Host, |out| {
         for i in 0..n {
             let a = start + i * stride[0];
             let b = start + previous(i, n) * stride[0];
@@ -187,7 +190,7 @@ fn cut_images<T: TensorElement>(
                 dims[1], dims[2], dims[3], 1, stride[1], stride[2], stride[3], 0,
             ),
         };
-    Tensor::from_exact_writer::<T, _, _>(dims, &Device::Cpu, |out| {
+    Tensor::from_exact_writer::<T, _, _>(dims, &Device::Host, |out| {
         for i in 0..n {
             for plane in 0..planes {
                 let base = start + i * stride[0] + plane * plane_stride;
@@ -255,7 +258,7 @@ fn mix_labels(
             let classes = num_classes
                 .ok_or_else(|| invalid_argument("num_classes is required for index labels"))?;
             labels.with_host_storage(|storage, layout| {
-                let HostStorageRef::I64(values) = storage else {
+                let Ok(values) = storage.as_slice::<i64>() else {
                     unreachable!("validated dtype")
                 };
                 let class = |i| values[layout.start_offset() + i * layout.stride()[0]];
@@ -267,7 +270,7 @@ fn mix_labels(
                 }
                 Ok(Ok(Tensor::from_exact_writer::<f32, _, _>(
                     [n, classes],
-                    &Device::Cpu,
+                    &Device::Host,
                     |out| {
                         for i in 0..n {
                             let a = class(i) as usize;
@@ -285,7 +288,7 @@ fn mix_labels(
         [size, classes] if *size == n && *classes > 0 && labels.dtype() == DType::F32 => {
             let classes = *classes;
             labels.with_host_storage(|storage, layout| {
-                let HostStorageRef::F32(values) = storage else {
+                let Ok(values) = storage.as_slice::<f32>() else {
                     unreachable!("validated dtype")
                 };
                 if num_classes.is_some_and(|c| c != classes)
@@ -298,7 +301,7 @@ fn mix_labels(
                 let stride = layout.stride();
                 Ok(Ok(Tensor::from_exact_writer::<f32, _, _>(
                     [n, classes],
-                    &Device::Cpu,
+                    &Device::Host,
                     |out| {
                         for i in 0..n {
                             let a = layout.start_offset() + i * stride[0];

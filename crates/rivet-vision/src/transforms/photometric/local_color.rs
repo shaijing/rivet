@@ -1,5 +1,5 @@
 use crate::errors::{RivetResult, invalid_argument};
-use rivet_core::{DType, Generator, HostStorageRef, Tensor};
+use rivet_core::{DType, Generator, Tensor};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IlluminationMode {
@@ -124,7 +124,7 @@ pub(in crate::transforms) fn clahe(
     let (ys, y_weights) = tile_axis(height, grid.1 as usize);
     let tiles_x = xs.len() - 1;
     Ok(input.with_host_storage(|storage, layout| {
-        let HostStorageRef::U8(values) = storage else {
+        let Ok(values) = storage.as_slice::<u8>() else {
             unreachable!()
         };
         let pixels = crate::transforms::contiguous_values(values, layout)?;
@@ -237,12 +237,14 @@ pub(in crate::transforms) fn vignette(
                 })
             }};
         }
-        match storage {
-            HostStorageRef::U8(values) => {
+        match storage.dtype() {
+            rivet_core::DType::U8 => {
+                let values = storage.as_slice::<u8>()?;
                 write_pixels!(values, |value, gain: f64| (f64::from(value) * gain).round()
                     as u8)
             }
-            HostStorageRef::F32(values) => {
+            rivet_core::DType::F32 => {
+                let values = storage.as_slice::<f32>()?;
                 write_pixels!(values, |value, gain: f64| value * gain as f32)
             }
             _ => unreachable!(),
@@ -328,7 +330,7 @@ pub(in crate::transforms) fn planckian_jitter(input: &Tensor, kelvin: f64) -> Ri
     }
     let input = input.contiguous()?;
     Ok(input.with_host_storage(|storage, layout| {
-        let HostStorageRef::F32(values) = storage else {
+        let Ok(values) = storage.as_slice::<f32>() else {
             unreachable!()
         };
         let pixels = crate::transforms::contiguous_values(values, layout)?;
@@ -428,9 +430,13 @@ fn apply_light_field(
                 })
             }};
         }
-        match storage {
-            HostStorageRef::U8(values) => write_gain!(values, 255.0, |v: f64| v.round() as u8),
-            HostStorageRef::F32(values) => {
+        match storage.dtype() {
+            rivet_core::DType::U8 => {
+                let pixels = storage.as_slice::<u8>()?;
+                write_gain!(pixels, 255.0, |v: f64| v.round() as u8)
+            }
+            rivet_core::DType::F32 => {
+                let values = storage.as_slice::<f32>()?;
                 write_gain!(values, 1.0, |v: f64| v.clamp(0.0, 1.0) as f32)
             }
             _ => unreachable!(),

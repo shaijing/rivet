@@ -1,30 +1,137 @@
 mod transfer;
-pub use crate::backend::xla::PjrtStorage;
+use crate::{DType, Device, Error, LayoutRef, Result, TensorElement};
+use rivet_host::{BufferView, HostBuffer};
+use rivet_pjrt::PjrtBuffer;
+use std::sync::Arc;
 
-use crate::{DType, LayoutRef, Result, TensorElement};
-use rivet_host::HostStorage;
-impl PjrtStorage {
-    pub(super) fn base_ptr(&self) -> *const u8 {
-        self.host().map_or(std::ptr::null(), HostStorage::base_ptr)
+/// A concrete allocation has exactly one owner model, independent of tensor views.
+pub enum Storage {
+    Host(Arc<HostBuffer>),
+    Pjrt(PjrtBuffer),
+}
+
+impl std::fmt::Debug for Storage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Storage")
+            .field("device", &self.device())
+            .field("len", &self.len())
+            .field("dtype", &self.dtype())
+            .finish()
     }
-    pub(super) fn base_alignment(&self) -> usize {
-        self.host().map_or(1, HostStorage::base_alignment)
+}
+impl Storage {
+    pub fn from_host(host: HostBuffer) -> Self {
+        Self::Host(Arc::new(host))
     }
-    pub(super) fn effective_alignment(&self, layout: LayoutRef<'_>) -> Result<usize> {
-        if self.device().is_cpu() {
-            self.host()?.effective_alignment(layout)
-        } else {
-            Ok(1)
+    pub(crate) fn resident(&self) -> Option<&PjrtBuffer> {
+        match self {
+            Self::Host(_) => None,
+            Self::Pjrt(b) => Some(b),
         }
     }
+    pub fn device(&self) -> Device {
+        match self {
+            Self::Host(_) => Device::Host,
+            Self::Pjrt(b) => b.device().into(),
+        }
+    }
+    pub fn dtype(&self) -> DType {
+        match self {
+            Self::Host(b) => b.dtype(),
+            Self::Pjrt(b) => b.spec().dtype.into(),
+        }
+    }
+    pub fn len(&self) -> usize {
+        match self {
+            Self::Host(b) => b.len(),
+            Self::Pjrt(b) => {
+                b.spec().byte_len().expect("verified PJRT spec") / self.dtype().size_in_bytes()
+            }
+        }
+    }
+    pub(crate) fn allocation(&self) -> Option<Arc<HostBuffer>> {
+        match self {
+            Self::Host(b) => Some(b.clone()),
+            Self::Pjrt(b) => b.imported_host(),
+        }
+    }
+    pub(crate) fn view(&self) -> Result<BufferView<'_>> {
+        match self {
+            Self::Host(b) => Ok(b.view()),
+            Self::Pjrt(b) if self.device().is_cpu() => Ok(BufferView::from_bytes(
+                b.cpu_bytes().map_err(Error::Pjrt)?,
+                self.dtype(),
+            )?),
+            _ => Err(Error::UnsupportedBackendOperation { op: "CPU slice" }),
+        }
+    }
+    pub(super) fn base_ptr(&self) -> *const u8 {
+        self.view().map_or(std::ptr::null(), |v| v.bytes().as_ptr())
+    }
+    pub(super) fn base_alignment(&self) -> usize {
+        if !self.device().is_host_accessible() {
+            return 1;
+        }
+        if self.is_empty() {
+            return crate::HOST_STORAGE_ALIGNMENT;
+        }
+        let addr = self.base_ptr().addr();
+        if addr == 0 {
+            1
+        } else {
+            crate::HOST_STORAGE_ALIGNMENT.min(1usize << addr.trailing_zeros())
+        }
+    }
+    pub(super) fn effective_alignment(&self, layout: LayoutRef<'_>) -> Result<usize> {
+        layout.validate_for_storage(self.len())?;
+        let offset = layout
+            .start_offset()
+            .checked_mul(self.dtype().size_in_bytes())
+            .ok_or(Error::StorageOutOfBounds)?;
+        if offset == 0 || layout.elem_count() == 0 {
+            return Ok(self.base_alignment());
+        }
+        Ok(self.base_alignment().min(1usize << offset.trailing_zeros()))
+    }
     pub(crate) fn as_slice<T: TensorElement>(&self) -> Result<&[T]> {
-        Ok(T::host_storage_as_slice(self.host()?)?)
+        Ok(self.view()?.as_slice()?)
     }
     pub(crate) fn as_mut_slice<T: TensorElement>(&mut self) -> Result<&mut [T]> {
-        Ok(T::host_storage_as_mut_slice(self.host_mut()?)?)
+        let Self::Host(data) = self else {
+            return Err(Error::UnsupportedBackendOperation {
+                op: "mutable PJRT storage",
+            });
+        };
+        Ok(Arc::get_mut(data)
+            .ok_or(Error::UnsupportedBackendOperation {
+                op: "shared allocation",
+            })?
+            .as_mut_slice()?)
+    }
+
+    // Drop the immutable PJRT handle before claiming a writable allocation.
+    // Outstanding PJRT users and exported snapshots retain their own Arc.
+    pub(crate) fn writable(self) -> std::result::Result<Self, Self> {
+        if let Self::Host(data) = self {
+            return Arc::try_unwrap(data)
+                .map(Self::from_host)
+                .map_err(Self::Host);
+        }
+        let data = match self.allocation() {
+            Some(data) => data,
+            None => match self
+                .view()
+                .and_then(|v| Ok(HostBuffer::from_bytes(v.bytes(), v.dtype())?))
+            {
+                Ok(data) => Arc::new(data),
+                Err(_) => return Err(self),
+            },
+        };
+        drop(self);
+        Ok(Self::Host(Arc::new(Arc::unwrap_or_clone(data))))
     }
     pub fn can_transfer_exclusively(&self) -> bool {
-        self.device().is_cpu()
+        self.device().is_host_accessible()
     }
     pub fn same_device(&self, rhs: &Self) -> bool {
         self.device() == rhs.device()
@@ -33,15 +140,18 @@ impl PjrtStorage {
         self.len() == 0
     }
     pub fn try_clone(&self, layout: LayoutRef<'_>) -> Result<Self> {
-        if self.device().is_cpu() {
-            Ok(Self::from_host(self.host()?.try_clone(layout)?))
+        if let Self::Host(host) = self {
+            Ok(Self::from_host(host.try_clone(layout)?))
         } else {
             self.copy_all(layout)
         }
     }
     pub fn to_dtype(&self, layout: LayoutRef<'_>, dtype: DType) -> Result<Self> {
-        if self.device().is_cpu() {
-            Ok(Self::from_host(self.host()?.to_dtype(layout, dtype)?))
+        if let Self::Host(host) = self {
+            Ok(Self::from_host(host.to_dtype(layout, dtype)?))
+        } else if let Some(source) = self.allocation() {
+            // Preserve alignment and exclusive ownership across a data conversion.
+            Self::import_cpu(Arc::new(source.to_dtype(layout, dtype)?), layout.dims())
         } else {
             self.copy_view(layout, dtype)
         }
@@ -66,9 +176,9 @@ mod tests {
             DType::F32,
             DType::F64,
         ] {
-            let storage = PjrtStorage::from_host(rivet_host::zeros(shape.dims(), dtype).unwrap());
+            let storage = Storage::from_host(rivet_host::zeros(shape.dims(), dtype).unwrap());
             assert_eq!(storage.dtype(), dtype);
-            assert!(storage.device().same_device(&Device::Cpu));
+            assert!(storage.device().same_device(&Device::Host));
             assert!(storage.same_device(&storage));
         }
     }

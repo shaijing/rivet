@@ -314,7 +314,7 @@ impl GrayscaleConfig {
         let output_image = with_rgb_pixels(&image, "grayscale", |pixels, _, _| {
             Ok(Tensor::from_exact_writer::<u8, _, _>(
                 [height, width, output_channels],
-                &Device::Cpu,
+                &Device::Host,
                 |write| {
                     for rgb in pixels.chunks_exact(3) {
                         let gray = luma(rgb);
@@ -656,8 +656,6 @@ mod tests {
 }
 
 pub(in crate::transforms) fn random_gamma(input: &Tensor, exponent: f64) -> RivetResult<Tensor> {
-    use rivet_core::HostStorageRef;
-
     if !matches!(input.dims(), [h, w, c] if *h > 0 && *w > 0 && *c > 0)
         || !matches!(input.dtype(), DType::U8 | DType::F32)
     {
@@ -669,26 +667,29 @@ pub(in crate::transforms) fn random_gamma(input: &Tensor, exponent: f64) -> Rive
         return Ok(input.clone());
     }
     let input = input.contiguous()?;
-    Ok(input.with_host_storage(|storage, layout| match storage {
-        HostStorageRef::U8(values) => {
-            let lut = GammaConfig::new(exponent, 1.0).lut();
-            Tensor::from_exact_iter(
-                crate::transforms::contiguous_values(values, layout)?
+    Ok(
+        input.with_host_storage(|storage, layout| match storage.dtype() {
+            rivet_core::DType::U8 => {
+                let values = storage.as_slice::<u8>()?;
+                let lut = GammaConfig::new(exponent, 1.0).lut();
+                Tensor::from_exact_iter(
+                    crate::transforms::contiguous_values(values, layout)?
+                        .iter()
+                        .map(|&v| lut[v as usize]),
+                    input.dims(),
+                    input.device(),
+                )
+            }
+            rivet_core::DType::F32 => Tensor::from_exact_iter(
+                crate::transforms::contiguous_values(storage.as_slice::<f32>()?, layout)?
                     .iter()
-                    .map(|&v| lut[v as usize]),
+                    .map(|&v| f64::from(v.clamp(0.0, 1.0)).powf(exponent) as f32),
                 input.dims(),
                 input.device(),
-            )
-        }
-        HostStorageRef::F32(values) => Tensor::from_exact_iter(
-            crate::transforms::contiguous_values(values, layout)?
-                .iter()
-                .map(|&v| f64::from(v.clamp(0.0, 1.0)).powf(exponent) as f32),
-            input.dims(),
-            input.device(),
-        ),
-        _ => unreachable!(),
-    })?)
+            ),
+            _ => unreachable!(),
+        })?,
+    )
 }
 
 pub(in crate::transforms) fn random_brightness_contrast(
@@ -698,7 +699,6 @@ pub(in crate::transforms) fn random_brightness_contrast(
     brightness_by_max: bool,
     safe: bool,
 ) -> RivetResult<Tensor> {
-    use rivet_core::HostStorageRef;
     let [h, w, channels] = *input.dims() else {
         return Err(invalid_argument(
             "RandomBrightnessContrast expects HWC input",
@@ -724,76 +724,80 @@ pub(in crate::transforms) fn random_brightness_contrast(
         (gain, offset.clamp(0.0, 1.0 - gain))
     };
     let input = input.contiguous()?;
-    Ok(input.with_host_storage(|storage, layout| match storage {
-        HostStorageRef::U8(values) => {
-            let pixels = crate::transforms::contiguous_values(values, layout)?;
-            let mean = if brightness_by_max || contrast == 1.0 {
-                0
-            } else if channels == 3 {
-                let sum: u64 = pixels.chunks_exact(3).map(|p| u64::from(luma(p))).sum();
-                (sum as f64 / (h * w) as f64).round() as u8
-            } else {
-                let sum: u64 = pixels.iter().map(|&v| u64::from(v)).sum();
-                (sum as f64 / pixels.len() as f64).round() as u8
-            };
-            let (gain, offset) = affine(f64::from(mean) / 255.0);
-            let lut: [u8; 256] = std::array::from_fn(|v| {
-                if safe {
-                    (v as f64 * gain + 255.0 * offset).round() as u8
-                } else if brightness_by_max {
-                    (v as f64 * contrast + 255.0 * brightness).round() as u8
+    Ok(
+        input.with_host_storage(|storage, layout| match storage.dtype() {
+            rivet_core::DType::U8 => {
+                let values = storage.as_slice::<u8>()?;
+                let pixels = crate::transforms::contiguous_values(values, layout)?;
+                let mean = if brightness_by_max || contrast == 1.0 {
+                    0
+                } else if channels == 3 {
+                    let sum: u64 = pixels.chunks_exact(3).map(|p| u64::from(luma(p))).sum();
+                    (sum as f64 / (h * w) as f64).round() as u8
                 } else {
-                    blend(0, blend(mean, v as u8, contrast as f32), multiplier as f32)
-                }
-            });
-            Tensor::from_exact_iter(
-                pixels.iter().map(|&v| lut[v as usize]),
-                input.dims(),
-                input.device(),
-            )
-        }
-        HostStorageRef::F32(values) => {
-            let pixels = crate::transforms::contiguous_values(values, layout)?;
-            let mean = if brightness_by_max || contrast == 1.0 {
-                0.0
-            } else if channels == 3 {
-                pixels
-                    .chunks_exact(3)
-                    .map(|p| {
-                        0.299 * f64::from(p[0]) + 0.587 * f64::from(p[1]) + 0.114 * f64::from(p[2])
-                    })
-                    .sum::<f64>()
-                    / (h * w) as f64
-            } else {
-                pixels.iter().map(|&v| f64::from(v)).sum::<f64>() / pixels.len() as f64
-            };
-            let (gain, offset) = affine(mean);
-            Tensor::from_exact_iter(
-                pixels.iter().map(|&v| {
-                    let v = f64::from(v);
-                    let adjusted = if safe {
-                        v * gain + offset
+                    let sum: u64 = pixels.iter().map(|&v| u64::from(v)).sum();
+                    (sum as f64 / pixels.len() as f64).round() as u8
+                };
+                let (gain, offset) = affine(f64::from(mean) / 255.0);
+                let lut: [u8; 256] = std::array::from_fn(|v| {
+                    if safe {
+                        (v as f64 * gain + 255.0 * offset).round() as u8
                     } else if brightness_by_max {
-                        v * contrast + brightness
+                        (v as f64 * contrast + 255.0 * brightness).round() as u8
                     } else {
-                        (mean + (v - mean) * contrast).clamp(0.0, 1.0) * multiplier
-                    };
-                    adjusted.clamp(0.0, 1.0) as f32
-                }),
-                input.dims(),
-                input.device(),
-            )
-        }
-        _ => unreachable!(),
-    })?)
+                        blend(0, blend(mean, v as u8, contrast as f32), multiplier as f32)
+                    }
+                });
+                Tensor::from_exact_iter(
+                    pixels.iter().map(|&v| lut[v as usize]),
+                    input.dims(),
+                    input.device(),
+                )
+            }
+            rivet_core::DType::F32 => {
+                let values = storage.as_slice::<f32>()?;
+                let pixels = crate::transforms::contiguous_values(values, layout)?;
+                let mean = if brightness_by_max || contrast == 1.0 {
+                    0.0
+                } else if channels == 3 {
+                    pixels
+                        .chunks_exact(3)
+                        .map(|p| {
+                            0.299 * f64::from(p[0])
+                                + 0.587 * f64::from(p[1])
+                                + 0.114 * f64::from(p[2])
+                        })
+                        .sum::<f64>()
+                        / (h * w) as f64
+                } else {
+                    pixels.iter().map(|&v| f64::from(v)).sum::<f64>() / pixels.len() as f64
+                };
+                let (gain, offset) = affine(mean);
+                Tensor::from_exact_iter(
+                    pixels.iter().map(|&v| {
+                        let v = f64::from(v);
+                        let adjusted = if safe {
+                            v * gain + offset
+                        } else if brightness_by_max {
+                            v * contrast + brightness
+                        } else {
+                            (mean + (v - mean) * contrast).clamp(0.0, 1.0) * multiplier
+                        };
+                        adjusted.clamp(0.0, 1.0) as f32
+                    }),
+                    input.dims(),
+                    input.device(),
+                )
+            }
+            _ => unreachable!(),
+        })?,
+    )
 }
 
 pub(in crate::transforms) fn hue_saturation_value(
     input: &Tensor,
     shifts: [f64; 3],
 ) -> RivetResult<Tensor> {
-    use rivet_core::HostStorageRef;
-
     let [h, w, channels] = *input.dims() else {
         return Err(invalid_argument(
             "HueSaturationValue expects rank-3 HWC input",
@@ -868,11 +872,15 @@ pub(in crate::transforms) fn hue_saturation_value(
                 }
             }};
         }
-        match storage {
-            HostStorageRef::U8(values) => {
+        match storage.dtype() {
+            rivet_core::DType::U8 => {
+                let values = storage.as_slice::<u8>()?;
                 write_hsv!(values, 1.0 / 255.0, |v: f64| (v * 255.0).round() as u8)
             }
-            HostStorageRef::F32(values) => write_hsv!(values, 1.0, |v| v as f32),
+            rivet_core::DType::F32 => {
+                let pixels = storage.as_slice::<f32>()?;
+                write_hsv!(pixels, 1.0, |v| v as f32)
+            }
             _ => unreachable!(),
         }
     })?)
@@ -934,8 +942,6 @@ impl ColorizeConfig {
         input: &Tensor,
         rng: &mut Generator,
     ) -> RivetResult<Tensor> {
-        use rivet_core::HostStorageRef;
-
         let [h, w, 1] = *input.dims() else {
             return Err(invalid_argument("Colorize requires HWC grayscale input"));
         };
@@ -971,33 +977,37 @@ impl ColorizeConfig {
             std::array::from_fn::<_, 3, _>(|i| a[i] + t * (b[i] - a[i]))
         };
         let input = input.contiguous()?;
-        Ok(input.with_host_storage(|storage, layout| match storage {
-            HostStorageRef::U8(values) => {
-                let lut: [[u8; 3]; 256] =
-                    std::array::from_fn(|v| map(v as f64).map(|c| c.round() as u8));
-                let values = crate::transforms::contiguous_values(values, layout)?;
-                Tensor::from_exact_writer([h, w, 3], input.device(), |out| {
-                    for &value in values {
-                        for v in lut[value as usize] {
-                            out.write_next(v)?;
+        Ok(
+            input.with_host_storage(|storage, layout| match storage.dtype() {
+                rivet_core::DType::U8 => {
+                    let values = storage.as_slice::<u8>()?;
+                    let lut: [[u8; 3]; 256] =
+                        std::array::from_fn(|v| map(v as f64).map(|c| c.round() as u8));
+                    let values = crate::transforms::contiguous_values(values, layout)?;
+                    Tensor::from_exact_writer([h, w, 3], input.device(), |out| {
+                        for &value in values {
+                            for v in lut[value as usize] {
+                                out.write_next(v)?;
+                            }
                         }
-                    }
-                    Ok(())
-                })
-            }
-            HostStorageRef::F32(values) => {
-                let values = crate::transforms::contiguous_values(values, layout)?;
-                Tensor::from_exact_writer([h, w, 3], input.device(), |out| {
-                    for &value in values {
-                        for v in map(f64::from(value.clamp(0.0, 1.0)) * 255.0) {
-                            out.write_next((v / 255.0) as f32)?;
+                        Ok(())
+                    })
+                }
+                rivet_core::DType::F32 => {
+                    let values = storage.as_slice::<f32>()?;
+                    let values = crate::transforms::contiguous_values(values, layout)?;
+                    Tensor::from_exact_writer([h, w, 3], input.device(), |out| {
+                        for &value in values {
+                            for v in map(f64::from(value.clamp(0.0, 1.0)) * 255.0) {
+                                out.write_next((v / 255.0) as f32)?;
+                            }
                         }
-                    }
-                    Ok(())
-                })
-            }
-            _ => unreachable!(),
-        })?)
+                        Ok(())
+                    })
+                }
+                _ => unreachable!(),
+            })?,
+        )
     }
 }
 
@@ -1006,7 +1016,6 @@ pub(in crate::transforms) fn exposure_matching(
     target: f64,
     gain_range: Option<(f64, f64)>,
 ) -> RivetResult<Tensor> {
-    use rivet_core::HostStorageRef;
     if !matches!(input.dims(), [h, w, c] if *h > 0 && *w > 0 && *c > 0)
         || !matches!(input.dtype(), DType::U8 | DType::F32)
     {
@@ -1019,42 +1028,46 @@ pub(in crate::transforms) fn exposure_matching(
         gain_range.map_or(ratio, |(lo, hi)| ratio.clamp(lo, hi))
     };
     let input = input.contiguous()?;
-    Ok(input.with_host_storage(|storage, layout| match storage {
-        HostStorageRef::U8(values) => {
-            let pixels = crate::transforms::contiguous_values(values, layout)?;
-            let sum: u64 = pixels.iter().map(|&v| u64::from(v)).sum();
-            if sum == 0 {
-                return Ok(input.clone());
+    Ok(
+        input.with_host_storage(|storage, layout| match storage.dtype() {
+            rivet_core::DType::U8 => {
+                let values = storage.as_slice::<u8>()?;
+                let pixels = crate::transforms::contiguous_values(values, layout)?;
+                let sum: u64 = pixels.iter().map(|&v| u64::from(v)).sum();
+                if sum == 0 {
+                    return Ok(input.clone());
+                }
+                let gain = gain((sum as f64 / pixels.len() as f64) / 255.0);
+                if gain == 1.0 {
+                    return Ok(input.clone());
+                }
+                let lut: [u8; 256] = std::array::from_fn(|v| (v as f64 * gain).round() as u8);
+                Tensor::from_exact_iter(
+                    pixels.iter().map(|&v| lut[v as usize]),
+                    input.dims(),
+                    input.device(),
+                )
             }
-            let gain = gain((sum as f64 / pixels.len() as f64) / 255.0);
-            if gain == 1.0 {
-                return Ok(input.clone());
+            rivet_core::DType::F32 => {
+                let values = storage.as_slice::<f32>()?;
+                let pixels = crate::transforms::contiguous_values(values, layout)?;
+                let sum = pixels.iter().map(|&v| f64::from(v)).sum::<f64>();
+                if sum <= 0.0 {
+                    return Ok(input.clone());
+                }
+                let gain = gain(sum / pixels.len() as f64);
+                if gain == 1.0 {
+                    return Ok(input.clone());
+                }
+                Tensor::from_exact_iter(
+                    pixels
+                        .iter()
+                        .map(|&v| (f64::from(v) * gain).clamp(0.0, 1.0) as f32),
+                    input.dims(),
+                    input.device(),
+                )
             }
-            let lut: [u8; 256] = std::array::from_fn(|v| (v as f64 * gain).round() as u8);
-            Tensor::from_exact_iter(
-                pixels.iter().map(|&v| lut[v as usize]),
-                input.dims(),
-                input.device(),
-            )
-        }
-        HostStorageRef::F32(values) => {
-            let pixels = crate::transforms::contiguous_values(values, layout)?;
-            let sum = pixels.iter().map(|&v| f64::from(v)).sum::<f64>();
-            if sum <= 0.0 {
-                return Ok(input.clone());
-            }
-            let gain = gain(sum / pixels.len() as f64);
-            if gain == 1.0 {
-                return Ok(input.clone());
-            }
-            Tensor::from_exact_iter(
-                pixels
-                    .iter()
-                    .map(|&v| (f64::from(v) * gain).clamp(0.0, 1.0) as f32),
-                input.dims(),
-                input.device(),
-            )
-        }
-        _ => unreachable!(),
-    })?)
+            _ => unreachable!(),
+        })?,
+    )
 }

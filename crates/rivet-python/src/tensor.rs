@@ -47,7 +47,7 @@ impl PyHostBuffer {
         buffer::PyBufferRef::from_host(py, self, shape)
     }
 
-    /// Return a CPU tensor sharing the complete buffer.
+    /// Return a Host tensor sharing the complete buffer.
     fn to_tensor(&self, shape: Vec<usize>) -> PyResult<PyTensor> {
         self.0
             .to_tensor(shape)
@@ -70,6 +70,7 @@ impl From<Tensor> for PyTensor {
 
 fn device_name(device: &Device) -> String {
     match *device {
+        Device::Host => "host".to_owned(),
         Device::Cpu => "cpu".to_owned(),
         Device::Cuda(i) => format!("cuda:{i}"),
     }
@@ -84,8 +85,9 @@ pub(crate) fn transfer_error(error: Error) -> PyErr {
     }
 }
 
-fn device_from_name(name: &str) -> PyResult<Device> {
+pub(crate) fn device_from_name(name: &str) -> PyResult<Device> {
     match name {
+        "host" => Ok(Device::Host),
         "cpu" => Ok(Device::Cpu),
         s if s.starts_with("cuda:") => s[5..]
             .parse::<usize>()
@@ -346,22 +348,18 @@ impl PyTensor {
             .import("numpy")?
             .getattr("asarray")?
             .call((data,), Some(&kwargs))?;
-        let mut tensor = Self::from_numpy(&array)?;
+        let mut tensor = Self::from_numpy(&array, device.unwrap_or("cpu"))?;
         if cast_bf16 {
             tensor = tensor.astype(py, "bfloat16")?;
-        }
-        if let Some(d) = target {
-            tensor.inner = py
-                .detach(|| tensor.inner.to_device(&d))
-                .map_err(transfer_error)?;
         }
         Ok(tensor)
     }
 
-    /// Copy a NumPy array into aligned, Rust-owned CPU storage.
+    /// Copy a NumPy array to the requested device.
     #[staticmethod]
-    fn from_numpy(array: &Bound<'_, PyAny>) -> PyResult<Self> {
-        tensor_from_numpy(array).map(Self::from)
+    #[pyo3(signature=(array, *, device="cpu"))]
+    fn from_numpy(array: &Bound<'_, PyAny>, device: &str) -> PyResult<Self> {
+        crate::numpy::tensor_from_numpy_on(array, device_from_name(device)?).map(Self::from)
     }
 
     #[staticmethod]
@@ -437,7 +435,7 @@ impl PyTensor {
     #[getter]
     fn device_index(&self) -> Option<usize> {
         match self.inner.device().to_owned() {
-            Device::Cpu => None,
+            Device::Host | Device::Cpu => None,
             Device::Cuda(i) => Some(i),
         }
     }
@@ -752,7 +750,7 @@ impl PyTensor {
             .map_err(to_py_err)
     }
 
-    /// Share complete contiguous CPU storage or pack the logical values on the host.
+    /// Share a complete Host allocation or CPU import, or pack the logical values on the host.
     fn host_buffer(&self, py: Python<'_>) -> PyResult<PyHostBuffer> {
         py.detach(|| self.inner.host_buffer())
             .map(PyHostBuffer)

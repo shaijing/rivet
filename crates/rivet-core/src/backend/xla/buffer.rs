@@ -145,15 +145,15 @@ macro_rules! slots{
             }
             /// # Safety
             /// Requires an initialized CPU input disjoint from all writes.
-            pub(super) unsafe fn read(&self)->Result<crate::HostStorageRef<'_>,FfiError>{
-                match self{$(Self::$kind(b)=>Ok(crate::HostStorageRef::$kind(unsafe{b.input()?}.as_slice()))),+}
+            pub(super) unsafe fn read(&self)->Result<crate::BufferView<'_>,FfiError>{
+                match self{$(Self::$kind(b)=>Ok(crate::BufferView::new(unsafe{b.input()?}.as_slice()))),+}
             }
             /// # Safety
             /// Requires exclusive access to the entire CPU output.
-            pub(super) unsafe fn write(&mut self)->Result<(&[usize],crate::HostStorageMutRef<'_>),FfiError>{
+            pub(super) unsafe fn write(&mut self)->Result<(&[usize],crate::BufferViewMut<'_>),FfiError>{
                 match self{$(Self::$kind(b)=>{
                     let data=unsafe{b.output(None)?}.into_parts();
-                    Ok((data.0,crate::HostStorageMutRef::$kind(data.1)))
+                    Ok((data.0,crate::BufferViewMut::new(data.1)))
                 }),+}
             }
         }

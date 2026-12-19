@@ -1,6 +1,6 @@
 use crate::errors::{RivetResult, invalid_argument};
 use crate::transforms::contiguous_values;
-use rivet_core::{DType, Generator, HostStorageRef, Tensor, TensorElement};
+use rivet_core::{DType, Generator, Tensor, TensorElement};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ArtifactElement {
@@ -252,23 +252,25 @@ impl AnnotationArtifactsConfig {
             }
         }
         let input = input.contiguous()?;
-        Ok(input.with_host_storage(|storage, layout| match storage {
-            HostStorageRef::U8(v) => write(
-                &input,
-                contiguous_values(v, layout)?,
-                &raster.marks,
-                c,
-                |v| v,
-            ),
-            HostStorageRef::F32(v) => write(
-                &input,
-                contiguous_values(v, layout)?,
-                &raster.marks,
-                c,
-                |v| f32::from(v) / 255.0,
-            ),
-            _ => unreachable!(),
-        })?)
+        Ok(
+            input.with_host_storage(|storage, layout| match storage.dtype() {
+                rivet_core::DType::U8 => write(
+                    &input,
+                    contiguous_values(storage.as_slice::<u8>()?, layout)?,
+                    &raster.marks,
+                    c,
+                    |v| v,
+                ),
+                rivet_core::DType::F32 => write(
+                    &input,
+                    contiguous_values(storage.as_slice::<f32>()?, layout)?,
+                    &raster.marks,
+                    c,
+                    |v| f32::from(v) / 255.0,
+                ),
+                _ => unreachable!(),
+            })?,
+        )
     }
 }
 

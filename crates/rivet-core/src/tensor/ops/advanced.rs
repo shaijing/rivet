@@ -1,6 +1,6 @@
 use crate::tensor::ops::Eager;
 use crate::tensor::{Tensor, TensorIndex, axis::resolve};
-use crate::{DType, Error, Layout, LayoutRef, PjrtStorage, Result, Shape, TensorElement};
+use crate::{DType, Error, Layout, LayoutRef, Result, Shape, Storage, TensorElement};
 use crate::{bind, primitives};
 use std::ops::Range;
 
@@ -176,7 +176,7 @@ impl Tensor {
 // The remaining axes retain their basic-view strides. Every cursor advances
 // in the same row-major order, so offsets never need an output-sized buffer.
 struct Column<'a> {
-    data: &'a PjrtStorage,
+    data: &'a Storage,
     layout: Layout,
     size: usize,
     step: usize,
@@ -642,9 +642,8 @@ impl Eager<(&Tensor, &[AdvancedIndex<'_>]), ()> for primitives::AdvancedIndex {
     }
 }
 /// Read integer coordinates exactly, including large signed labels.
-fn coordinate(data: &PjrtStorage, offset: usize) -> Result<i64> {
-    use crate::HostStorageRef;
-    let values = data.host()?.as_ref();
+fn coordinate(data: &Storage, offset: usize) -> Result<i64> {
+    let values = data.view()?;
     macro_rules! read {
         ($v:expr) => {
             $v.get(offset)
@@ -653,12 +652,12 @@ fn coordinate(data: &PjrtStorage, offset: usize) -> Result<i64> {
                 .ok_or(Error::StorageOutOfBounds)
         };
     }
-    match values {
-        HostStorageRef::U8(v) => read!(v),
-        HostStorageRef::U32(v) => read!(v),
-        HostStorageRef::I16(v) => read!(v),
-        HostStorageRef::I32(v) => read!(v),
-        HostStorageRef::I64(v) => read!(v),
+    match values.dtype() {
+        DType::U8 => read!(values.as_slice::<u8>()?),
+        DType::U32 => read!(values.as_slice::<u32>()?),
+        DType::I16 => read!(values.as_slice::<i16>()?),
+        DType::I32 => read!(values.as_slice::<i32>()?),
+        DType::I64 => read!(values.as_slice::<i64>()?),
         _ => Err(Error::UnsupportedDTypeForOp {
             op: "index",
             dtype: values.dtype(),

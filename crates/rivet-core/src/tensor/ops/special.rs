@@ -64,7 +64,7 @@ impl ExclusiveTensor {
         params: &'a OpParams,
     ) -> Result<()> {
         other.validate(self, Op::ID, params)?;
-        if !self.device().is_cpu() {
+        if !self.device().supports(Op::ID, self.dtype()) {
             return Err(crate::Error::UnsupportedBackendOperation { op: Op::ID.name() });
         }
         Op::apply(self, other, params)

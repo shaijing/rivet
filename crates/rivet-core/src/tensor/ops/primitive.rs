@@ -90,6 +90,7 @@ pub struct Primitive {
     pub kind: OpKind,
     pub jet_kind: JetKind,
     pub ir_kind: crate::IrKind,
+    pub(crate) host_dtypes: &'static [crate::DType],
     pub(crate) eager_dtypes: Option<EagerDTypes>,
     pub lowering: Option<crate::LoweringRegistration>,
     pub(crate) ir: Option<crate::ir::Definition>,

@@ -312,7 +312,7 @@ pub(super) fn apply(
                 if keep.len() != values.len() / 4 {
                     s = s.retain_instances(&keep)?;
                 }
-                let b = Tensor::from_vec(mapped, [keep.len(), 4], &Device::Cpu)?;
+                let b = Tensor::from_vec(mapped, [keep.len(), 4], &Device::Host)?;
                 s.boxes = Some(convert_boxes(&b, BoxFormat::Xyxy, s.box_format)?);
             }
             if let Some(points) = &s.keypoints {
@@ -321,7 +321,7 @@ pub(super) fn apply(
                     .chunks_exact(2)
                     .flat_map(|p| map.keypoint([p[0], p[1]]))
                     .collect();
-                s.keypoints = Some(Tensor::from_vec(mapped, points.dims(), &Device::Cpu)?);
+                s.keypoints = Some(Tensor::from_vec(mapped, points.dims(), &Device::Host)?);
             }
             Ok(s)
         }

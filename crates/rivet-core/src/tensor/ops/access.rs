@@ -1,13 +1,13 @@
-use crate::HostStorageRef;
+use crate::BufferView;
 use crate::tensor::ops::Eager;
 use crate::tensor::{ExclusiveTensor, Tensor, Tensor_, TensorId, TensorRepr};
 use crate::{DType, Error, LayoutRef, Result, TensorElement};
-use crate::{PjrtStorage, StorageLayout};
+use crate::{Storage, StorageLayout};
 use crate::{bind, primitives};
 use std::sync::Arc;
 
 crate::tensor::ops::define_ops! { Access;
-    298: FlattenAll => Tensor::flatten_all, Composite, Fixed(1) -> Tensor [] => view eager(shared all) jvp(Linear) ir(Plain "rivet.flatten_all") lowering(StableHlo);
+    298: FlattenAll => Tensor::flatten_all, Composite, Fixed(1) -> Tensor [] => view eager(shared all) host(all) jvp(Linear) ir(Plain "rivet.flatten_all") lowering(StableHlo);
 }
 
 /// Validated, read-only CPU tensor metadata. The pointer is valid only while
@@ -26,17 +26,17 @@ pub struct CpuTensorView<'a> {
 /// Shared, dense host memory without a tensor shape or transform history.
 /// The private handle always points to a complete host allocation.
 #[derive(Clone, Debug)]
-pub struct HostBuffer(Arc<PjrtStorage>);
+pub struct HostBuffer(Arc<rivet_host::HostBuffer>);
 
-impl From<crate::HostStorage> for HostBuffer {
-    fn from(storage: crate::HostStorage) -> Self {
-        Self(Arc::new(PjrtStorage::from_host(storage)))
+impl From<rivet_host::HostBuffer> for HostBuffer {
+    fn from(storage: rivet_host::HostBuffer) -> Self {
+        Self(Arc::new(storage))
     }
 }
 
 impl HostBuffer {
-    pub fn storage(&self) -> &crate::HostStorage {
-        self.0.host().expect("initialized HostBuffer")
+    pub fn storage(&self) -> &rivet_host::HostBuffer {
+        &self.0
     }
 
     /// Borrow the full allocation with a checked dtype and row-major shape.
@@ -45,12 +45,12 @@ impl HostBuffer {
         shape: &'a [usize],
     ) -> Result<crate::BufferRef<'a, T>> {
         Ok(crate::BufferRef::from_storage(
-            self.storage().as_ref(),
+            self.storage().view(),
             shape,
         )?)
     }
 
-    /// Create a host-accessible CPU tensor sharing this allocation.
+    /// Create a Host tensor sharing this allocation.
     pub fn to_tensor(&self, shape: impl Into<crate::Shape>) -> Result<Tensor> {
         let shape = shape.into();
         let expected = shape.checked_elem_count()?;
@@ -59,28 +59,29 @@ impl HostBuffer {
             return Err(Error::ShapeMismatch { expected, actual });
         }
         Tensor::from_parts_checked(
-            Arc::clone(&self.0),
+            Arc::new(Storage::Host(self.0.clone())),
             crate::Layout::contiguous(shape),
             self.storage().dtype(),
-            crate::Device::Cpu,
+            crate::Device::Host,
         )
     }
 }
 
 impl Tensor {
-    /// Share a complete contiguous CPU allocation. Otherwise materialize
+    /// Share a complete contiguous Host allocation or CPU import. Otherwise materialize
     /// only this view's logical elements in row-major order on the host.
     pub fn host_buffer(&self) -> Result<HostBuffer> {
         let storage = self.storage_arc()?;
         let layout = self.layout()?;
-        if self.device().is_host_accessible()
-            && layout.contiguous_offsets() == Some((0, storage.len()))
+        if layout.contiguous_offsets() == Some((0, storage.len()))
+            && let Some(data) = storage.allocation()
         {
-            storage.host()?;
-            return Ok(HostBuffer(Arc::clone(storage)));
+            return Ok(HostBuffer(data));
         }
-        let packed = storage.to_device(layout, &crate::Device::Cpu)?;
-        Ok(HostBuffer(Arc::new(packed)))
+        let Storage::Host(data) = storage.to_device(layout, &crate::Device::Host)? else {
+            unreachable!()
+        };
+        Ok(HostBuffer(data))
     }
 
     pub fn cpu_view(&self) -> Result<CpuTensorView<'_>> {
@@ -108,7 +109,7 @@ impl Tensor {
                 .ok_or(Error::StorageOutOfBounds)?
         };
         Ok(CpuTensorView {
-            base: self.storage()?.host()?.base_ptr(),
+            base: self.storage()?.view()?.bytes().as_ptr(),
             byte_offset,
             dims: layout.dims(),
             strides: layout.stride(),
@@ -131,6 +132,11 @@ impl Tensor {
         let TensorRepr::Concrete(v) = &self.0.repr else {
             return false;
         };
+        if let Storage::Host(data) = v.storage.as_ref()
+            && Arc::strong_count(data) != 1
+        {
+            return false;
+        }
         if v.storage.resident().is_some_and(|b| !b.is_unique()) {
             return false;
         }
@@ -192,7 +198,7 @@ impl Tensor {
     /// The physical addressing contract. Abstract tensors have no storage.
     pub fn storage_layout(&self) -> Result<StorageLayout<'_>> {
         let value = self.backing()?;
-        if value.storage.device().is_cpu() {
+        if value.storage.device().is_host_accessible() {
             Ok(StorageLayout::Strided(value.layout(self.spec())))
         } else {
             Ok(StorageLayout::Opaque)
@@ -254,7 +260,7 @@ impl Tensor {
 
     /// Observe backing identity and liveness without retaining the allocation.
     /// Views return a weak reference to the same storage. Tracers return an empty weak reference.
-    pub fn weak_storage(&self) -> std::sync::Weak<PjrtStorage> {
+    pub fn weak_storage(&self) -> std::sync::Weak<Storage> {
         match &self.0.repr {
             TensorRepr::Concrete(v) => Arc::downgrade(&v.storage),
             TensorRepr::Tracer(_) => std::sync::Weak::new(),
@@ -291,9 +297,12 @@ impl Tensor {
             return false;
         };
         if let (Some(a), Some(b)) = (a.storage.resident(), b.storage.resident()) {
-            return a.same_allocation(b);
+            if a.same_allocation(b) {
+                return true;
+            }
         }
         Arc::ptr_eq(&a.storage, &b.storage)
+            || matches!((a.storage.allocation(),b.storage.allocation()),(Some(x),Some(y)) if Arc::ptr_eq(&x,&y))
     }
 
     pub fn is_contiguous(&self) -> bool {
@@ -338,11 +347,11 @@ impl Tensor {
     /// Borrows CPU storage and the tensor layout for the duration of a callback.
     pub fn with_host_storage<R>(
         &self,
-        f: impl FnOnce(HostStorageRef<'_>, LayoutRef<'_>) -> Result<R>,
+        f: impl FnOnce(BufferView<'_>, LayoutRef<'_>) -> Result<R>,
     ) -> Result<R> {
         self.require_concrete()?;
         let storage = self.storage()?;
-        f(storage.host()?.as_ref(), self.layout()?)
+        f(storage.view()?, self.layout()?)
     }
 
     /// Reads one element from a rank-1 tensor without constructing a scalar
@@ -456,7 +465,7 @@ impl Tensor {
 
     pub(in crate::tensor) fn with_storage<R>(
         &self,
-        f: impl FnOnce(&PjrtStorage, LayoutRef<'_>) -> Result<R>,
+        f: impl FnOnce(&Storage, LayoutRef<'_>) -> Result<R>,
     ) -> Result<R> {
         self.require_concrete()?;
         f(self.storage()?, self.layout()?)
@@ -472,12 +481,12 @@ impl Tensor {
         })
     }
 
-    pub(super) fn storage_arc(&self) -> Result<&Arc<PjrtStorage>> {
+    pub(super) fn storage_arc(&self) -> Result<&Arc<Storage>> {
         self.require_concrete()?;
         Ok(&self.backing()?.storage)
     }
 
-    pub(crate) fn storage(&self) -> Result<&PjrtStorage> {
+    pub(crate) fn storage(&self) -> Result<&Storage> {
         Ok(self.storage_arc()?.as_ref())
     }
 }

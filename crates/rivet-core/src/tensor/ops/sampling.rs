@@ -127,6 +127,11 @@ fn draw(
     stream: &mut Generator,
     f: impl FnOnce(&Tensor) -> Result<(Tensor, Tensor)>,
 ) -> Result<Tensor> {
+    if device.is_host() {
+        return Err(crate::Error::UnsupportedBackendOperation {
+            op: "random sampling",
+        });
+    }
     let state = Tensor::rng_state(stream.state(), &Device::Cpu)?;
     let (out, next) = f(&state)?;
     let next = next.to_scalar::<i64>()? as u64;

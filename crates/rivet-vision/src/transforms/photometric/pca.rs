@@ -1,6 +1,6 @@
 use crate::errors::{RivetResult, invalid_argument};
 use crate::transforms::contiguous_values;
-use rivet_core::{DType, Generator, HostStorageRef, Tensor, TensorElement};
+use rivet_core::{DType, Generator, Tensor, TensorElement};
 
 pub(in crate::transforms) fn fancy_pca(
     input: &Tensor,
@@ -23,27 +23,29 @@ pub(in crate::transforms) fn fancy_pca(
         return Ok(input.clone());
     }
     let input = input.contiguous()?;
-    Ok(input.with_host_storage(|storage, layout| match storage {
-        HostStorageRef::U8(values) => apply(
-            &input,
-            contiguous_values(values, layout)?,
-            channels,
-            1.0 / 255.0,
-            alpha,
-            rng,
-            |value| (value * 255.0).round() as u8,
-        ),
-        HostStorageRef::F32(values) => apply(
-            &input,
-            contiguous_values(values, layout)?,
-            channels,
-            1.0,
-            alpha,
-            rng,
-            |value| value as f32,
-        ),
-        _ => unreachable!(),
-    })?)
+    Ok(
+        input.with_host_storage(|storage, layout| match storage.dtype() {
+            rivet_core::DType::U8 => apply(
+                &input,
+                contiguous_values(storage.as_slice::<u8>()?, layout)?,
+                channels,
+                1.0 / 255.0,
+                alpha,
+                rng,
+                |value| (value * 255.0).round() as u8,
+            ),
+            rivet_core::DType::F32 => apply(
+                &input,
+                contiguous_values(storage.as_slice::<f32>()?, layout)?,
+                channels,
+                1.0,
+                alpha,
+                rng,
+                |value| value as f32,
+            ),
+            _ => unreachable!(),
+        })?,
+    )
 }
 
 fn apply<T: TensorElement + Into<f64>>(

@@ -1,5 +1,5 @@
-//! PJRT owns the physical layout. Rivet strides address the logical row-major
-//! sequence returned by a host transfer, never a device pointer.
+//! Rivet strides address logical row-major values. Direct CPU reads require
+//! a checked dense physical layout. Accelerator memory stays opaque.
 mod buffer;
 pub mod cache;
 #[cfg(feature = "cuda-13")]
@@ -15,12 +15,12 @@ mod primitive;
 use once_cell::sync::OnceCell;
 pub(crate) use primitive::{CompileRule, compiles, supported_dtypes};
 pub use primitive::{clear_primitive_cache, primitive_cache_info};
-use rivet_host::HostElement;
+use rivet_host::HostBuffer;
 use std::{borrow::Cow, sync::LazyLock};
 
-use crate::{DType, Device, Error, HostStorage, HostStorageRef, LayoutRef, Result, Tensor};
-use half::{bf16, f16};
-use rivet_pjrt::{BufferSpec, PjrtBuffer, PjrtClient, PjrtDType, PjrtDevice};
+use crate::{DType, Device, Error, LayoutRef, Result, Storage, Tensor};
+
+use rivet_pjrt::{BufferSpec, PjrtBuffer, PjrtClient, PjrtDevice};
 
 /// CUDA registrations belong to the plugin shared across device ordinals.
 pub fn cuda_client(index: usize) -> rivet_pjrt::Result<PjrtClient> {
@@ -58,26 +58,6 @@ struct ViewKey {
 static VIEWS: LazyLock<cache::Cache<ViewKey, rivet_pjrt::PjrtExecutable>> =
     LazyLock::new(cache::Cache::new);
 
-macro_rules! buffer_types {
-    ($($ty:ident: $variant:ident),+ $(,)?) => {
-        fn bytes(storage: HostStorageRef<'_>) -> &[u8] {
-            match storage { $(HostStorageRef::$variant(v) => bytemuck::cast_slice(v),)+ }
-        }
-
-        fn decode(buffer: &PjrtBuffer) -> Result<HostStorage> {
-            let data = buffer.to_bytes().map_err(Error::Pjrt)?;
-            let dtype = buffer.spec().dtype;
-            let chunks = data.chunks_exact(dtype.size_in_bytes());
-            match dtype {
-                $(PjrtDType::$variant => <$ty>::into_host_storage_iter(
-                    chunks.map(|v| <$ty>::from_ne_bytes(v.try_into().expect("dtype width")))
-                ).map_err(Into::into),)+
-            }
-        }
-    }
-}
-crate::tensor::for_each_dtype!(@list buffer_types);
-
 impl From<PjrtDevice> for Device {
     fn from(device: PjrtDevice) -> Self {
         match device {
@@ -88,6 +68,9 @@ impl From<PjrtDevice> for Device {
 }
 
 pub(crate) fn synchronize(location: Device) -> Result<()> {
+    if location.is_host() {
+        return Ok(());
+    }
     client(location)?
         .device()
         .synchronize()
@@ -96,112 +79,65 @@ pub(crate) fn synchronize(location: Device) -> Result<()> {
 
 fn client(location: Device) -> Result<PjrtClient> {
     Ok(match location {
+        Device::Host => return Err(Error::UnsupportedBackendOperation { op: "PJRT client" }),
         Device::Cpu => cpu_client().map_err(Error::Pjrt)?,
         Device::Cuda(index) => cuda_client(index).map_err(Error::Pjrt)?,
     })
 }
 
-/// A CPU allocation can start on the host (data writers) or on PJRT
-/// (execution results). Views share both caches. Opaque placements never
-/// expose a host pointer. Exclusive writes invalidate the uploaded snapshot.
-pub struct PjrtStorage {
-    buffer: OnceCell<Box<PjrtBuffer>>,
-    host: OnceCell<HostStorage>,
-    device: Device,
-    len: usize,
-}
-
-impl std::fmt::Debug for PjrtStorage {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("PjrtStorage")
-            .field("device", &self.device)
-            .field("len", &self.len)
-            .finish()
-    }
-}
-impl PjrtStorage {
-    pub fn from_host(host: HostStorage) -> Self {
-        Self {
-            len: host.len(),
-            device: Device::Cpu,
-            host: OnceCell::with_value(host),
-            buffer: OnceCell::new(),
-        }
-    }
+impl Storage {
     fn wrap(buffer: PjrtBuffer) -> Result<Self> {
-        let device = buffer.device().into();
-        let len =
-            buffer.spec().byte_len().map_err(Error::Pjrt)? / buffer.spec().dtype.size_in_bytes();
-        Ok(Self {
-            buffer: OnceCell::with_value(Box::new(buffer)),
-            host: OnceCell::new(),
-            device,
-            len,
+        buffer.spec().byte_len().map_err(Error::Pjrt)?;
+        Ok(Self::Pjrt(buffer))
+    }
+    fn buffer(&self, _layout: LayoutRef<'_>) -> Result<&PjrtBuffer> {
+        self.resident().ok_or(Error::UnsupportedBackendOperation {
+            op: "Host tensor requires an explicit transfer to CPU or CUDA",
         })
     }
-    pub(crate) fn resident(&self) -> Option<&PjrtBuffer> {
-        self.buffer.get().map(Box::as_ref)
-    }
-    pub(crate) fn host(&self) -> Result<&HostStorage> {
-        if !self.device.is_host_accessible() {
-            return Err(Error::UnsupportedBackendOperation { op: "CPU slice" });
-        }
-        self.host
-            .get_or_try_init(|| decode(self.buffer.get().expect("resident allocation")))
-    }
-    pub(crate) fn host_mut(&mut self) -> Result<&mut HostStorage> {
-        self.host()?;
-        self.buffer.take();
-        Ok(self.host.get_mut().expect("initialized host mirror"))
-    }
-    fn buffer(&self, layout: LayoutRef<'_>) -> Result<&PjrtBuffer> {
-        self.buffer
-            .get_or_try_init(|| {
-                let host = self.host()?;
-                let dims = if layout.contiguous_offsets() == Some((0, self.len)) {
-                    layout.dims().to_vec()
-                } else {
-                    vec![self.len]
-                };
-                let spec = BufferSpec {
-                    dims,
-                    dtype: host.dtype().into(),
-                };
-                client(Device::Cpu)?
-                    .put_bytes(bytes(host.as_ref()), spec)
-                    .map(Box::new)
-                    .map_err(Error::Pjrt)
-            })
-            .map(Box::as_ref)
-    }
-    pub fn len(&self) -> usize {
-        self.len
-    }
-    pub fn device(&self) -> Device {
-        self.device.clone()
-    }
-    pub fn dtype(&self) -> DType {
-        self.buffer.get().map_or_else(
-            || self.host.get().expect("staged allocation").dtype(),
-            |b| b.spec().dtype.into(),
+    pub(crate) fn import_cpu(data: std::sync::Arc<HostBuffer>, dims: &[usize]) -> Result<Self> {
+        // PJRT uses signed dimensions. An empty logical view can have
+        // inactive dimensions outside that range, so retain its shape in Layout.
+        let physical = if data.is_empty()
+            && dims
+                .iter()
+                .try_fold(data.dtype().size_in_bytes() as i64, |size, &d| {
+                    size.checked_mul(i64::try_from(d.max(1)).ok()?)
+                })
+                .is_none()
+        {
+            vec![0]
+        } else {
+            dims.to_vec()
+        };
+        let spec = BufferSpec {
+            dims: physical,
+            dtype: data.dtype().into(),
+        };
+        Self::wrap(
+            cpu_client()
+                .map_err(Error::Pjrt)?
+                .import_host_buffer(data, spec)
+                .map_err(Error::Pjrt)?,
         )
     }
 
     pub(crate) fn upload(
         location: Device,
-        host: &HostStorage,
+        host: &HostBuffer,
         layout: LayoutRef<'_>,
     ) -> Result<Self> {
         layout.validate_for_storage(host.len())?;
         let packed;
         let data = if let Some((start, end)) = layout.contiguous_offsets() {
             let width = host.dtype().size_in_bytes();
-            bytes(host.as_ref())
+            host.view()
+                .bytes()
                 .get(start * width..end * width)
                 .ok_or(Error::StorageOutOfBounds)?
         } else {
             packed = host.copy_logical(layout)?;
-            bytes(packed.as_ref())
+            packed.view().bytes()
         };
         let spec = BufferSpec {
             dims: layout.dims().to_vec(),
@@ -215,24 +151,33 @@ impl PjrtStorage {
     }
 
     pub(crate) fn download(&self, layout: LayoutRef<'_>) -> Result<Self> {
-        layout.validate_for_storage(self.len)?;
-        let host = decode(self.buffer(layout)?)?;
-        let host = if layout.contiguous_offsets() == Some((0, self.len)) {
+        layout.validate_for_storage(self.len())?;
+        if self.device().is_cpu() {
+            return Ok(Storage::from_host(self.view()?.copy_logical(layout)?));
+        }
+        let host = HostBuffer::from_bytes(
+            &self.buffer(layout)?.to_bytes().map_err(Error::Pjrt)?,
+            self.dtype(),
+        )?;
+        let host = if layout.contiguous_offsets() == Some((0, self.len())) {
             host
         } else {
             host.copy_logical(layout)?
         };
-        Ok(PjrtStorage::from_host(host))
+        Ok(Storage::from_host(host))
     }
 
     fn matches(&self, layout: LayoutRef<'_>) -> bool {
         self.resident()
             .is_some_and(|b| layout.dims() == b.spec().dims)
-            && layout.contiguous_offsets() == Some((0, self.len))
+            && layout.contiguous_offsets() == Some((0, self.len()))
     }
 
     fn materialize(&self, layout: LayoutRef<'_>, dtype: DType) -> Result<PjrtBuffer> {
         let buffer = self.buffer(layout)?;
+        if layout.checked_elem_count()? > (isize::MAX as usize) / dtype.size_in_bytes() {
+            return Err(Error::StorageOutOfBounds);
+        }
         let key = ViewKey {
             device: buffer.device(),
             source: buffer.spec().clone(),
@@ -261,7 +206,7 @@ impl PjrtStorage {
     }
 
     pub(crate) fn copy_all(&self, layout: LayoutRef<'_>) -> Result<Self> {
-        layout.validate_for_storage(self.len)?;
+        layout.validate_for_storage(self.len())?;
         let full = crate::Layout::contiguous(self.buffer(layout)?.spec().dims.as_slice());
         self.copy_view(full.as_ref(), self.dtype())
     }
@@ -295,7 +240,7 @@ impl Tensor {
     /// Share a PJRT allocation without downloading it.
     pub fn from_pjrt_buffer(buffer: PjrtBuffer) -> Result<Self> {
         let shape = buffer.spec().dims.clone().into();
-        Self::from_exact_owned_storage(PjrtStorage::wrap(buffer)?, shape)
+        Self::from_exact_owned_storage(Storage::wrap(buffer)?, shape)
     }
 
     /// Borrow a PJRT handle only if it exactly represents the logical tensor.

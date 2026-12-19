@@ -110,7 +110,12 @@ fn traced_inputs_are_rejected_before_data_access_or_side_effects() -> Result<()>
         assert_eq!(rng.state(), state);
         let mut dest = ExclusiveTensor::copy_from_tensor(&x)?;
         rejected!(dest.axpy(2., &t));
-        assert_eq!(dest.into_tensor().to_vec::<f32>()?, [1., 1.]);
+        assert_eq!(
+            dest.into_tensor()
+                .expect("restore tensor")
+                .to_vec::<f32>()?,
+            [1., 1.]
+        );
         let id = t.id();
         assert_eq!(t.try_into_exclusive().expect_err("tracer").id(), id);
         Ok(())

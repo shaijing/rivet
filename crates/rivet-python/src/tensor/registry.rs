@@ -25,10 +25,10 @@ fn info<'py>(
     let row = schema(py, def)?;
     row.set_item("name", def.name)?;
     let ffi = def.lowering.and_then(|r| r.vendor_ffi);
-    let target = rivet_core::LoweringContext::for_location(device).target;
+    let target = device.lowering_target();
     row.set_item(
         "vendor_ffi_target",
-        ffi.and_then(|entry| entry.target(target)),
+        ffi.and_then(|entry| target.and_then(|t| entry.target(t))),
     )?;
     row.set_item("vendor_kernel", ffi.and_then(|entry| entry.kernel))?;
     row.set_item(

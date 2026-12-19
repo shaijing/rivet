@@ -154,6 +154,7 @@ impl Field for crate::TriangularOptions {
 impl Field for Device {
     fn write(&self, out: &mut Vec<u64>) {
         match self {
+            Self::Host => out.push(2),
             Self::Cpu => out.push(0),
             Self::Cuda(i) => {
                 out.push(1);
@@ -163,6 +164,7 @@ impl Field for Device {
     }
     fn read(input: &mut Words<'_>) -> Result<Self> {
         match word(input)? {
+            2 => Ok(Self::Host),
             0 => Ok(Self::Cpu),
             1 => Ok(Self::Cuda(usize::read(input)?)),
             _ => Err(invalid("unknown or unavailable device")),

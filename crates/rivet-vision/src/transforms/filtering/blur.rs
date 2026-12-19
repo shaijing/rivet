@@ -11,13 +11,12 @@ fn filter_rows<T: rivet_core::TensorElement + Default>(
     write_row: impl Fn(usize, &mut [T]) + Sync,
 ) -> rivet_core::Result<rivet_core::Tensor> {
     use rayon::prelude::*;
-    use rivet_core::{PjrtStorage, Tensor};
+    use rivet_core::{Storage, Tensor};
 
     let height = input.dims()[0];
     let row_stride = input.dims()[1] * input.dims()[2];
-    let mut storage =
-        T::into_host_storage_iter(std::iter::repeat_n(T::default(), input.elem_count()))?;
-    let output = T::host_storage_as_mut_slice(&mut storage)?;
+    let mut storage = T::into_buffer_iter(std::iter::repeat_n(T::default(), input.elem_count()))?;
+    let output = storage.as_mut_slice::<T>()?;
     // Budget work in multiply-adds. Small images bypass Rayon entirely.
     const MIN_TASK: usize = 256 * 1024;
     let rows_per_task = MIN_TASK.div_ceil(row_stride.saturating_mul(taps));
@@ -37,9 +36,9 @@ fn filter_rows<T: rivet_core::TensorElement + Default>(
             .for_each(|(y, row)| write_row(y, row));
     }
     Tensor::from_storage(
-        PjrtStorage::from_host(storage),
+        Storage::from_host(storage),
         input.shape(),
-        &rivet_core::Device::Cpu,
+        &rivet_core::Device::Host,
     )
 }
 
@@ -340,7 +339,7 @@ pub(in crate::transforms) fn unsharp_mask(
 pub(in crate::transforms) fn median_blur_3x3(
     input: &rivet_core::Tensor,
 ) -> RivetResult<rivet_core::Tensor> {
-    use rivet_core::{DType, HostStorageRef, Tensor};
+    use rivet_core::{DType, Tensor};
 
     let [height, width, channels] = *input.dims() else {
         return Err(invalid_argument("MedianBlur expects a rank-3 HWC image"));
@@ -352,7 +351,7 @@ pub(in crate::transforms) fn median_blur_3x3(
     }
     let input = input.contiguous()?;
     Ok(input.with_host_storage(|storage, layout| {
-        let HostStorageRef::U8(values) = storage else {
+        let Ok(values) = storage.as_slice::<u8>() else {
             unreachable!()
         };
         let pixels = crate::transforms::contiguous_values(values, layout)?;
@@ -404,7 +403,6 @@ pub(in crate::transforms) fn box_blur(
     input: &rivet_core::Tensor,
     size: usize,
 ) -> RivetResult<rivet_core::Tensor> {
-    use rivet_core::HostStorageRef;
     let shape = convolution_shape(input, "Blur")?;
     if !(1..=127).contains(&size) || size.is_multiple_of(2) {
         return Err(invalid_argument(
@@ -413,8 +411,9 @@ pub(in crate::transforms) fn box_blur(
     }
     let input = input.contiguous()?;
     let area = size * size;
-    let output = input.with_host_storage(|storage, layout| match storage {
-        HostStorageRef::U8(values) => {
+    let output = input.with_host_storage(|storage, layout| match storage.dtype() {
+        rivet_core::DType::U8 => {
+            let values = storage.as_slice::<u8>()?;
             let pixels = crate::transforms::contiguous_values(values, layout)?;
             let area = area as u32;
             // An odd window area cannot produce a half-integer tie.
@@ -423,7 +422,8 @@ pub(in crate::transforms) fn box_blur(
             })
             .map(Some)
         }
-        HostStorageRef::F32(values) => {
+        rivet_core::DType::F32 => {
+            let values = storage.as_slice::<f32>()?;
             let pixels = crate::transforms::contiguous_values(values, layout)?;
             if !box_sums_are_exact(pixels, area) {
                 return Ok(None);
@@ -563,7 +563,7 @@ where
         Ok(())
     })?;
     horizontal.with_host_storage(|storage, layout| {
-        let values = Sum::host_storage_ref_as_slice(storage)?;
+        let values = storage.as_slice::<Sum>()?;
         let values = crate::transforms::contiguous_values(values, layout)?;
         let mut sums = vec![Sum::default(); row_len];
         for &(offset, count) in &vertical_window.initial {
@@ -694,8 +694,6 @@ fn convolve_square(
     weights: &[f64],
     padding: crate::transforms::PaddingMode,
 ) -> RivetResult<rivet_core::Tensor> {
-    use rivet_core::HostStorageRef;
-
     let [height, width, channels] = convolution_shape(input, name)?;
     let coordinate = |i: i64, length: usize| {
         use crate::transforms::PaddingMode::*;
@@ -722,38 +720,40 @@ fn convolve_square(
     let rows = axis_offsets(height, width * channels);
     let cols = axis_offsets(width, channels);
     let input = input.contiguous()?;
-    Ok(input.with_host_storage(|storage, layout| match storage {
-        HostStorageRef::U8(values) => write_square(
-            &input,
-            crate::transforms::contiguous_values(values, layout)?,
-            &rows,
-            &cols,
-            channels,
-            size,
-            weights,
-            |sum| sum.round().clamp(0.0, 255.0) as u8,
-        ),
-        HostStorageRef::F32(values) => write_square(
-            &input,
-            crate::transforms::contiguous_values(values, layout)?,
-            &rows,
-            &cols,
-            channels,
-            size,
-            weights,
-            |sum| {
-                if matches!(
-                    name,
-                    "StochasticConvolution" | "Emboss" | "Enhance" | "RingingOvershoot"
-                ) {
-                    sum.clamp(0.0, 1.0) as f32
-                } else {
-                    sum as f32
-                }
-            },
-        ),
-        _ => unreachable!(),
-    })?)
+    Ok(
+        input.with_host_storage(|storage, layout| match storage.dtype() {
+            rivet_core::DType::U8 => write_square(
+                &input,
+                crate::transforms::contiguous_values(storage.as_slice::<u8>()?, layout)?,
+                &rows,
+                &cols,
+                channels,
+                size,
+                weights,
+                |sum| sum.round().clamp(0.0, 255.0) as u8,
+            ),
+            rivet_core::DType::F32 => write_square(
+                &input,
+                crate::transforms::contiguous_values(storage.as_slice::<f32>()?, layout)?,
+                &rows,
+                &cols,
+                channels,
+                size,
+                weights,
+                |sum| {
+                    if matches!(
+                        name,
+                        "StochasticConvolution" | "Emboss" | "Enhance" | "RingingOvershoot"
+                    ) {
+                        sum.clamp(0.0, 1.0) as f32
+                    } else {
+                        sum as f32
+                    }
+                },
+            ),
+            _ => unreachable!(),
+        })?,
+    )
 }
 
 const CONVOLUTION_BLOCK: usize = 128;
@@ -1184,8 +1184,6 @@ pub(in crate::transforms) fn zoom_blur(
     max_factor: f64,
     step: f64,
 ) -> RivetResult<rivet_core::Tensor> {
-    use rivet_core::HostStorageRef;
-
     let [height, width, channels] = convolution_shape(input, "ZoomBlur")?;
     let scales: Vec<_> = (1..=128)
         .map(|i| 1.0 + f64::from(i) * step)
@@ -1217,25 +1215,27 @@ pub(in crate::transforms) fn zoom_blur(
     let rows = axis(height, width * channels);
     let cols = axis(width, channels);
     let input = input.contiguous()?;
-    Ok(input.with_host_storage(|storage, layout| match storage {
-        HostStorageRef::U8(values) => write_zoom(
-            &input,
-            crate::transforms::contiguous_values(values, layout)?,
-            &rows,
-            &cols,
-            scales.len(),
-            |value| value.round() as u8,
-        ),
-        HostStorageRef::F32(values) => write_zoom(
-            &input,
-            crate::transforms::contiguous_values(values, layout)?,
-            &rows,
-            &cols,
-            scales.len(),
-            |value| value as f32,
-        ),
-        _ => unreachable!(),
-    })?)
+    Ok(
+        input.with_host_storage(|storage, layout| match storage.dtype() {
+            rivet_core::DType::U8 => write_zoom(
+                &input,
+                crate::transforms::contiguous_values(storage.as_slice::<u8>()?, layout)?,
+                &rows,
+                &cols,
+                scales.len(),
+                |value| value.round() as u8,
+            ),
+            rivet_core::DType::F32 => write_zoom(
+                &input,
+                crate::transforms::contiguous_values(storage.as_slice::<f32>()?, layout)?,
+                &rows,
+                &cols,
+                scales.len(),
+                |value| value as f32,
+            ),
+            _ => unreachable!(),
+        })?,
+    )
 }
 
 fn write_zoom<T: rivet_core::TensorElement + Into<f64>>(
@@ -1279,8 +1279,6 @@ pub(in crate::transforms) fn glass_blur(
     iterations: u32,
     rng: &mut rivet_core::Generator,
 ) -> RivetResult<rivet_core::Tensor> {
-    use rivet_core::HostStorageRef;
-
     let name = "GlassBlur";
     let [height, width, channels] = convolution_shape(input, name)?;
     if (height, width) == (1, 1) {
@@ -1340,9 +1338,15 @@ pub(in crate::transforms) fn glass_blur(
                 })
             }};
         }
-        match storage {
-            HostStorageRef::U8(values) => permute!(values),
-            HostStorageRef::F32(values) => permute!(values),
+        match storage.dtype() {
+            rivet_core::DType::U8 => {
+                let pixels = storage.as_slice::<u8>()?;
+                permute!(pixels)
+            }
+            rivet_core::DType::F32 => {
+                let pixels = storage.as_slice::<f32>()?;
+                permute!(pixels)
+            }
             _ => unreachable!(),
         }
     })?;

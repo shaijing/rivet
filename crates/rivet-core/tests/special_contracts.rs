@@ -26,8 +26,14 @@ fn failed_mutations_leave_both_exclusive_destinations_unchanged() -> Result<()> 
     assert!(a.swap(&mut b).is_err());
     assert!(a.rotate(&mut b, 0., 1.).is_err());
     assert!(a.axpy(2., &y).is_err());
-    assert_eq!(a.into_tensor().to_vec::<f32>()?, [1., 1.]);
-    assert_eq!(b.into_tensor().to_vec::<f32>()?, [0., 0.]);
+    assert_eq!(
+        a.into_tensor().expect("restore tensor").to_vec::<f32>()?,
+        [1., 1.]
+    );
+    assert_eq!(
+        b.into_tensor().expect("restore tensor").to_vec::<f32>()?,
+        [0., 0.]
+    );
     Ok(())
 }
 

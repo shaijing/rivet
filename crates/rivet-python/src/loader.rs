@@ -61,6 +61,31 @@ impl PyDataLoader {
             .transpose()
     }
 
+    fn next_tensors(&mut self, py: Python<'_>, device: &str) -> PyResult<Option<Py<PyDict>>> {
+        let device = crate::tensor::device_from_name(device)?;
+        let inner = self.inner.as_mut().expect("live data loader");
+        let batch = py
+            .detach(|| {
+                inner
+                    .next_batch()?
+                    .map(|batch| batch.to_device(&device))
+                    .transpose()
+            })
+            .map_err(to_py_err)?;
+        batch
+            .map(|batch| {
+                let count = inner.info.views_per_sample;
+                let source_count = batch.images.dims()[0] / count;
+                annotate_views(
+                    py,
+                    image_batch_handles(py, batch, true)?,
+                    count,
+                    source_count,
+                )
+            })
+            .transpose()
+    }
+
     fn next_dlpack(&mut self, py: Python<'_>) -> PyResult<Option<Py<PyDict>>> {
         let inner = self.inner.as_mut().expect("live data loader");
         let batch = py.detach(|| inner.next_batch()).map_err(to_py_err)?;
@@ -138,6 +163,9 @@ pub(super) fn image_batch_to_py(py: Python<'_>, batch: ImageBatch) -> PyResult<P
 }
 
 pub(crate) fn image_batch_to_dlpack(py: Python<'_>, batch: ImageBatch) -> PyResult<Py<PyDict>> {
+    image_batch_handles(py, batch, false)
+}
+fn image_batch_handles(py: Python<'_>, batch: ImageBatch, tensors: bool) -> PyResult<Py<PyDict>> {
     let ImageBatch {
         images,
         labels,
@@ -148,8 +176,19 @@ pub(crate) fn image_batch_to_dlpack(py: Python<'_>, batch: ImageBatch) -> PyResu
     let shape = images.dims().to_vec();
     let dtype_name = dtype::name(images.dtype());
     let out = PyDict::new(py);
-    out.set_item("images", Py::new(py, PyDLPackTensor::new(images))?)?;
-    out.set_item("labels", Py::new(py, PyDLPackTensor::new(labels))?)?;
+    if tensors {
+        out.set_item(
+            "images",
+            Py::new(py, crate::tensor::PyTensor::from(images))?,
+        )?;
+        out.set_item(
+            "labels",
+            Py::new(py, crate::tensor::PyTensor::from(labels))?,
+        )?;
+    } else {
+        out.set_item("images", Py::new(py, PyDLPackTensor::new(images))?)?;
+        out.set_item("labels", Py::new(py, PyDLPackTensor::new(labels))?)?;
+    }
     out.set_item("shape", shape)?;
     out.set_item("dtype", dtype_name)?;
     out.set_item("layout", axis_order.batch_as_str())?;

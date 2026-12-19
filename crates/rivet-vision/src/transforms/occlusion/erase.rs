@@ -1,7 +1,7 @@
 use crate::errors::{RivetResult, invalid_argument, invalid_shape};
 use crate::sample::image::{ImageAxisOrder, ImageSample};
 use crate::transforms::logical_offset;
-use rivet_core::{DType, Generator, HostStorageRef, Tensor};
+use rivet_core::{DType, Generator, Tensor};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EraseRegion {
@@ -73,10 +73,10 @@ impl EraseConfig {
                         .collect::<Vec<_>>(),
                 )
             };
-            match storage {
-                HostStorageRef::U8(v) => run_u8(v),
-                HostStorageRef::F32(v) => erase_values(
-                    v,
+            match storage.dtype() {
+                rivet_core::DType::U8 => run_u8(storage.as_slice::<u8>()?),
+                rivet_core::DType::F32 => erase_values(
+                    storage.as_slice::<f32>()?,
                     layout,
                     sample.image.device(),
                     axis,
@@ -328,7 +328,7 @@ impl RandomErasingConfig {
                 };
                 let random = matches!(&self.value, ErasingValue::Random);
                 sample.image.with_host_storage(|storage, layout| {
-                    let HostStorageRef::U8(pixels) = storage else {
+                    let Ok(pixels) = storage.as_slice::<u8>() else {
                         return Err(rivet_core::Error::UnexpectedDType {
                             expected: DType::U8,
                             actual: sample.image.dtype(),
@@ -360,7 +360,7 @@ impl RandomErasingConfig {
                 };
                 let random = matches!(&self.value, ErasingValue::Random);
                 sample.image.with_host_storage(|storage, layout| {
-                    let HostStorageRef::F32(pixels) = storage else {
+                    let Ok(pixels) = storage.as_slice::<f32>() else {
                         return Err(rivet_core::Error::UnexpectedDType {
                             expected: DType::F32,
                             actual: sample.image.dtype(),

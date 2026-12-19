@@ -227,12 +227,12 @@ tensor_contract!(cpu, Device::Cpu);
 
 #[test]
 fn host_storage_copy_preserves_large_integers_and_rejects_invalid_spans() -> Result<()> {
-    use rivet_core::{HostElement, HostStorageRef};
+    use rivet_core::BufferElement;
     let value = (1i64 << 53) + 1;
-    let storage = i64::into_host_storage(vec![0, value, 2, i64::MAX])?;
+    let storage = i64::into_buffer(vec![0, value, 2, i64::MAX])?;
     let layout = Layout::new(2.into(), vec![2], 1)?;
     let copy = storage.to_dtype(layout.as_ref(), DType::I64)?;
-    let HostStorageRef::I64(values) = copy.as_ref() else {
+    let Ok(values) = copy.as_slice::<i64>() else {
         panic!("wrong dtype")
     };
     assert_eq!(values, &[value, i64::MAX]);
@@ -402,9 +402,9 @@ fn cpu_submits_to_pjrt_and_invalidates_snapshots_after_mutation() -> Result<()> 
     assert_eq!(z.to_vec::<f32>()?, [2., 8.]);
     assert!(y.pjrt_buffer()?.same_allocation(&y.to_pjrt_buffer()?));
     let old = y.to_pjrt_buffer()?;
-    let mut write = y.try_into_exclusive().expect("private host mirror");
+    let mut write = y.try_into_exclusive().expect("exclusive CPU output");
     write.scale(3.)?;
-    let updated = write.into_tensor();
+    let updated = write.into_tensor().expect("restore tensor");
     assert_eq!(updated.add(&x)?.to_vec::<f32>()?, [7., 14.]);
     assert_eq!(
         Tensor::from_pjrt_buffer(old)?.cpu()?.to_vec::<f32>()?,

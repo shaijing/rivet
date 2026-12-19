@@ -21,6 +21,9 @@ pub(crate) fn compiles(id: OpId, location: Device) -> bool {
 
 pub(crate) fn supported_dtypes(id: OpId, location: Device) -> &'static [DType] {
     let def = id.primitive();
+    if location.is_host() {
+        return def.host_dtypes;
+    }
     if let Some(types) = def.eager_dtypes {
         return types.for_device(location);
     }
@@ -183,7 +186,7 @@ fn execute(location: Device, id: OpId, xs: &[&Tensor], params: OpParams) -> Resu
         || -> Result<_> {
             let inputs = specs().cloned().collect::<Vec<_>>();
             let plan = crate::ir::primitive_program(id, &inputs, params.clone(), dynamic.clone())?;
-            let text = plan.stablehlo_ir_with(crate::LoweringContext::for_location(location))?;
+            let text = plan.stablehlo_ir_with(crate::LoweringContext::for_location(location)?)?;
             client(location)?
                 .compile_generated(
                     &text,
@@ -279,7 +282,7 @@ fn execute(location: Device, id: OpId, xs: &[&Tensor], params: OpParams) -> Resu
         && id
             .primitive()
             .lowering_plan(
-                crate::LoweringContext::for_location(location),
+                crate::LoweringContext::for_location(location)?,
                 x.dtype(),
                 true,
             )

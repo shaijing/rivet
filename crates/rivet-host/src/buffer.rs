@@ -19,6 +19,20 @@ pub struct AlignedBuffer<T> {
 }
 
 impl<T> AlignedBuffer<T> {
+    pub(crate) fn into_bytes(self) -> AlignedBuffer<u8>
+    where
+        T: crate::BufferElement,
+    {
+        // BufferElement is sealed and Pod. All supported scalars use the
+        // same allocation alignment, so byte erasure preserves the layout.
+        assert_eq!(allocation_alignment::<T>(), allocation_alignment::<u8>());
+        let data = ManuallyDrop::new(self);
+        AlignedBuffer {
+            ptr: data.ptr.cast(),
+            len: data.len * size_of::<T>(),
+        }
+    }
+
     pub fn from_slice(values: &[T]) -> Result<Self>
     where
         T: Copy,

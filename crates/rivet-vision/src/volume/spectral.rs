@@ -1,7 +1,7 @@
 use super::{VolumeSample, resample::IntoVolumeFloat};
 use crate::errors::{RivetResult, invalid_argument};
 use crate::{Generator, transforms::degradation::frequency::Fft3};
-use rivet_core::{DType, HostStorageRef, Tensor, TensorElement};
+use rivet_core::{DType, Tensor, TensorElement};
 use rustfft::num_complex::Complex64;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -81,18 +81,18 @@ fn spectral_filter(
     let count = input.elem_count();
     input.with_host_storage(|storage, layout| {
         let start = layout.start_offset();
-        Ok(match storage {
-            HostStorageRef::U8(v) => reconstruct(
+        Ok(match storage.dtype() {
+            rivet_core::DType::U8 => reconstruct(
                 &input,
-                &v[start..start + count],
+                &storage.as_slice::<u8>()?[start..start + count],
                 shape,
                 channels,
                 filter,
                 |v| v.round() as u8,
             ),
-            HostStorageRef::F32(v) => reconstruct(
+            rivet_core::DType::F32 => reconstruct(
                 &input,
-                &v[start..start + count],
+                &storage.as_slice::<f32>()?[start..start + count],
                 shape,
                 channels,
                 filter,
@@ -187,19 +187,19 @@ impl VolumeSample {
         let output = input.with_host_storage(|storage, layout| {
             let start = layout.start_offset();
             let end = start + input.elem_count();
-            match storage {
-                HostStorageRef::U8(v) => ghost_lines(
+            match storage.dtype() {
+                rivet_core::DType::U8 => ghost_lines(
                     &input,
-                    &v[start..end],
+                    &storage.as_slice::<u8>()?[start..end],
                     length,
                     channels,
                     &affected,
                     intensity,
                     |v| v.round() as u8,
                 ),
-                HostStorageRef::F32(v) => ghost_lines(
+                rivet_core::DType::F32 => ghost_lines(
                     &input,
-                    &v[start..end],
+                    &storage.as_slice::<f32>()?[start..end],
                     length,
                     channels,
                     &affected,

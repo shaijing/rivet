@@ -53,9 +53,9 @@ assert y.shape == (2, 4)
 ## JIT and compilation caches
 
 Rust `rivet_xla::jit` and Python `@rv.jit` infer the execution target for
-each input signature. Host-accessible CPU inputs alone default to CPU. An opaque PJRT tensor
-selects its own device, including its CUDA ordinal. Device inputs must agree
-on one location. Use `client.jit` to pin the target and share compiled code
+each input signature. CPU inputs alone select XLA CPU. CUDA inputs select
+their device and must agree on its ordinal. Host tensors have no lowering
+target. Call `tensor.cpu()` or `tensor.cuda(index)` before tracing. Use `client.jit` to pin the target and share compiled code
 across functions.
 
 Pass resident tensors directly. Complete buffers are borrowed for the call,

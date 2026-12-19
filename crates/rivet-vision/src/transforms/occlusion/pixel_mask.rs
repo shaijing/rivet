@@ -1,6 +1,6 @@
 use crate::errors::{RivetResult, invalid_argument};
 use crate::sample::image::ImageAxisOrder;
-use rivet_core::{DType, Generator, HostStorageRef, Tensor, TensorElement};
+use rivet_core::{DType, Generator, Tensor, TensorElement};
 
 pub(crate) fn apply(
     input: &Tensor,
@@ -72,19 +72,19 @@ pub(crate) fn apply(
                 Ok(())
             })
         }
-        match storage {
-            HostStorageRef::U8(values) => write(
+        match storage.dtype() {
+            rivet_core::DType::U8 => write(
                 input,
-                values,
+                storage.as_slice::<u8>()?,
                 axis,
                 [s0, s1, s2],
                 start,
                 &mut replace,
                 fills.map(|fill| fill.trunc().rem_euclid(256.0) as u8),
             ),
-            HostStorageRef::F32(values) => write(
+            rivet_core::DType::F32 => write(
                 input,
-                values,
+                storage.as_slice::<f32>()?,
                 axis,
                 [s0, s1, s2],
                 start,
@@ -354,9 +354,15 @@ impl PixelDropoutConfig {
                     })
                 }};
             }
-            match storage {
-                HostStorageRef::U8(values) => write_dropout!(values, |v: f32| v.round() as u8),
-                HostStorageRef::F32(values) => write_dropout!(values, |v| v),
+            match storage.dtype() {
+                rivet_core::DType::U8 => {
+                    let pixels = storage.as_slice::<u8>()?;
+                    write_dropout!(pixels, |v: f32| v.round() as u8)
+                }
+                rivet_core::DType::F32 => {
+                    let pixels = storage.as_slice::<f32>()?;
+                    write_dropout!(pixels, |v| v)
+                }
                 _ => unreachable!(),
             }
         })?;
@@ -483,9 +489,15 @@ impl ChannelDropoutConfig {
                     })
                 }};
             }
-            match storage {
-                HostStorageRef::U8(values) => write_channels!(values, |v: f64| v.round() as u8),
-                HostStorageRef::F32(values) => write_channels!(values, |v| v as f32),
+            match storage.dtype() {
+                rivet_core::DType::U8 => {
+                    let pixels = storage.as_slice::<u8>()?;
+                    write_channels!(pixels, |v: f64| v.round() as u8)
+                }
+                rivet_core::DType::F32 => {
+                    let pixels = storage.as_slice::<f32>()?;
+                    write_channels!(pixels, |v| v as f32)
+                }
                 _ => unreachable!(),
             }
         })?;

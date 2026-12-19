@@ -6,6 +6,12 @@ It handles PJRT initialization, device selection, signature validation,
 byte transfers and asynchronous execution. Use [rivet-xla](../rivet-xla)
 for Rivet Tensor conversion, tracing, JIT and compilation caches.
 
+On CPU, `PjrtClient::import_host_buffer` can borrow a dense, aligned
+`Arc<rivet_host::HostBuffer>`. The deletion callback retains the allocation
+while PJRT uses it. `PjrtBuffer::cpu_bytes` waits for readiness and pins
+a dense row-major CPU buffer for read access. Use `to_bytes()` when an
+owned copy or an accelerator download is required.
+
 ```rust
 use rivet_pjrt::{PjrtClient, Result};
 

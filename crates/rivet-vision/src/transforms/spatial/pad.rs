@@ -5,7 +5,7 @@ use crate::transforms::{
 };
 use image::imageops::replace;
 use image::{Rgb, RgbImage};
-use rivet_core::{DType, HostStorageRef, Tensor};
+use rivet_core::{DType, Tensor};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PadConfig {
@@ -137,9 +137,9 @@ impl PadConfig {
             };
             let xs = indices(width, output_width, self.left);
             let ys = indices(height, output_height, self.top);
-            let image = input.with_host_storage(|storage, layout| match storage {
-                HostStorageRef::U8(values) => mapped_padding(
-                    values,
+            let image = input.with_host_storage(|storage, layout| match storage.dtype() {
+                rivet_core::DType::U8 => mapped_padding(
+                    storage.as_slice::<u8>()?,
                     layout,
                     input.device(),
                     axis_order,
@@ -147,8 +147,8 @@ impl PadConfig {
                     &ys,
                     channels,
                 ),
-                HostStorageRef::F32(values) => mapped_padding(
-                    values,
+                rivet_core::DType::F32 => mapped_padding(
+                    storage.as_slice::<f32>()?,
                     layout,
                     input.device(),
                     axis_order,
@@ -243,7 +243,7 @@ impl PadConfig {
                     .unwrap_or([self.value; 3])
                     .map(|value| value.clamp(0.0, 255.0) as u8);
                 let values = input.with_host_storage(|storage, layout| {
-                    let HostStorageRef::U8(values) = storage else {
+                    let Ok(values) = storage.as_slice::<u8>() else {
                         return Err(rivet_core::Error::UnexpectedDType {
                             expected: DType::U8,
                             actual: input.dtype(),
@@ -276,7 +276,7 @@ impl PadConfig {
             DType::F32 => {
                 let fill = self.fill_channels.unwrap_or([self.value; 3]);
                 let values = input.with_host_storage(|storage, layout| {
-                    let HostStorageRef::F32(values) = storage else {
+                    let Ok(values) = storage.as_slice::<f32>() else {
                         return Err(rivet_core::Error::UnexpectedDType {
                             expected: DType::F32,
                             actual: input.dtype(),

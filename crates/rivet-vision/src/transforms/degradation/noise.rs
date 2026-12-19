@@ -1,6 +1,6 @@
 use crate::errors::{RivetResult, invalid_argument};
 use crate::transforms::contiguous_values;
-use rivet_core::{DType, Generator, HostStorageRef, LayoutRef, Tensor, TensorElement};
+use rivet_core::{DType, Generator, LayoutRef, Tensor, TensorElement};
 
 pub(in crate::transforms) fn validate_gaussian_noise(mean: f64, sigma: f64) -> RivetResult<()> {
     if !mean.is_finite() || !sigma.is_finite() || sigma < 0.0 {
@@ -77,27 +77,31 @@ pub fn gaussian_noise(
         standard_normal(rng)
     };
     Ok(input.with_host_storage(|storage, layout| {
-        match storage {
-            HostStorageRef::F32(values) => map_pixels(input, layout, values, |value: f32| {
-                let noise = mean as f32 + normal() * sigma as f32;
-                let result = value + noise;
-                if clip { result.clamp(0.0, 1.0) } else { result }
-            }),
-            HostStorageRef::U8(values) => map_pixels(input, layout, values, |value: u8| {
-                let noise = (mean * 255.0) as f32 + normal() * (sigma * 255.0) as f32;
-                // PyTorch converts the noise to int16 *before* addition.
-                let noise = if noise.is_finite() {
-                    noise.trunc().rem_euclid(65536.0) as u16 as i16
-                } else {
-                    0
-                };
-                let result = i16::from(value).wrapping_add(noise);
-                if clip {
-                    result.clamp(0, 255) as u8
-                } else {
-                    result as u8
-                }
-            }),
+        match storage.dtype() {
+            rivet_core::DType::F32 => {
+                map_pixels(input, layout, storage.as_slice::<f32>()?, |value: f32| {
+                    let noise = mean as f32 + normal() * sigma as f32;
+                    let result = value + noise;
+                    if clip { result.clamp(0.0, 1.0) } else { result }
+                })
+            }
+            rivet_core::DType::U8 => {
+                map_pixels(input, layout, storage.as_slice::<u8>()?, |value: u8| {
+                    let noise = (mean * 255.0) as f32 + normal() * (sigma * 255.0) as f32;
+                    // PyTorch converts the noise to int16 *before* addition.
+                    let noise = if noise.is_finite() {
+                        noise.trunc().rem_euclid(65536.0) as u16 as i16
+                    } else {
+                        0
+                    };
+                    let result = i16::from(value).wrapping_add(noise);
+                    if clip {
+                        result.clamp(0, 255) as u8
+                    } else {
+                        result as u8
+                    }
+                })
+            }
             _ => unreachable!(),
         }
     })?)
@@ -123,7 +127,7 @@ pub fn shot_noise(input: &Tensor, intensity: f32, rng: &mut Generator) -> RivetR
         return Err(invalid_argument("ShotNoise requires float32 input"));
     }
     Ok(input.with_host_storage(|storage, layout| {
-        let HostStorageRef::F32(values) = storage else {
+        let Ok(values) = storage.as_slice::<f32>() else {
             unreachable!()
         };
         if intensity == 0.0 {
@@ -256,11 +260,15 @@ pub(in crate::transforms) fn iso_noise(
                 })
             }};
         }
-        match storage {
-            HostStorageRef::U8(values) => {
+        match storage.dtype() {
+            rivet_core::DType::U8 => {
+                let values = storage.as_slice::<u8>()?;
                 write_rgb!(values, 1.0 / 255.0, |v: f64| (v * 255.0).round() as u8)
             }
-            HostStorageRef::F32(values) => write_rgb!(values, 1.0, |v| v as f32),
+            rivet_core::DType::F32 => {
+                let pixels = storage.as_slice::<f32>()?;
+                write_rgb!(pixels, 1.0, |v| v as f32)
+            }
             _ => unreachable!(),
         }
     })?)
@@ -348,11 +356,15 @@ pub(in crate::transforms) fn film_grain(
                 })
             }};
         }
-        match storage {
-            HostStorageRef::U8(values) => {
+        match storage.dtype() {
+            rivet_core::DType::U8 => {
+                let values = storage.as_slice::<u8>()?;
                 write_grain!(values, 1.0 / 255.0, |v: f64| (v * 255.0).round() as u8)
             }
-            HostStorageRef::F32(values) => write_grain!(values, 1.0, |v| v as f32),
+            rivet_core::DType::F32 => {
+                let pixels = storage.as_slice::<f32>()?;
+                write_grain!(pixels, 1.0, |v| v as f32)
+            }
             _ => unreachable!(),
         }
     })?)
@@ -439,11 +451,15 @@ fn apply_sampled_noise(
                 })
             }};
         }
-        match storage {
-            HostStorageRef::U8(values) => {
+        match storage.dtype() {
+            rivet_core::DType::U8 => {
+                let values = storage.as_slice::<u8>()?;
                 write_noise!(values, 1.0 / 255.0, |v: f64| (v * 255.0).round() as u8)
             }
-            HostStorageRef::F32(values) => write_noise!(values, 1.0, |v| v as f32),
+            rivet_core::DType::F32 => {
+                let pixels = storage.as_slice::<f32>()?;
+                write_noise!(pixels, 1.0, |v| v as f32)
+            }
             _ => unreachable!(),
         }
     })?)
@@ -729,9 +745,15 @@ pub(crate) fn rician_noise(
                 })
             }};
         }
-        match storage {
-            HostStorageRef::U8(v) => apply!(v, 255.0, |v: f64| v.round() as u8),
-            HostStorageRef::F32(v) => apply!(v, 1.0, |v: f64| v as f32),
+        match storage.dtype() {
+            rivet_core::DType::U8 => {
+                let pixels = storage.as_slice::<u8>()?;
+                apply!(pixels, 255.0, |v: f64| v.round() as u8)
+            }
+            rivet_core::DType::F32 => {
+                let pixels = storage.as_slice::<f32>()?;
+                apply!(pixels, 1.0, |v: f64| v as f32)
+            }
             _ => Err(rivet_core::Error::UnsupportedDType {
                 dtype: input.dtype(),
                 op: "RicianNoise",

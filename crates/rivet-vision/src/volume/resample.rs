@@ -1,6 +1,6 @@
 use super::{VolumeSample, volume_axis_mask};
 use crate::errors::{RivetResult, invalid_argument, invalid_shape};
-use rivet_core::{HostStorageRef, Tensor, TensorElement};
+use rivet_core::{Tensor, TensorElement};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VolumeInterpolation {
@@ -73,10 +73,19 @@ fn resample(
                 )
             }};
         }
-        match storage {
-            HostStorageRef::U8(v) => run!(v, |p: f64| p.round() as u8),
-            HostStorageRef::F32(v) => run!(v, |p: f64| p as f32),
-            HostStorageRef::I64(v) => run!(v, |p: f64| p as i64),
+        match storage.dtype() {
+            rivet_core::DType::U8 => {
+                let pixels = storage.as_slice::<u8>()?;
+                run!(pixels, |p: f64| p.round() as u8)
+            }
+            rivet_core::DType::F32 => {
+                let pixels = storage.as_slice::<f32>()?;
+                run!(pixels, |p: f64| p as f32)
+            }
+            rivet_core::DType::I64 => {
+                let pixels = storage.as_slice::<i64>()?;
+                run!(pixels, |p: f64| p as i64)
+            }
             _ => unreachable!("validated volume dtype"),
         }
     })?)
@@ -286,9 +295,15 @@ fn area_downsample(input: &Tensor, old: [usize; 3], new: [usize; 3]) -> RivetRes
                 })
             };
         }
-        match storage {
-            HostStorageRef::U8(v) => sample!(v, |v: f64| v.round() as u8),
-            HostStorageRef::F32(v) => sample!(v, |v: f64| v as f32),
+        match storage.dtype() {
+            rivet_core::DType::U8 => {
+                let pixels = storage.as_slice::<u8>()?;
+                sample!(pixels, |v: f64| v.round() as u8)
+            }
+            rivet_core::DType::F32 => {
+                let pixels = storage.as_slice::<f32>()?;
+                sample!(pixels, |v: f64| v as f32)
+            }
             _ => unreachable!("validated volume dtype"),
         }
     })?)

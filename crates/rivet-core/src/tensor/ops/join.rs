@@ -3,8 +3,8 @@ use crate::{Error, Result, Tensor};
 use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Join;
-    276: Cat => Tensor::cat, Kernel, Variadic(1) -> Tensor [dim] => join jvp(Linear) ir(Axis "rivet.cat") lowering(StableHlo shared(all));
-    277: Stack => Tensor::stack, Kernel, Variadic(1) -> Tensor [dim] => join jvp(Linear) ir(Axis "rivet.stack") lowering(Decomposition shared(all));
+    276: Cat => Tensor::cat, Kernel, Variadic(1) -> Tensor [dim] => join host(all) jvp(Linear) ir(Axis "rivet.cat") lowering(StableHlo shared(all));
+    277: Stack => Tensor::stack, Kernel, Variadic(1) -> Tensor [dim] => join host(all) jvp(Linear) ir(Axis "rivet.stack") lowering(Decomposition shared(all));
 }
 
 impl Tensor {
@@ -29,8 +29,74 @@ fn check_axis(tensors: &[&Tensor], dim: usize, stack: bool) -> Result<()> {
 
 impl Eager<&[&Tensor], usize> for primitives::Cat {
     type Output = Tensor;
+    fn eager(self, inputs: &[&Tensor], axis: usize) -> Result<Tensor> {
+        pack_host(crate::OpId::Cat, inputs, axis)
+    }
 }
 
 impl Eager<&[&Tensor], usize> for primitives::Stack {
     type Output = Tensor;
+    fn eager(self, inputs: &[&Tensor], axis: usize) -> Result<Tensor> {
+        pack_host(crate::OpId::Stack, inputs, axis)
+    }
+}
+
+// Pack one slab per input for each outer coordinate. A contiguous slab can
+// be copied in bulk, including the common leading-axis batch case.
+fn pack_host(id: crate::OpId, inputs: &[&Tensor], dim: usize) -> Result<Tensor> {
+    let (shape, axis) = super::infer::join_plan(
+        id,
+        dim as isize,
+        inputs.iter().map(|x| (x.dims(), x.dtype(), x.device())),
+    )?;
+    let first = inputs[0];
+    if !first.device().is_host() {
+        return Err(Error::UnsupportedBackendOperation { op: id.name() });
+    }
+    let outer = crate::host::checked_element_count(&shape.dims()[..axis])?;
+    numeric_type!(first.dtype(), |T| {
+        let mut slabs = inputs
+            .iter()
+            .map(|t| {
+                let l = t.layout()?;
+                let data = t.storage()?.as_slice::<T>()?;
+                let suffix =
+                    crate::host::StridedLayoutRef::new(&l.dims()[axis..], &l.stride()[axis..], 0)?;
+                Ok((
+                    data,
+                    crate::host::StridedIndex::new(
+                        &l.dims()[..axis],
+                        &l.stride()[..axis],
+                        l.start_offset(),
+                    ),
+                    suffix,
+                ))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Tensor::from_exact_writer(
+            shape,
+            &crate::Device::Host,
+            |out: &mut crate::ExactOutput<T>| {
+                if inputs.iter().all(|t| t.elem_count() == 0) {
+                    return Ok(());
+                }
+                for _ in 0..outer {
+                    for (data, offsets, layout) in &mut slabs {
+                        if layout.checked_elem_count()? == 0 {
+                            continue;
+                        }
+                        let start = offsets.next().ok_or(Error::StorageOutOfBounds)?;
+                        let layout = crate::host::StridedLayoutRef::new(
+                            layout.dims(),
+                            layout.stride(),
+                            start,
+                        )?;
+                        let view = crate::host::StridedBufferRef::new(data, layout)?;
+                        view.append_to(&mut out.builder)?;
+                    }
+                }
+                Ok(())
+            },
+        )
+    })
 }

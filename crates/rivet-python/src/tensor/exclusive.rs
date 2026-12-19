@@ -76,7 +76,13 @@ impl PyExclusiveTensor {
             .map_err(input_error)
     }
     fn into_tensor(&mut self) -> PyResult<PyTensor> {
-        Ok(self.0.take().ok_or_else(consumed)?.into_tensor().into())
+        Ok(self
+            .0
+            .take()
+            .ok_or_else(consumed)?
+            .into_tensor()
+            .map_err(input_error)?
+            .into())
     }
 }
 

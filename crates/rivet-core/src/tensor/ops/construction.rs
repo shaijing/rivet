@@ -1,4 +1,4 @@
-use crate::PjrtStorage;
+use crate::Storage;
 use crate::tensor::ops::Eager;
 use crate::tensor::{ConcreteTensor, Tensor, Tensor_, TensorId, TensorRepr, TensorSpec};
 use crate::{DType, Device, Error, ExactOutput, Layout, Result, Shape, TensorElement};
@@ -7,19 +7,19 @@ use crate::{bind, primitives};
 use std::sync::Arc;
 
 crate::tensor::ops::define_ops! { Construction;
-    31: Full => Tensor::full, Factory, Fixed(0) -> Tensor [value, shape, dtype, device] => factory eager(shared all) jvp(Independent);
-    32: Arange => Tensor::arange, Factory, Fixed(0) -> Tensor [start, end, dtype, device] => factory eager(shared all) jvp(Independent);
-    271: Zeros => Tensor::zeros, Factory, Fixed(0) -> Tensor [shape, dtype, device] => factory eager(shared all) jvp(Independent);
-    272: Ones => Tensor::ones, Factory, Fixed(0) -> Tensor [shape, dtype, device] => factory eager(shared all) jvp(Independent);
-    273: ZerosLike => Tensor::zeros_like, Factory, Fixed(1) -> Tensor [] => preserve eager(shared all) jvp(Zero) ir(Plain "rivet.zeros_like") lowering(StableHlo);
-    274: OnesLike => Tensor::ones_like, Factory, Fixed(1) -> Tensor [] => preserve eager(shared all) jvp(Zero) ir(Plain "rivet.ones_like") lowering(StableHlo);
-    275: ArangeStep => Tensor::arange_step, Factory, Fixed(0) -> Tensor [start, end, step, dtype, device] => factory eager(shared all) jvp(Independent);
+    31: Full => Tensor::full, Factory, Fixed(0) -> Tensor [value, shape, dtype, device] => factory eager(shared all) host(all) jvp(Independent);
+    32: Arange => Tensor::arange, Factory, Fixed(0) -> Tensor [start, end, dtype, device] => factory eager(shared all) host(all) jvp(Independent);
+    271: Zeros => Tensor::zeros, Factory, Fixed(0) -> Tensor [shape, dtype, device] => factory eager(shared all) host(all) jvp(Independent);
+    272: Ones => Tensor::ones, Factory, Fixed(0) -> Tensor [shape, dtype, device] => factory eager(shared all) host(all) jvp(Independent);
+    273: ZerosLike => Tensor::zeros_like, Factory, Fixed(1) -> Tensor [] => preserve eager(shared all) host(all) jvp(Zero) ir(Plain "rivet.zeros_like") lowering(StableHlo);
+    274: OnesLike => Tensor::ones_like, Factory, Fixed(1) -> Tensor [] => preserve eager(shared all) host(all) jvp(Zero) ir(Plain "rivet.ones_like") lowering(StableHlo);
+    275: ArangeStep => Tensor::arange_step, Factory, Fixed(0) -> Tensor [start, end, step, dtype, device] => factory eager(shared all) host(all) jvp(Independent);
 }
 
 pub use rivet_kernels::factory::RangeElement;
 impl Tensor {
     fn from_validated_parts(
-        storage: Arc<PjrtStorage>,
+        storage: Arc<Storage>,
         layout: Layout,
         dtype: DType,
         device: Device,
@@ -41,7 +41,7 @@ impl Tensor {
     }
 
     pub(in crate::tensor) fn from_parts_checked(
-        storage: Arc<PjrtStorage>,
+        storage: Arc<Storage>,
         layout: Layout,
         dtype: DType,
         device: Device,
@@ -84,14 +84,14 @@ impl Tensor {
     /// output whose length is the checked element count of `shape`. This
     /// constructor derives dtype/device from storage and avoids rechecking
     /// those invariants at every Tensor operation boundary.
-    pub(crate) fn from_exact_owned_storage(storage: PjrtStorage, shape: Shape) -> Result<Self> {
+    pub(crate) fn from_exact_owned_storage(storage: Storage, shape: Shape) -> Result<Self> {
         let expected = shape.checked_elem_count()?;
         Self::from_counted_storage(storage, shape, expected)
     }
 
     // Constructors that already checked the shape before allocating can
     // reuse that count while still validating the backend's output length.
-    fn from_counted_storage(storage: PjrtStorage, shape: Shape, expected: usize) -> Result<Self> {
+    fn from_counted_storage(storage: Storage, shape: Shape, expected: usize) -> Result<Self> {
         let actual = storage.len();
         if expected != actual {
             return Err(Error::ShapeMismatch { expected, actual });
@@ -108,7 +108,7 @@ impl Tensor {
 
     /// Creates a tensor from an owned, exactly-sized storage allocation.
     pub fn from_storage(
-        storage: PjrtStorage,
+        storage: Storage,
         shape: impl Into<Shape>,
         device: &Device,
     ) -> Result<Self> {
@@ -135,10 +135,10 @@ impl Tensor {
         device: &Device,
         shape: Shape,
         count: usize,
-        build: impl FnOnce(&Device, &Shape) -> Result<PjrtStorage>,
+        build: impl FnOnce(&Device, &Shape) -> Result<Storage>,
     ) -> Result<Self> {
-        if !device.is_cpu() {
-            let host = build(&Device::Cpu, &shape)?;
+        if !device.is_host() {
+            let host = build(&Device::Host, &shape)?;
             let actual = host.len();
             if actual != count {
                 return Err(Error::ShapeMismatch {

@@ -37,6 +37,7 @@ impl Clients {
                     .find(|s| !s.device.is_host_accessible())
                     .map_or(Device::Cpu, |s| s.device);
                 let client = clients.get(&location, || match location {
+                    Device::Host => Err(Error::DeviceMismatch),
                     Device::Cpu => XlaClient::cpu(),
                     Device::Cuda(i) => XlaClient::cuda(i),
                 })?;

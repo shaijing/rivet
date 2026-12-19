@@ -1,7 +1,8 @@
 use crate::{
-    AlignedBuffer, AlignedBufferBuilder, Error, HostStorage, Result, StridedBufferRef,
+    AlignedBuffer, AlignedBufferBuilder, Error, HostBuffer, Result, StridedBufferRef,
     StridedLayoutRef as LayoutRef,
 };
+use half::{bf16, f16};
 fn checked_slice<T>(data: &[T], start: usize, end: usize) -> Result<&[T]> {
     data.get(start..end).ok_or(Error::StorageOutOfBounds)
 }
@@ -59,11 +60,8 @@ impl<T: Copy> StridedBufferRef<'_, T> {
         }
     }
 
-    fn append_strided(
-        &self,
-        output: &mut AlignedBufferBuilder<T>,
-        layout: LayoutRef<'_>,
-    ) -> Result<()> {
+    pub fn append_to(&self, output: &mut AlignedBufferBuilder<T>) -> Result<()> {
+        let layout = self.layout();
         if layout.checked_elem_count()? == 0 {
             return Ok(());
         }
@@ -78,33 +76,37 @@ pub fn copy_logical<T: Copy>(values: &[T], layout: LayoutRef<'_>) -> Result<Alig
     }
     let values = StridedBufferRef::new(values, layout)?;
     let mut output = AlignedBufferBuilder::new(layout.checked_elem_count()?)?;
-    values.append_strided(&mut output, layout)?;
+    values.append_to(&mut output)?;
     output.finish()
 }
 
-impl HostStorage {
+impl HostBuffer {
     pub fn copy_logical<'a>(&self, layout: impl Into<LayoutRef<'a>>) -> Result<Self> {
+        self.view().copy_logical(layout)
+    }
+}
+
+impl crate::BufferView<'_> {
+    /// Pack only the logical elements of a borrowed allocation.
+    pub fn copy_logical<'a>(self, layout: impl Into<LayoutRef<'a>>) -> Result<HostBuffer> {
         let layout = layout.into();
         macro_rules! dispatch {
-            ($variant:ident, $ty:ty) => {
-                if let Self::$variant(values) = self {
-                    Ok(Self::$variant(copy_logical(values, layout)?))
-                } else {
-                    unreachable!()
-                }
-            };
+            ($variant:ident, $ty:ty) => {{
+                let values = self.as_slice::<$ty>()?;
+                Ok(HostBuffer::from(copy_logical(values, layout)?))
+            }};
         }
 
-        match self {
-            Self::U8(_) => dispatch!(U8, u8),
-            Self::U32(_) => dispatch!(U32, u32),
-            Self::I16(_) => dispatch!(I16, i16),
-            Self::I32(_) => dispatch!(I32, i32),
-            Self::I64(_) => dispatch!(I64, i64),
-            Self::BF16(_) => dispatch!(BF16, bf16),
-            Self::F16(_) => dispatch!(F16, f16),
-            Self::F32(_) => dispatch!(F32, f32),
-            Self::F64(_) => dispatch!(F64, f64),
+        match self.dtype() {
+            crate::DType::U8 => dispatch!(U8, u8),
+            crate::DType::U32 => dispatch!(U32, u32),
+            crate::DType::I16 => dispatch!(I16, i16),
+            crate::DType::I32 => dispatch!(I32, i32),
+            crate::DType::I64 => dispatch!(I64, i64),
+            crate::DType::BF16 => dispatch!(BF16, bf16),
+            crate::DType::F16 => dispatch!(F16, f16),
+            crate::DType::F32 => dispatch!(F32, f32),
+            crate::DType::F64 => dispatch!(F64, f64),
         }
     }
 }

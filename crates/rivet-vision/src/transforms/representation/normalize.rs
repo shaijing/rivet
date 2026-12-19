@@ -1,6 +1,6 @@
 use crate::errors::{RivetResult, invalid_argument, invalid_shape};
 use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageSample};
-use rivet_core::{DType, Device, ExactOutput, HostStorageRef, Tensor};
+use rivet_core::{DType, ExactOutput, Tensor};
 
 fn affine_params(mean: &[f32], std: &[f32], channel_count: usize) -> (Vec<f32>, Vec<f32>) {
     let mut scale = Vec::with_capacity(channel_count);
@@ -229,13 +229,7 @@ impl NormalizeConfig {
             )));
         };
 
-        let stats_shape = match layout {
-            ImageAxisOrder::Hwc => [1, 1, self.mean.len()],
-            ImageAxisOrder::Chw => [self.mean.len(), 1, 1],
-        };
-        let mean = Tensor::from_vec(self.mean.clone(), stats_shape, &Device::Cpu)?;
-        let std = Tensor::from_vec(self.std.clone(), stats_shape, &Device::Cpu)?;
-        let image = values.broadcast_sub(&mean)?.broadcast_div(&std)?;
+        let image = self.normalize_f32(&values, layout)?;
 
         Ok(ImageSample::Decoded(DecodedSample {
             image,
@@ -275,18 +269,43 @@ impl NormalizeConfig {
             )));
         };
 
-        let stats_shape = match layout {
-            ImageAxisOrder::Hwc => [1, 1, self.mean.len()],
-            ImageAxisOrder::Chw => [self.mean.len(), 1, 1],
-        };
-        let mean = Tensor::from_vec(self.mean.clone(), stats_shape, &Device::Cpu)?;
-        let std = Tensor::from_vec(self.std.clone(), stats_shape, &Device::Cpu)?;
-        let image = values.broadcast_sub(&mean)?.broadcast_div(&std)?;
+        let image = self.normalize_f32(&values, layout)?;
 
         Ok(ImageSample::Decoded(DecodedSample {
             image,
             label: sample.label,
         }))
+    }
+
+    // Iterate channels and contiguous logical runs independently of physical
+    // strides. Keep the subtraction and division in f32, including for CHW.
+    fn normalize_f32(&self, input: &Tensor, order: ImageAxisOrder) -> RivetResult<Tensor> {
+        let axis = match order {
+            ImageAxisOrder::Hwc => input.rank() - 1,
+            ImageAxisOrder::Chw => input.rank() - 3,
+        };
+        let channels = input.dims()[axis];
+        Ok(input.with_host_storage(|storage, layout| {
+            let data = storage.as_slice::<f32>()?;
+            Tensor::from_exact_writer(input.dims(), input.device(), |out| {
+                if input.elem_count() == 0 {
+                    return Ok(());
+                }
+                let outer = input.dims()[..axis].iter().product::<usize>();
+                let inner = input.dims()[axis + 1..].iter().product::<usize>();
+                let mut offsets = layout.strided_index();
+                for _ in 0..outer {
+                    for c in 0..channels {
+                        let index = if self.mean.len() == 1 { 0 } else { c };
+                        let (mean, std) = (self.mean[index], self.std[index]);
+                        for i in offsets.by_ref().take(inner) {
+                            out.write_next((data[i] - mean) / std)?;
+                        }
+                    }
+                }
+                Ok(())
+            })
+        })?)
     }
 
     /// Apply normalization to a stacked rank-4 image batch.
@@ -306,13 +325,7 @@ impl NormalizeConfig {
             }
         };
 
-        let stats_shape = match layout {
-            ImageAxisOrder::Hwc => vec![1, 1, 1, self.mean.len()],
-            ImageAxisOrder::Chw => vec![1, self.mean.len(), 1, 1],
-        };
-        let mean = Tensor::from_vec(self.mean.clone(), stats_shape.clone(), &Device::Cpu)?;
-        let std = Tensor::from_vec(self.std.clone(), stats_shape, &Device::Cpu)?;
-        Ok(values.broadcast_sub(&mean)?.broadcast_div(&std)?)
+        self.normalize_f32(&values, layout)
     }
 
     /// Apply a batch normalization whose configuration and input state were
@@ -345,13 +358,7 @@ impl NormalizeConfig {
             }
         };
 
-        let stats_shape = match layout {
-            ImageAxisOrder::Hwc => vec![1, 1, 1, self.mean.len()],
-            ImageAxisOrder::Chw => vec![1, self.mean.len(), 1, 1],
-        };
-        let mean = Tensor::from_vec(self.mean.clone(), stats_shape.clone(), &Device::Cpu)?;
-        let std = Tensor::from_vec(self.std.clone(), stats_shape, &Device::Cpu)?;
-        Ok(values.broadcast_sub(&mean)?.broadcast_div(&std)?)
+        self.normalize_f32(&values, layout)
     }
 
     /// Fused `Normalize` + `HWC -> CHW` batch operation.
@@ -494,7 +501,7 @@ fn normalize_u8_batch_to_f32_impl(
     let device = input.device().clone();
 
     Ok(input.with_host_storage(|storage, layout| {
-        let HostStorageRef::U8(values) = storage else {
+        let Ok(values) = storage.as_slice::<u8>() else {
             return Err(rivet_core::Error::UnexpectedDType {
                 expected: DType::U8,
                 actual: input.dtype(),
@@ -622,7 +629,7 @@ fn normalize_u8_batch_to_nchw_f32_impl(
     let dims = [*batch, *channels, *height, *width];
     let device = input.device().clone();
     Ok(input.with_host_storage(|storage, layout| {
-        let HostStorageRef::U8(values) = storage else {
+        let Ok(values) = storage.as_slice::<u8>() else {
             return Err(rivet_core::Error::UnexpectedDType {
                 expected: DType::U8,
                 actual: input.dtype(),
@@ -782,7 +789,7 @@ fn normalize_u8_to_f32_impl(
     let dims = input.dims().to_vec();
     let device = input.device().clone();
     Ok(input.with_host_storage(|storage, layout| {
-        let HostStorageRef::U8(values) = storage else {
+        let Ok(values) = storage.as_slice::<u8>() else {
             return Err(rivet_core::Error::UnexpectedDType {
                 expected: DType::U8,
                 actual: input.dtype(),

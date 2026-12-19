@@ -1,4 +1,4 @@
-use rivet_core::{DType, Device, Error, ExclusiveTensor, HostStorageRef, Shape, Tensor};
+use rivet_core::{DType, Device, Error, ExclusiveTensor, Shape, Tensor};
 
 fn t(values: &[f64], shape: impl Into<Shape>, dtype: DType) -> Tensor {
     Tensor::from_vec(values.to_vec(), shape, &Device::Cpu)
@@ -43,7 +43,7 @@ fn destination(
 }
 
 fn finish(out: ExclusiveTensor, pointer: *const u8, offset: usize, expected: &[f64]) {
-    let out = out.into_tensor();
+    let out = out.into_tensor().expect("restore tensor");
     assert_eq!(
         out.storage_base_ptr(),
         pointer,
@@ -55,12 +55,14 @@ fn finish(out: ExclusiveTensor, pointer: *const u8, offset: usize, expected: &[f
     );
     check(&out, expected);
     out.with_host_storage(|storage, _| {
-        match storage {
-            HostStorageRef::F32(v) => {
+        match storage.dtype() {
+            rivet_core::DType::F32 => {
+                let v = storage.as_slice::<f32>().unwrap();
                 assert!(v[..offset].iter().all(|v| *v == 99.0));
                 assert_eq!(&v[offset + expected.len()..], &[99.0; 2]);
             }
-            HostStorageRef::F64(v) => {
+            rivet_core::DType::F64 => {
+                let v = storage.as_slice::<f64>().unwrap();
                 assert!(v[..offset].iter().all(|v| *v == 99.0));
                 assert_eq!(&v[offset + expected.len()..], &[99.0; 2]);
             }
@@ -338,7 +340,10 @@ fn noncontiguous_destinations_are_rejected_without_writes() {
         out.symmetric_rank2k_update(&a, &a, false, 1.0, 0.0, true)
             .is_err()
     );
-    check(&out.into_tensor(), &[1., 3., 2., 4.]);
+    check(
+        &out.into_tensor().expect("restore tensor"),
+        &[1., 3., 2., 4.],
+    );
 }
 
 #[test]
@@ -361,5 +366,11 @@ fn ownership_transfer_prevents_destination_aliases_and_integer_updates_are_rejec
         Err(Error::UnsupportedDTypeForOp { .. })
     ));
     assert!(out.baddbmm(&a, &a, 1.0, 0.0).is_err());
-    assert_eq!(out.into_tensor().to_vec::<i32>().unwrap(), [1; 4]);
+    assert_eq!(
+        out.into_tensor()
+            .expect("restore tensor")
+            .to_vec::<i32>()
+            .unwrap(),
+        [1; 4]
+    );
 }

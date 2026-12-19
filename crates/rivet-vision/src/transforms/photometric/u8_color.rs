@@ -1,7 +1,7 @@
 use crate::errors::{RivetResult, invalid_argument, invalid_shape};
 use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageSample};
 use crate::transforms::{contiguous_values, logical_offset};
-use rivet_core::{DType, HostStorageRef, Tensor};
+use rivet_core::{DType, Tensor};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct InvertConfig;
@@ -96,7 +96,7 @@ impl AutocontrastConfig {
         let dims = input.dims().to_vec();
         let (height, width, channels) = image_dims(&dims, axis_order)?;
         let values = input.with_host_storage(|storage, layout| {
-            let HostStorageRef::U8(values) = storage else {
+            let Ok(values) = storage.as_slice::<u8>() else {
                 return Err(rivet_core::Error::UnexpectedDType {
                     expected: DType::U8,
                     actual: input.dtype(),
@@ -185,7 +185,7 @@ impl EqualizeConfig {
         let dims = input.dims().to_vec();
         let (height, width, channels) = image_dims(&dims, axis_order)?;
         let values = input.with_host_storage(|storage, layout| {
-            let HostStorageRef::U8(values) = storage else {
+            let Ok(values) = storage.as_slice::<u8>() else {
                 return Err(rivet_core::Error::UnexpectedDType {
                     expected: DType::U8,
                     actual: input.dtype(),
@@ -272,7 +272,7 @@ impl SharpnessConfig {
         let dims = input.dims().to_vec();
         let (height, width, channels) = image_dims(&dims, axis_order)?;
         let values = input.with_host_storage(|storage, layout| {
-            let HostStorageRef::U8(values) = storage else {
+            let Ok(values) = storage.as_slice::<u8>() else {
                 return Err(rivet_core::Error::UnexpectedDType {
                     expected: DType::U8,
                     actual: input.dtype(),
@@ -493,7 +493,7 @@ where
     let sample = require_u8_image(sample, op_name)?;
     let dims = sample.image.dims().to_vec();
     let image = sample.image.with_host_storage(|storage, layout| {
-        let HostStorageRef::U8(values) = storage else {
+        let Ok(values) = storage.as_slice::<u8>() else {
             return Err(rivet_core::Error::UnexpectedDType {
                 expected: DType::U8,
                 actual: sample.image.dtype(),

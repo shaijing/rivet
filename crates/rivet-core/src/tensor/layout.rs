@@ -420,14 +420,14 @@ impl<'a> From<LayoutRef<'a>> for rivet_host::StridedLayoutRef<'a> {
 }
 impl rivet_host::HostLayout for LayoutRef<'_> {
     type Error = Error;
-    fn byte_offset(self, s: &crate::HostStorage) -> Result<usize> {
+    fn byte_offset(self, s: &rivet_host::HostBuffer) -> Result<usize> {
         Ok(rivet_host::StridedLayoutRef::from(self).byte_offset(s)?)
     }
     fn materialize(
         self,
-        s: &crate::HostStorage,
+        s: &rivet_host::HostBuffer,
         dtype: crate::DType,
-    ) -> Result<crate::HostStorage> {
+    ) -> Result<rivet_host::HostBuffer> {
         Ok(rivet_host::StridedLayoutRef::from(self).materialize(s, dtype)?)
     }
 }

@@ -2,7 +2,7 @@
 
 use crate::errors::{RivetResult, invalid_argument};
 use crate::sample::image::ImageAxisOrder;
-use rivet_core::{DType, HostStorageRef, Tensor};
+use rivet_core::{DType, Tensor};
 
 pub(in crate::transforms) fn permute(
     input: &Tensor,
@@ -55,9 +55,15 @@ pub(in crate::transforms) fn permute(
                     })
                 }};
             }
-            match storage {
-                HostStorageRef::U8(v) => run!(v, u8),
-                HostStorageRef::F32(v) => run!(v, f32),
+            match storage.dtype() {
+                rivet_core::DType::U8 => {
+                    let pixels = storage.as_slice::<u8>()?;
+                    run!(pixels, u8)
+                }
+                rivet_core::DType::F32 => {
+                    let pixels = storage.as_slice::<f32>()?;
+                    run!(pixels, f32)
+                }
                 _ => Err(rivet_core::Error::UnexpectedDType {
                     expected: DType::U8,
                     actual: input.dtype(),
@@ -142,9 +148,15 @@ pub(in crate::transforms) fn convert_rgb(
                     })
                 }};
             }
-            match storage {
-                HostStorageRef::U8(values) => convert!(values, u8),
-                HostStorageRef::F32(values) => convert!(values, f32),
+            match storage.dtype() {
+                rivet_core::DType::U8 => {
+                    let pixels = storage.as_slice::<u8>()?;
+                    convert!(pixels, u8)
+                }
+                rivet_core::DType::F32 => {
+                    let pixels = storage.as_slice::<f32>()?;
+                    convert!(pixels, f32)
+                }
                 _ => unreachable!("validated RGB dtype"),
             }
         })

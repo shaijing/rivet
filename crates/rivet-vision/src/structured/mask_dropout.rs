@@ -1,6 +1,6 @@
 use super::StructuredSample;
 use crate::errors::{RivetResult, invalid_argument, invalid_shape};
-use rivet_core::{Generator, HostStorageRef, Tensor};
+use rivet_core::{Generator, Tensor};
 use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -98,11 +98,13 @@ pub(super) fn object_pixels(
                     }
                 };
             }
-            match storage {
-                HostStorageRef::U8(values) => {
+            match storage.dtype() {
+                rivet_core::DType::U8 => {
+                    let values = storage.as_slice::<u8>()?;
                     read!(values);
                 }
-                HostStorageRef::I64(values) => {
+                rivet_core::DType::I64 => {
+                    let values = storage.as_slice::<i64>()?;
                     read!(values);
                 }
                 _ => return Err(rivet_core::Error::StorageOutOfBounds),

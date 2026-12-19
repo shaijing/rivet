@@ -62,13 +62,14 @@ pub struct LoweringContext {
     pub target: LoweringTarget,
 }
 impl LoweringContext {
-    pub fn for_location(location: crate::Device) -> Self {
-        Self {
-            target: match location {
-                crate::Device::Cpu => LoweringTarget::Cpu,
-                crate::Device::Cuda(_) => LoweringTarget::Cuda,
-            },
-        }
+    pub fn for_location(location: crate::Device) -> Result<Self> {
+        Ok(Self {
+            target: location
+                .lowering_target()
+                .ok_or(Error::UnsupportedBackendOperation {
+                    op: "lower Host tensor",
+                })?,
+        })
     }
 }
 

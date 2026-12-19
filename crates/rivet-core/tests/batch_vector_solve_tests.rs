@@ -1,6 +1,4 @@
-use rivet_core::{
-    DType, Device, Error, HostStorageRef, MatrixSide, Shape, Tensor, TriangularOptions,
-};
+use rivet_core::{DType, Device, Error, MatrixSide, Shape, Tensor, TriangularOptions};
 
 fn t(v: &[f64], shape: impl Into<Shape>, dtype: DType) -> Tensor {
     Tensor::from_vec(v.to_vec(), shape, &Device::Cpu)
@@ -35,12 +33,14 @@ fn check_guards(out: &Tensor, pointer: *const u8) {
     assert_eq!(out.storage_base_ptr(), pointer);
     assert_eq!(out.layout().expect("concrete result").start_offset(), 1);
     out.with_host_storage(|s, _| {
-        match s {
-            HostStorageRef::F32(v) => {
+        match s.dtype() {
+            rivet_core::DType::F32 => {
+                let v = s.as_slice::<f32>().unwrap();
                 assert_eq!(v[0], 99.);
                 assert_eq!(*v.last().unwrap(), 99.);
             }
-            HostStorageRef::F64(v) => {
+            rivet_core::DType::F64 => {
+                let v = s.as_slice::<f64>().unwrap();
                 assert_eq!(v[0], 99.);
                 assert_eq!(*v.last().unwrap(), 99.);
             }
@@ -115,7 +115,7 @@ fn batch_mv_matches_scalar_reference_with_broadcast_transpose_and_strides() {
                 let (dest, pointer) = guarded(&vec![1.; 2 * 5 * m], (2, 5, m), dtype);
                 let mut dest = dest.try_into_exclusive().unwrap();
                 dest.batch_addmv(&a, &x, -0.5, 2., transpose).unwrap();
-                let out = dest.into_tensor();
+                let out = dest.into_tensor().expect("restore tensor");
                 check(&out, &expected);
                 check_guards(&out, pointer);
             }
@@ -290,7 +290,7 @@ fn triangular_batches_cover_all_options_and_physical_layouts() {
                                     dest.batch_triangular_solve(&a, o)
                                 }
                                 .unwrap();
-                                let dest = dest.into_tensor();
+                                let dest = dest.into_tensor().expect("restore tensor");
                                 residual(&a, &rhs, &dest, o, vector);
                                 check(&dest, &values(&out));
                                 check_guards(&dest, pointer);
@@ -322,7 +322,7 @@ fn later_singular_batches_are_detected_before_any_inplace_write() {
             dest.batch_triangular_solve_vector(&a, TriangularOptions::default()),
             Err(Error::BatchedSingularMatrix { batch: 3, index: 1 })
         ));
-        let dest = dest.into_tensor();
+        let dest = dest.into_tensor().expect("restore tensor");
         check(&dest, &[7.; 12]);
         check_guards(&dest, pointer);
         let unit = TriangularOptions {
@@ -400,7 +400,7 @@ fn vector_rhs_is_explicit_and_inplace_destinations_cannot_expand() {
     let (dest, pointer) = guarded(&[1.; 4], (2, 2), DType::F64);
     let mut dest = dest.try_into_exclusive().unwrap();
     assert!(dest.batch_triangular_solve(&a, unit).is_err());
-    let dest = dest.into_tensor();
+    let dest = dest.into_tensor().expect("restore tensor");
     check(&dest, &[1.; 4]);
     check_guards(&dest, pointer);
 }
@@ -428,7 +428,10 @@ fn invalid_shapes_dtypes_and_noncontiguous_destinations_do_not_write() {
             dest.batch_triangular_solve_vector(&a, Default::default())
                 .is_err()
         );
-        check(&dest.into_tensor(), &[1., 3., 2., 4.]);
+        check(
+            &dest.into_tensor().expect("restore tensor"),
+            &[1., 3., 2., 4.],
+        );
         let (dest, pointer) = guarded(&[1.; 4], (2, 2), dtype);
         let mut dest = dest.try_into_exclusive().unwrap();
         assert!(dest.batch_addmv(&a, &bad, 1., 0., false).is_err());
@@ -437,7 +440,7 @@ fn invalid_shapes_dtypes_and_noncontiguous_destinations_do_not_write() {
             dest.batch_addmv(&other, &x, 1., 0., false),
             Err(Error::DTypeMismatch { .. })
         ));
-        let dest = dest.into_tensor();
+        let dest = dest.into_tensor().expect("restore tensor");
         check(&dest, &[1.; 4]);
         check_guards(&dest, pointer);
     }

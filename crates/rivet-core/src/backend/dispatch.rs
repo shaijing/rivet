@@ -18,6 +18,12 @@ where
         if let Some(device) = inputs.primary_device() {
             let location = *device;
             let id = self.id();
+            if location.is_host() {
+                if id.primitive().host_dtypes.is_empty() {
+                    return Err(crate::Error::UnsupportedBackendOperation { op: id.name() });
+                }
+                return self.eager(inputs, params);
+            }
             if super::xla::compiles(id, location) {
                 return Op::Ir::compile_and_run(location, self, inputs, params);
             }

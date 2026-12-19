@@ -2,7 +2,7 @@
 //! Keep abstract evaluation storage-free and never fetch a device buffer just
 //! to trace a function. Freeze rechecks the same capture against the SSA type.
 use super::invalid;
-use crate::{Error, HostStorageRef, OpId, OpParams, Result, Tensor, TensorSpec};
+use crate::{Error, OpId, OpParams, Result, Tensor, TensorSpec};
 
 /// Only this operand's values affect the output shape. All other operands
 /// contribute metadata, even when they are produced by expensive subgraphs.
@@ -44,12 +44,12 @@ pub(super) fn extent(
         for base in layout.block_offsets(split) {
             for i in 0..len / copies {
                 let j = base + i * step;
-                let value = match data {
-                    HostStorageRef::U8(a) => i64::from(a[j]),
-                    HostStorageRef::I16(a) => i64::from(a[j]),
-                    HostStorageRef::U32(a) => i64::from(a[j]),
-                    HostStorageRef::I32(a) => i64::from(a[j]),
-                    HostStorageRef::I64(a) => a[j],
+                let value = match data.dtype() {
+                    crate::DType::U8 => i64::from(data.as_slice::<u8>()?[j]),
+                    crate::DType::I16 => i64::from(data.as_slice::<i16>()?[j]),
+                    crate::DType::U32 => i64::from(data.as_slice::<u32>()?[j]),
+                    crate::DType::I32 => i64::from(data.as_slice::<i32>()?[j]),
+                    crate::DType::I64 => data.as_slice::<i64>()?[j],
                     _ => return Err(invalid("expected integer capture")),
                 };
                 let v = usize::try_from(value).map_err(|_| Error::InvalidArgument {

@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import math
-
 from collections.abc import Iterable, Sequence
 from typing import TYPE_CHECKING
 
 from ._rivet import _ImagePipeline
 from ._transforms import Transform
-from ._utils import _crop_pad_side_ranges, _normalize_fill, _normalize_compression_quality
+from ._utils import (
+    _crop_pad_side_ranges,
+    _normalize_compression_quality,
+    _normalize_fill,
+)
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
@@ -2110,12 +2113,16 @@ class Pipeline:
     def with_numpy(self, enabled: bool = True) -> Pipeline:
         return Pipeline(self._inner, as_numpy=enabled)
 
-    def execute(self, *, as_numpy: bool | None = None) -> DataLoader:
+    def execute(
+        self, *, as_numpy: bool | None = None, device: str | None = None
+    ) -> DataLoader:
+        """Return a loader, optionally placing each completed tensor batch on device."""
         from ._loader import DataLoader
 
         return DataLoader(
             self,
             as_numpy=self.as_numpy if as_numpy is None else as_numpy,
+            device=device,
         )
 
     def explain(self) -> str:

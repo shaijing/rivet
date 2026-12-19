@@ -6,25 +6,25 @@ PJRT or a GPU toolkit. Enable the `mimalloc` feature to change the allocator
 for these buffers.
 
 ```rust
-use rivet_host::{AlignedBufferBuilder, HostStorage, HostStorageRef};
+use rivet_host::{AlignedBufferBuilder, HostBuffer};
 
 fn main() -> rivet_host::Result<()> {
     let mut out = AlignedBufferBuilder::new(4)?;
     out.extend_from_slice(&[1i32, 2])?;
     out.extend_repeated(3, 2)?;
-    let storage = HostStorage::from(out.finish()?);
+    let storage = HostBuffer::from(out.finish()?);
     assert_eq!(storage.nbytes(), 16);
-    assert!(matches!(storage.as_ref(), HostStorageRef::I32(&[1, 2, 3, 3])));
+    assert_eq!(storage.as_slice::<i32>()?, &[1, 2, 3, 3]);
     Ok(())
 }
 ```
 
 The builder writes directly to the final allocation. Finishing requires
 exactly the specified number of elements. Moving the buffer into
-`HostStorage` preserves its address. Use `as_ref()` or `as_mut()` for a
+`HostBuffer` preserves its address. Use `as_slice()` or `as_mut_slice()` for a
 borrowed typed slice. Cloning owned storage copies its data.
 
-`HostBuffer::from(storage)` takes ownership and allows multiple CPU tensors
+`rivet_core::HostBuffer::from(storage)` takes ownership and allows multiple Host tensors
 to share the allocation with `buffer.to_tensor(shape)`. Tensor layouts,
 device transfers and numerical kernels live outside this crate.
 
@@ -33,7 +33,7 @@ device transfers and numerical kernels live outside this crate.
 `BufferRef` borrows a dense row-major slice and its shape. `BufferMut`
 borrows an initialized output exclusively. Both constructors validate the
 element count, including scalars and zero-sized dimensions. Use
-`from_storage` to check the runtime dtype of a borrowed storage variant.
+`from_storage` to check the runtime dtype of a borrowed buffer view.
 
 ```rust
 use rivet_host::{BufferMut, BufferRef};
@@ -51,7 +51,7 @@ fn main() -> rivet_host::Result<()> {
 
 ## Layout and materialization
 
-`HostElement` connects scalar types to aligned storage. Use `zeros` and
+`BufferElement` connects scalar types to aligned storage. Use `zeros` and
 `ones` for initialized allocations, or a builder for incremental writes.
 `StridedLayoutRef` borrows dimensions and strides in elements, with a
 starting offset. `StridedBufferRef::new` validates the reachable storage

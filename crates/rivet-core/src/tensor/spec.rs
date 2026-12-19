@@ -1,4 +1,4 @@
-//! PjrtStorage-independent tensor metadata.
+//! Storage-independent tensor metadata.
 use super::{DType, Device, Shape, Tensor};
 
 /// Logical shape, element type and device, independent of strides and storage.

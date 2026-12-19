@@ -1,6 +1,6 @@
 use crate::errors::{RivetResult, invalid_argument};
 use crate::transforms::contiguous_values;
-use rivet_core::{Generator, HostStorageRef, Tensor, TensorElement};
+use rivet_core::{Generator, Tensor, TensorElement};
 use std::sync::Arc;
 
 #[derive(Clone, Debug)]
@@ -107,25 +107,27 @@ impl HistogramMatchingConfig {
             .map(|(a, b)| build_table(a, b))
             .collect();
         let input = input.contiguous()?;
-        Ok(input.with_host_storage(|storage, layout| match storage {
-            HostStorageRef::U8(values) => write(
-                &input,
-                contiguous_values(values, layout)?,
-                &tables,
-                blend,
-                1.0 / 255.0,
-                |p| (p * 255.0).round() as u8,
-            ),
-            HostStorageRef::F32(values) => write(
-                &input,
-                contiguous_values(values, layout)?,
-                &tables,
-                blend,
-                1.0,
-                |p| p as f32,
-            ),
-            _ => unreachable!(),
-        })?)
+        Ok(
+            input.with_host_storage(|storage, layout| match storage.dtype() {
+                rivet_core::DType::U8 => write(
+                    &input,
+                    contiguous_values(storage.as_slice::<u8>()?, layout)?,
+                    &tables,
+                    blend,
+                    1.0 / 255.0,
+                    |p| (p * 255.0).round() as u8,
+                ),
+                rivet_core::DType::F32 => write(
+                    &input,
+                    contiguous_values(storage.as_slice::<f32>()?, layout)?,
+                    &tables,
+                    blend,
+                    1.0,
+                    |p| p as f32,
+                ),
+                _ => unreachable!(),
+            })?,
+        )
     }
 }
 
@@ -140,13 +142,13 @@ fn histogram(input: &Tensor) -> RivetResult<Vec<Vec<u64>>> {
     let input = input.contiguous()?;
     input
         .with_host_storage(|storage, layout| {
-            let bins = match storage {
-                HostStorageRef::U8(_) => 256,
-                HostStorageRef::F32(_) => FLOAT_BINS,
+            let bins = match storage.dtype() {
+                rivet_core::DType::U8 => 256,
+                rivet_core::DType::F32 => FLOAT_BINS,
                 other => {
                     return Err(rivet_core::Error::UnexpectedDType {
                         expected: rivet_core::DType::U8,
-                        actual: other.dtype(),
+                        actual: other,
                     });
                 }
             };
@@ -162,9 +164,15 @@ fn histogram(input: &Tensor) -> RivetResult<Vec<Vec<u64>>> {
                     }
                 }};
             }
-            match storage {
-                HostStorageRef::U8(v) => count!(v, usize::from),
-                HostStorageRef::F32(v) => count!(v, |x: f32| bin(f64::from(x), bins)),
+            match storage.dtype() {
+                rivet_core::DType::U8 => {
+                    let pixels = storage.as_slice::<u8>()?;
+                    count!(pixels, usize::from)
+                }
+                rivet_core::DType::F32 => {
+                    let pixels = storage.as_slice::<f32>()?;
+                    count!(pixels, |x: f32| bin(f64::from(x), bins))
+                }
                 _ => unreachable!(),
             }
             Ok(counts)

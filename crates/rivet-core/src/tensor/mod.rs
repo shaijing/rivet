@@ -58,7 +58,7 @@ pub use random::Generator;
 pub use rivet_host::StridedIndex;
 pub use shape::Shape;
 pub use spec::{InferredTensor, TensorSpec};
-pub use storage::PjrtStorage;
+pub use storage::Storage;
 
 pub use ops::access::{CpuTensorView, HostBuffer};
 pub use ops::construction::RangeElement;
@@ -81,7 +81,7 @@ impl TensorId {
 /// The allocation and element addressing for one concrete view.
 /// Views share an allocation but keep independent strides and offsets.
 #[derive(Debug)]
-struct ConcreteTensor<S = Arc<PjrtStorage>> {
+struct ConcreteTensor<S = Arc<Storage>> {
     storage: S,
     layout: StridedLayout,
 }
@@ -92,7 +92,7 @@ impl<S> ConcreteTensor<S> {
     }
 }
 
-impl ConcreteTensor<PjrtStorage> {
+impl ConcreteTensor<Storage> {
     fn into_shared(self) -> ConcreteTensor {
         ConcreteTensor {
             storage: Arc::new(self.storage),
@@ -122,12 +122,18 @@ impl TensorRepr {
         }
     }
 
-    fn try_into_exclusive(self) -> std::result::Result<ConcreteTensor<PjrtStorage>, Self> {
+    fn try_into_exclusive(self) -> std::result::Result<ConcreteTensor<Storage>, Self> {
         let Self::Concrete(ConcreteTensor { storage, layout }) = self else {
             return Err(self);
         };
         match Arc::try_unwrap(storage) {
-            Ok(storage) => Ok(ConcreteTensor { storage, layout }),
+            Ok(storage) => match storage.writable() {
+                Ok(storage) => Ok(ConcreteTensor { storage, layout }),
+                Err(storage) => Err(Self::Concrete(ConcreteTensor {
+                    storage: Arc::new(storage),
+                    layout,
+                })),
+            },
             Err(storage) => Err(Self::Concrete(ConcreteTensor { storage, layout })),
         }
     }
@@ -153,7 +159,7 @@ pub struct Tensor(Arc<Tensor_>);
 #[derive(Debug)]
 pub struct ExclusiveTensor {
     spec: TensorSpec,
-    value: ConcreteTensor<PjrtStorage>,
+    value: ConcreteTensor<Storage>,
 }
 
 impl ExclusiveTensor {
@@ -209,7 +215,7 @@ impl ExclusiveTensor {
     }
 
     /// Borrow the addressing metadata independently from the writable allocation.
-    pub(crate) fn storage_and_layout_mut(&mut self) -> (&mut PjrtStorage, LayoutRef<'_>) {
+    pub(crate) fn storage_and_layout_mut(&mut self) -> (&mut Storage, LayoutRef<'_>) {
         (
             &mut self.value.storage,
             LayoutRef::from_parts(&self.spec.shape, &self.value.layout),
@@ -217,12 +223,24 @@ impl ExclusiveTensor {
     }
 
     /// Transfers the allocation, physical layout and logical specification.
-    pub fn into_parts(self) -> (PjrtStorage, StridedLayout, TensorSpec) {
+    pub fn into_parts(self) -> (Storage, StridedLayout, TensorSpec) {
         (self.value.storage, self.value.layout, self.spec)
     }
 
     /// Restores an immutable tensor with a fresh identity, moving all metadata.
-    pub fn into_tensor(self) -> Tensor {
-        Tensor::from_concrete(self.spec, self.value.into_shared())
+    pub fn into_tensor(mut self) -> crate::Result<Tensor> {
+        if self.spec.device.is_cpu() {
+            let layout = self.layout();
+            let dims = if layout.contiguous_offsets() == Some((0, self.value.storage.len())) {
+                layout.dims().to_vec()
+            } else {
+                vec![self.value.storage.len()]
+            };
+            let Storage::Host(data) = self.value.storage else {
+                unreachable!()
+            };
+            self.value.storage = Storage::import_cpu(data, &dims)?;
+        }
+        Ok(Tensor::from_concrete(self.spec, self.value.into_shared()))
     }
 }

@@ -68,7 +68,7 @@ fn layout_borrows_the_spec_and_preserves_offsets_across_ownership_changes() -> R
     ));
     assert_eq!(exclusive.dims().as_ptr(), shape_ptr);
     assert_eq!(exclusive.stride().as_ptr(), stride_ptr);
-    let restored = exclusive.into_tensor();
+    let restored = exclusive.into_tensor().expect("restore tensor");
     assert_ne!(restored.id(), id);
     assert_eq!(restored.storage_base_ptr(), storage_ptr);
     assert_eq!(restored.dims().as_ptr(), shape_ptr);
