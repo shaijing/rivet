@@ -34,9 +34,9 @@ def add_dataset_args(parser: argparse.ArgumentParser, legacy_flag: str) -> None:
 
 def load_train_dataset(
     source: str | Path, *, offline: bool = False
-) -> rivet.Dataset:
-    loaded = rivet.load_dataset(source, offline=offline)
-    return loaded["train"] if isinstance(loaded, rivet.DatasetDict) else loaded
+) -> rivet.vision.Dataset:
+    loaded = rivet.vision.load_dataset(source, offline=offline)
+    return loaded["train"] if isinstance(loaded, rivet.vision.DatasetDict) else loaded
 
 
 def detect_encoding(dataset: Any) -> str:

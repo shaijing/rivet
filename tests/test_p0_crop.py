@@ -31,7 +31,7 @@ def test_random_crop_pad_if_needed_applies_symmetric_padding_sequentially(tmp_pa
     results = []
     for seed in range(8):
         pipeline = (
-            rivet.scan_image_folder(tmp_path)
+            rivet.vision.scan_image_folder(tmp_path)
             .decode_image()
             .random_crop(
                 6,

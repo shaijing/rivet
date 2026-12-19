@@ -1,4 +1,4 @@
-use crate::errors::{RivetResult, invalid_argument};
+use crate::errors::{VisionResult, invalid_argument};
 use crate::sample::image::ImageSample;
 use crate::transforms::with_rgb_pixels;
 
@@ -22,7 +22,7 @@ fn filter_rows<T: rivet_core::TensorElement + Default>(
     let rows_per_task = MIN_TASK.div_ceil(row_stride.saturating_mul(taps));
     // A full sample worker pool already provides image-level parallelism.
     if height >= 2 * rows_per_task
-        && rayon::current_num_threads() > rivet_exec::runtime::current_worker_count().max(1)
+        && rayon::current_num_threads() > crate::runtime::current_worker_count().max(1)
     {
         output
             .par_chunks_exact_mut(row_stride)
@@ -87,7 +87,7 @@ impl GaussianBlurConfig {
         self
     }
 
-    pub fn validate(&self) -> RivetResult<()> {
+    pub fn validate(&self) -> VisionResult<()> {
         if self.kernel_size.is_some_and(|k| k == 0 || k % 2 == 0)
             || self
                 .kernel_dimensions
@@ -107,7 +107,7 @@ impl GaussianBlurConfig {
         }
     }
 
-    pub fn apply(&self, sample: ImageSample) -> RivetResult<ImageSample> {
+    pub fn apply(&self, sample: ImageSample) -> VisionResult<ImageSample> {
         self.validate()?;
         let sample = sample.into_decoded()?;
         let image = with_rgb_pixels(&sample.image, "gaussian_blur", |pixels, width, height| {
@@ -238,7 +238,7 @@ pub(in crate::transforms) fn motion_blur(
     input: &rivet_core::Tensor,
     length: u32,
     angle: f64,
-) -> RivetResult<rivet_core::Tensor> {
+) -> VisionResult<rivet_core::Tensor> {
     let (dy, dx) = angle.to_radians().sin_cos();
     let radius = i64::from(length / 2);
     let taps = (-radius..=radius)
@@ -253,7 +253,7 @@ pub(in crate::transforms) fn motion_blur(
 pub(in crate::transforms) fn defocus(
     input: &rivet_core::Tensor,
     radius: u32,
-) -> RivetResult<rivet_core::Tensor> {
+) -> VisionResult<rivet_core::Tensor> {
     let radius = i64::from(radius);
     let taps = (-radius..=radius)
         .flat_map(|y| (-radius..=radius).map(move |x| (y, x)))
@@ -266,7 +266,7 @@ fn convolve_uniform(
     input: &rivet_core::Tensor,
     name: &str,
     taps: &[(i64, i64)],
-) -> RivetResult<rivet_core::Tensor> {
+) -> VisionResult<rivet_core::Tensor> {
     let count = taps.len() as u64;
     with_rgb_pixels(input, name, |pixels, width, height| {
         Ok(rivet_core::Tensor::from_exact_writer::<u8, _, _>(
@@ -300,7 +300,7 @@ pub(in crate::transforms) fn unsharp_mask(
     sigma: f32,
     amount: f32,
     threshold: u8,
-) -> RivetResult<rivet_core::Tensor> {
+) -> VisionResult<rivet_core::Tensor> {
     let input = &sample.image;
     let [height, width, _] = *input.dims() else {
         return Err(invalid_argument("UnsharpMask requires a rank-3 image"));
@@ -338,7 +338,7 @@ pub(in crate::transforms) fn unsharp_mask(
 
 pub(in crate::transforms) fn median_blur_3x3(
     input: &rivet_core::Tensor,
-) -> RivetResult<rivet_core::Tensor> {
+) -> VisionResult<rivet_core::Tensor> {
     use rivet_core::{DType, Tensor};
 
     let [height, width, channels] = *input.dims() else {
@@ -402,7 +402,7 @@ pub(in crate::transforms) fn reflect101(index: i64, len: usize) -> usize {
 pub(in crate::transforms) fn box_blur(
     input: &rivet_core::Tensor,
     size: usize,
-) -> RivetResult<rivet_core::Tensor> {
+) -> VisionResult<rivet_core::Tensor> {
     let shape = convolution_shape(input, "Blur")?;
     if !(1..=127).contains(&size) || size.is_multiple_of(2) {
         return Err(invalid_argument(
@@ -670,7 +670,7 @@ mod box_tests {
     }
 }
 
-fn convolution_shape(input: &rivet_core::Tensor, name: &str) -> RivetResult<[usize; 3]> {
+fn convolution_shape(input: &rivet_core::Tensor, name: &str) -> VisionResult<[usize; 3]> {
     use rivet_core::DType;
     let [height, width, channels] = *input.dims() else {
         return Err(invalid_argument(format!("{name} expects rank-3 HWC input")));
@@ -693,7 +693,7 @@ fn convolve_square(
     size: usize,
     weights: &[f64],
     padding: crate::transforms::PaddingMode,
-) -> RivetResult<rivet_core::Tensor> {
+) -> VisionResult<rivet_core::Tensor> {
     let [height, width, channels] = convolution_shape(input, name)?;
     let coordinate = |i: i64, length: usize| {
         use crate::transforms::PaddingMode::*;
@@ -1112,7 +1112,7 @@ pub(in crate::transforms) fn advanced_blur(
     beta: f64,
     noise: (f64, f64),
     rng: &mut rivet_core::Generator,
-) -> RivetResult<rivet_core::Tensor> {
+) -> VisionResult<rivet_core::Tensor> {
     let radius = (size / 2) as i32;
     let (sin, cos) = angle.to_radians().sin_cos();
     let mut weights = Vec::with_capacity(size * size);
@@ -1150,7 +1150,7 @@ pub(in crate::transforms) fn stochastic_convolution(
     per_channel: bool,
     padding: crate::transforms::PaddingMode,
     rng: &mut rivet_core::Generator,
-) -> RivetResult<rivet_core::Tensor> {
+) -> VisionResult<rivet_core::Tensor> {
     let name = "StochasticConvolution";
     let [_, _, channels] = convolution_shape(input, name)?;
     if strength == 0.0 {
@@ -1183,7 +1183,7 @@ pub(in crate::transforms) fn zoom_blur(
     input: &rivet_core::Tensor,
     max_factor: f64,
     step: f64,
-) -> RivetResult<rivet_core::Tensor> {
+) -> VisionResult<rivet_core::Tensor> {
     let [height, width, channels] = convolution_shape(input, "ZoomBlur")?;
     let scales: Vec<_> = (1..=128)
         .map(|i| 1.0 + f64::from(i) * step)
@@ -1278,7 +1278,7 @@ pub(in crate::transforms) fn glass_blur(
     max_delta: usize,
     iterations: u32,
     rng: &mut rivet_core::Generator,
-) -> RivetResult<rivet_core::Tensor> {
+) -> VisionResult<rivet_core::Tensor> {
     let name = "GlassBlur";
     let [height, width, channels] = convolution_shape(input, name)?;
     if (height, width) == (1, 1) {
@@ -1357,7 +1357,7 @@ pub(in crate::transforms) fn emboss(
     input: &rivet_core::Tensor,
     alpha: f64,
     strength: f64,
-) -> RivetResult<rivet_core::Tensor> {
+) -> VisionResult<rivet_core::Tensor> {
     let gain = alpha * strength;
     if gain == 0.0 {
         convolution_shape(input, "Emboss")?;
@@ -1394,7 +1394,7 @@ pub(in crate::transforms) fn enhance(
     input: &rivet_core::Tensor,
     mode: EnhanceMode,
     alpha: f64,
-) -> RivetResult<rivet_core::Tensor> {
+) -> VisionResult<rivet_core::Tensor> {
     if alpha == 0.0 {
         convolution_shape(input, "Enhance")?;
         return Ok(input.clone());
@@ -1422,7 +1422,7 @@ pub(in crate::transforms) fn ringing_overshoot(
     input: &rivet_core::Tensor,
     size: usize,
     cutoff: f64,
-) -> RivetResult<rivet_core::Tensor> {
+) -> VisionResult<rivet_core::Tensor> {
     let half = (size / 2) as i32;
     let mut weights = Vec::with_capacity(size * size);
     for y in -half..=half {

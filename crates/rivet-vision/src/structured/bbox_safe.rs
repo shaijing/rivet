@@ -1,5 +1,5 @@
 use super::{BBoxSubsetSafeRandomCropConfig, StructuredSample, bbox_subset::sample_aspect_crop};
-use crate::errors::{RivetResult, invalid_argument};
+use crate::errors::{VisionResult, invalid_argument};
 use rivet_core::Generator;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -9,7 +9,7 @@ pub struct BBoxSafeRandomCropConfig {
 }
 
 impl BBoxSafeRandomCropConfig {
-    pub fn validate(&self) -> RivetResult<()> {
+    pub fn validate(&self) -> VisionResult<()> {
         if !(0.0..=1.0).contains(&self.erosion_rate)
             || self.output.is_some_and(|(w, h, _)| w == 0 || h == 0)
         {
@@ -24,7 +24,7 @@ impl StructuredSample {
         self,
         config: &BBoxSafeRandomCropConfig,
         rng: &mut Generator,
-    ) -> RivetResult<Self> {
+    ) -> VisionResult<Self> {
         config.validate()?;
         self.safe_crop(config, None, rng)
     }
@@ -34,7 +34,7 @@ impl StructuredSample {
         config: &BBoxSafeRandomCropConfig,
         subset: Option<&BBoxSubsetSafeRandomCropConfig>,
         rng: &mut Generator,
-    ) -> RivetResult<Self> {
+    ) -> VisionResult<Self> {
         let (height, width) = self.size()?;
         let boxes = self.xyxy()?.map(|b| b.to_vec::<f32>()).transpose()?;
         let candidates: Vec<_> = boxes
@@ -77,7 +77,7 @@ impl StructuredSample {
             union[2] = union[2].max(x1 - ex);
             union[3] = union[3].max(y1 - ey);
         }
-        let mut draw_axis = |low: f64, high: f64, limit: usize| -> RivetResult<(usize, usize)> {
+        let mut draw_axis = |low: f64, high: f64, limit: usize| -> VisionResult<(usize, usize)> {
             if candidates.is_empty() {
                 let min = ((1.0 - config.erosion_rate) * limit as f64).ceil() as usize;
                 let extent = rng.gen_range_usize(min.max(1)..limit + 1)?;

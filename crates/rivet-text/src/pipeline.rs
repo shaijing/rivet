@@ -16,7 +16,6 @@ use std::sync::Arc;
 #[derive(Clone)]
 pub struct TextPipeline {
     pub(crate) source: Arc<dyn Dataset<Item = TextSample>>,
-    pub(crate) source_identity: u64,
     pub(crate) tokenizer: TextTokenizer,
     pub(crate) options: EncodeOptions,
     pub(crate) batch_size: usize,
@@ -32,7 +31,6 @@ impl TextPipeline {
     pub fn new(source: Arc<dyn Dataset<Item = TextSample>>, tokenizer: TextTokenizer) -> Self {
         Self {
             source,
-            source_identity: crate::tokenizer::resource_identity(),
             tokenizer,
             options: EncodeOptions::default(),
             batch_size: 32,
@@ -127,26 +125,6 @@ impl TextPipeline {
             _ => None,
         };
         Ok([self.drop_last.then_some(self.batch_size), width])
-    }
-
-    pub fn explain(&self) -> TextResult<String> {
-        let shape = self.output_shape()?;
-        let noise = if self.noise.is_some() {
-            "TextNoise -> "
-        } else {
-            ""
-        };
-        Ok(format!(
-            "TextSource(id={}, rows={}, indices={:?}, shuffle={:?}, epoch={}) -> {noise}Tokenize(id={}) -> Collate(shape={shape:?}, dtype={:?}, labels={:?}) -> TextSink",
-            self.source_identity,
-            self.source.len(),
-            self.indices.as_ref().map(Vec::len),
-            self.shuffle_seed,
-            self.epoch,
-            self.tokenizer.identity(),
-            self.dtypes.input_ids,
-            self.label_mode
-        ))
     }
 
     pub fn compile(self) -> TextResult<TextDataLoader> {

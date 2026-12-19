@@ -24,17 +24,17 @@ The Python distribution is named `rivetml`. It provides the
 
 ## Downloading datasets
 
-`rivet.download_dataset()` returns a local `Path` for a Hugging Face dataset
+`rivet.vision.download_dataset()` returns a local `Path` for a Hugging Face dataset
 repository, Git checkout, HTTP(S) file or archive, torchvision dataset root,
 local directory URL, or S3 prefix.
 
 ```python
 import rivet
 
-snapshot = rivet.download_dataset("hf:ylecun/mnist")
-checkout = rivet.download_dataset("git:owner/dataset", revision="v1")
-archive = rivet.download_dataset("https://example.org/dataset.tar.gz")
-train = rivet.load_dataset("https://example.org/images.parquet", split="train")
+snapshot = rivet.vision.download_dataset("hf:ylecun/mnist")
+checkout = rivet.vision.download_dataset("git:owner/dataset", revision="v1")
+archive = rivet.vision.download_dataset("https://example.org/dataset.tar.gz")
+train = rivet.vision.load_dataset("https://example.org/images.parquet", split="train")
 ```
 
 `git:owner/repo` and `github:owner/repo` resolve to GitHub. Use
@@ -64,7 +64,7 @@ directly from HTTP(S), Hugging Face, or S3. The loader reads only the selected
 split and creates neither download nor prepared cache files.
 
 ```python
-train = rivet.load_dataset(
+train = rivet.vision.load_dataset(
     "s3://datasets/vision/",
     split="train",
     storage="memory",
@@ -83,8 +83,8 @@ Use a `file://` URL to cache a snapshot of a local directory or an
 ```python
 from pathlib import Path
 
-local = rivet.download_dataset(Path("/data/vision/train").as_uri())
-train = rivet.load_dataset("s3://datasets/vision/", split="train")
+local = rivet.vision.download_dataset(Path("/data/vision/train").as_uri())
+train = rivet.vision.load_dataset("s3://datasets/vision/", split="train")
 ```
 
 For an S3-compatible server such as MinIO, set `AWS_ENDPOINT_URL_S3` to the
@@ -207,7 +207,7 @@ reflinks, snapshots share the underlying data blocks while keeping independent
 paths.
 
 By default `download_dataset()` only populates the original cache.
-`rivet.load_dataset("hf:uoft-cs/cifar10", split="train")` prepares the downloaded
+`rivet.vision.load_dataset("hf:uoft-cs/cifar10", split="train")` prepares the downloaded
 data as Arrow IPC File, then opens the prepared image split with mmap. A local
 path returned by a Rivet download can trigger the same preparation. Prepared
 bundles are cached under `datasets/<dataset>/<cache-key>` and reused on later
@@ -251,7 +251,8 @@ The result is `DatasetLoadResult::Single` for a physical dataset or a selected
 split, and `DatasetLoadResult::Bundle` for a collection of named splits.
 
 ```rust
-use rivet_vision::api::{LoadDatasetOptions, PreparedFormat, load_dataset};
+use rivet_data::dataset::PreparedFormat;
+use rivet_vision::api::{LoadDatasetOptions, load_dataset};
 
 let train = load_dataset(
     "./images",
@@ -269,14 +270,14 @@ Rivet identify local datasets regardless of their physical storage format.
 
 ### List cached datasets
 
-`rivet.list_datasets()` inventories completed downloads, prepared bundles,
+`rivet.vision.list_datasets()` inventories completed downloads, prepared bundles,
 and local Arrow datasets under the XDG cache. Pass `cache_dir`
 to scan a different root. The scan reads cache metadata and works offline.
 
 ```python
 import rivet
 
-for item in rivet.list_datasets():
+for item in rivet.vision.list_datasets():
     print(item["name"], item["kind"], item["path"], item["splits"])
 ```
 
@@ -338,7 +339,7 @@ Delete a dataset using the exact name shown by `rivet list`. By default this
 removes all matching original downloads and preparations. To remove one
 prepared format, pass `--format`. Use `--dry-run` to print each cache entry
 that would be removed. The Python API is
-`rivet.delete_dataset(name, cache_dir=None, format=None)` and returns the
+`rivet.vision.delete_dataset(name, cache_dir=None, format=None)` and returns the
 number of cache entries removed.
 
 ```bash
@@ -356,8 +357,8 @@ Rivet prepares those files as Arrow IPC File splits on first load.
 ```python
 import rivet
 
-train = rivet.load_dataset("torch:CIFAR10", split="train")
-bundle = rivet.download_dataset("torch:CIFAR10", format="arrow", offline=True)
+train = rivet.vision.load_dataset("torch:CIFAR10", split="train")
+bundle = rivet.vision.download_dataset("torch:CIFAR10", format="arrow", offline=True)
 ```
 
 Rivet retains raw files under `$XDG_CACHE_HOME/rivet/downloads/torch` and
@@ -377,9 +378,9 @@ Pass `format="arrow"` to prepare tabular files with the Rust extension.
 ```python
 import rivet
 
-root = rivet.download_dataset("hf:SetFit/sst5", format="arrow")
+root = rivet.vision.download_dataset("hf:SetFit/sst5", format="arrow")
 
-root = rivet.download_dataset(
+root = rivet.vision.download_dataset(
     "git:clinc/oos-eval",
     revision="828f8093932c8fe6ca7936c3d2e52903b1c523de",
     format="arrow",
@@ -399,9 +400,9 @@ the fields of positional JSON records.
 
 The returned directory contains `dataset.json` and one `<split>.arrow` file per split.
 Image tables with encoded image bytes and an integer
-class label can be opened through `rivet.load_dataset()` with the
-appropriate column names. A single split returns a `rivet.Dataset`. A bundle
-returns a `rivet.DatasetDict` keyed by split name.
+class label can be opened through `rivet.vision.load_dataset()` with the
+appropriate column names. A single split returns a `rivet.vision.Dataset`. A bundle
+returns a `rivet.vision.DatasetDict` keyed by split name.
 
 Raw downloads stay in the provider directories. Converted datasets are
 stored under `datasets/<dataset>/<cache-key>` in the same XDG cache
@@ -1037,9 +1038,9 @@ Use `pipeline.dtypes(input_ids="int32", attention_mask="uint8")` to choose
 compact model inputs. Model fields default to int64, and integer values
 that do not fit the requested dtype raise an error.
 
-`rivet` keeps the same names as a compatibility root during the migration;
-new image code should use `rivet.vision`. No placeholder namespace is added
-for modalities that do not yet have a public implementation.
+Image datasets, transforms and loaders are exposed through `rivet.vision`.
+For example, use `rivet.vision.scan_image_folder(path)` and
+`rivet.vision.Transform()`. Tensor and differentiation APIs stay at the root.
 
 For multi-view evaluation, use `.five_crop(width, height)` or
 `.ten_crop(width, height, vertical_flip=False)` after decoding and before

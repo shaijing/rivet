@@ -1,4 +1,4 @@
-use crate::errors::{RivetResult, invalid_argument, invalid_shape};
+use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use crate::sample::image::ImageSample;
 use crate::transforms::with_rgb_pixels;
 use rivet_core::ExactOutput;
@@ -86,7 +86,7 @@ impl ResizeConfig {
         }
     }
 
-    pub fn validate(&self) -> RivetResult<()> {
+    pub fn validate(&self) -> VisionResult<()> {
         if self.short_edge.is_none() && (self.width == 0 || self.height == 0) {
             return Err(invalid_argument(
                 "resize width and height must be greater than 0",
@@ -112,7 +112,7 @@ impl ResizeConfig {
         Ok(())
     }
 
-    pub(crate) fn output_dimensions(&self, width: u32, height: u32) -> RivetResult<(u32, u32)> {
+    pub(crate) fn output_dimensions(&self, width: u32, height: u32) -> VisionResult<(u32, u32)> {
         self.validate()?;
         if width == 0 || height == 0 {
             return Err(invalid_shape("resize requires a non-empty input image"));
@@ -147,7 +147,7 @@ impl ResizeConfig {
         ))
     }
 
-    pub fn apply(&self, sample: ImageSample) -> RivetResult<ImageSample> {
+    pub fn apply(&self, sample: ImageSample) -> VisionResult<ImageSample> {
         self.validate()?;
         let sample = sample.into_decoded()?;
         let image = with_rgb_pixels(&sample.image, "resize", |pixels, width, height| {
@@ -332,7 +332,7 @@ pub(crate) fn resize_rgb(
     width: u32,
     height: u32,
     mode: InterpolationMode,
-) -> RivetResult<rivet_core::Tensor> {
+) -> VisionResult<rivet_core::Tensor> {
     use rivet_core::{Device, Tensor};
     if width == 0 || height == 0 {
         return Err(invalid_argument(

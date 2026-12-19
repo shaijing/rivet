@@ -1,6 +1,7 @@
 use super::{VolumeSample, resample::IntoVolumeFloat};
-use crate::errors::{RivetResult, invalid_argument};
-use crate::{Generator, transforms::degradation::frequency::Fft3};
+use crate::errors::{VisionResult, invalid_argument};
+use crate::transforms::degradation::frequency::Fft3;
+use rivet_core::Generator;
 use rivet_core::{DType, Tensor, TensorElement};
 use rustfft::num_complex::Complex64;
 
@@ -10,7 +11,7 @@ pub struct GibbsRingingConfig {
 }
 
 impl GibbsRingingConfig {
-    pub fn validate(self) -> RivetResult<()> {
+    pub fn validate(self) -> VisionResult<()> {
         let [lo, hi] = self.retained_fraction_range;
         if !(0.0..=1.0).contains(&lo) || !(lo..=1.0).contains(&hi) {
             return Err(invalid_argument(
@@ -26,7 +27,7 @@ impl GibbsRingingConfig {
         shape: [usize; 3],
         channels: usize,
         rng: &mut Generator,
-    ) -> RivetResult<Tensor> {
+    ) -> VisionResult<Tensor> {
         self.validate()?;
         if !matches!(input.dtype(), DType::U8 | DType::F32) || shape.contains(&0) || channels == 0 {
             return Err(invalid_argument(
@@ -62,7 +63,7 @@ impl VolumeSample {
         mut self,
         config: GibbsRingingConfig,
         rng: &mut Generator,
-    ) -> RivetResult<Self> {
+    ) -> VisionResult<Self> {
         self.validate()?;
         let c = self.volume.dims().get(3).copied().unwrap_or(1);
         self.volume = config.apply(&self.volume, self.spatial_shape()?, c, rng)?;
@@ -76,7 +77,7 @@ fn spectral_filter(
     shape: [usize; 3],
     channels: usize,
     filter: impl FnMut(usize, &mut [Complex64]),
-) -> RivetResult<Tensor> {
+) -> VisionResult<Tensor> {
     let input = input.contiguous()?;
     let count = input.elem_count();
     input.with_host_storage(|storage, layout| {
@@ -110,7 +111,7 @@ fn reconstruct<T: TensorElement + IntoVolumeFloat>(
     channels: usize,
     mut filter: impl FnMut(usize, &mut [Complex64]),
     cast: impl Fn(f64) -> T,
-) -> RivetResult<Tensor> {
+) -> VisionResult<Tensor> {
     let mut fft = Fft3::new(shape);
     let mut values = vec![Complex64::default(); pixels.len() / channels];
     let mut output = pixels.to_vec();
@@ -145,7 +146,7 @@ impl VolumeSample {
         mut self,
         config: GhostingArtifactConfig,
         rng: &mut Generator,
-    ) -> RivetResult<Self> {
+    ) -> VisionResult<Self> {
         self.validate()?;
         let [min, max] = config.num_ghosts_range;
         let valid_fraction =
@@ -263,7 +264,7 @@ pub struct KSpaceSpikeNoiseConfig {
 }
 
 impl KSpaceSpikeNoiseConfig {
-    pub fn validate(self) -> RivetResult<()> {
+    pub fn validate(self) -> VisionResult<()> {
         let [min, max] = self.num_spikes_range;
         let [lo, hi] = self.intensity_range;
         if min > max
@@ -286,7 +287,7 @@ impl KSpaceSpikeNoiseConfig {
         [d, h, w]: [usize; 3],
         channels: usize,
         rng: &mut Generator,
-    ) -> RivetResult<Tensor> {
+    ) -> VisionResult<Tensor> {
         self.validate()?;
         if !matches!(input.dtype(), DType::U8 | DType::F32)
             || d == 0
@@ -351,7 +352,7 @@ impl VolumeSample {
         mut self,
         config: KSpaceSpikeNoiseConfig,
         rng: &mut Generator,
-    ) -> RivetResult<Self> {
+    ) -> VisionResult<Self> {
         self.validate()?;
         let c = self.volume.dims().get(3).copied().unwrap_or(1);
         self.volume = config.apply(&self.volume, self.spatial_shape()?, c, rng)?;

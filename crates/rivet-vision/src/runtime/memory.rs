@@ -6,19 +6,19 @@
 mod accounting;
 mod managed;
 pub use accounting::{
-    GraphMemoryLimits, GraphMemoryProfile, LiveMemorySnapshot, MemoryAccountingError,
-    observe_live_morsels,
+    GraphMemoryLimits, LiveMemorySnapshot, MemoryAccountingError, observe_live_morsels,
 };
 pub(crate) use managed::ManagedBackings;
-pub use managed::{
-    ManagedMemoryBudget, ManagedMemorySnapshot, MemoryReservation, MorselExceedsBudget,
-};
+#[cfg(test)]
+pub(crate) use managed::ManagedMemorySnapshot;
+pub use managed::{ManagedMemoryBudget, MemoryReservation, MorselExceedsBudget};
 
 use std::collections::HashMap;
 
 use rivet_core::DType;
 
-use crate::physical::{ExecutableGraph, ExecutionLane, MorselResidency, PhysNodeId};
+use crate::runtime::schedule::StageId;
+use crate::runtime::schedule::{ExecutableGraph, ExecutionLane, MorselResidency};
 
 /// Memory constraints declared by a physical kernel capability.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -87,7 +87,7 @@ impl MemoryRequest {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlannedAllocation {
-    pub node: PhysNodeId,
+    pub node: StageId,
     pub first_use: usize,
     pub last_use: usize,
     pub size_bytes: Option<usize>,
@@ -101,7 +101,7 @@ pub struct BufferSlot {
     pub reuse_class: BufferReuseClass,
     pub capacity_bytes: usize,
     pub last_use: usize,
-    pub allocations: Vec<PhysNodeId>,
+    pub allocations: Vec<StageId>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -122,8 +122,8 @@ impl MemoryPlanner {
     /// output, so ordered execution permits reuse irrespective of output
     /// lifetimes. Each worker owns its own set of slots.
     pub(crate) fn workspace_slots(
-        requests: impl IntoIterator<Item = (PhysNodeId, std::any::TypeId)>,
-    ) -> HashMap<PhysNodeId, usize> {
+        requests: impl IntoIterator<Item = (StageId, std::any::TypeId)>,
+    ) -> HashMap<StageId, usize> {
         let mut types = HashMap::new();
         requests
             .into_iter()
@@ -138,7 +138,7 @@ impl MemoryPlanner {
     /// attached when binding the stage.
     pub fn plan_physical(
         graph: &mut ExecutableGraph<()>,
-    ) -> Result<MemoryPlan, crate::physical::ScheduleError> {
+    ) -> Result<MemoryPlan, crate::runtime::schedule::ScheduleError> {
         let requests = graph
             .nodes()
             .iter()
@@ -162,8 +162,8 @@ impl MemoryPlanner {
     /// reuse class with enough capacity.
     pub fn plan(
         graph: &mut ExecutableGraph<()>,
-        requests: &HashMap<PhysNodeId, MemoryRequest>,
-    ) -> Result<MemoryPlan, crate::physical::ScheduleError> {
+        requests: &HashMap<StageId, MemoryRequest>,
+    ) -> Result<MemoryPlan, crate::runtime::schedule::ScheduleError> {
         graph.validate()?;
         let order = graph.execution_order()?;
         let mut positions = vec![0usize; graph.nodes().len()];
@@ -188,7 +188,7 @@ impl MemoryPlanner {
             };
             let start = positions[id.index()];
             let end = last_use[id.index()];
-            let slot = request.size_bytes.and_then(|size| {
+            let slot = request.size_bytes.map(|size| {
                 let in_place_slot = if request.requirements.in_place {
                     graph.node(id).ok().and_then(|node| {
                         let [input] = node.inputs.as_slice() else {
@@ -213,7 +213,7 @@ impl MemoryPlanner {
                     let slot = &mut plan.slots[slot_id];
                     slot.last_use = end;
                     slot.allocations.push(id);
-                    return Some(slot_id);
+                    return slot_id;
                 }
                 let candidate = plan.slots.iter().position(|slot| {
                     slot.last_use < start
@@ -224,7 +224,7 @@ impl MemoryPlanner {
                     let slot = &mut plan.slots[slot_id];
                     slot.last_use = end;
                     slot.allocations.push(id);
-                    Some(slot_id)
+                    slot_id
                 } else {
                     let slot_id = plan.slots.len();
                     plan.slots.push(BufferSlot {
@@ -235,7 +235,7 @@ impl MemoryPlanner {
                         allocations: vec![id],
                     });
                     plan.pool_bytes = plan.pool_bytes.saturating_add(size);
-                    Some(slot_id)
+                    slot_id
                 }
             });
             plan.allocations.push(PlannedAllocation {

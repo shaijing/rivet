@@ -1,5 +1,5 @@
 //! Terminal batch augmentation. Randomness is keyed by output batch ordinal.
-use crate::errors::{RivetResult, invalid_argument, invalid_shape};
+use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use crate::sample::image::{ImageAxisOrder, ImageBatch};
 use rivet_core::{DType, Device, Generator, LayoutRef, Tensor, TensorElement};
 
@@ -13,7 +13,7 @@ impl BatchMixConfig {
     pub fn name(&self) -> &'static str {
         if self.cutmix { "CutMix" } else { "MixUp" }
     }
-    pub fn validate(&self) -> RivetResult<()> {
+    pub fn validate(&self) -> VisionResult<()> {
         if !self.alpha.is_finite() || self.alpha <= 0.0 || self.num_classes == Some(0) {
             return Err(invalid_argument(
                 "batch mixing requires finite alpha > 0 and num_classes > 0",
@@ -21,7 +21,7 @@ impl BatchMixConfig {
         }
         Ok(())
     }
-    pub fn apply(&self, batch: ImageBatch, rng: &mut Generator) -> RivetResult<ImageBatch> {
+    pub fn apply(&self, batch: ImageBatch, rng: &mut Generator) -> VisionResult<ImageBatch> {
         self.validate()?;
         let a = log_gamma(self.alpha, rng);
         let b = log_gamma(self.alpha, rng);
@@ -67,7 +67,7 @@ impl BatchMixConfig {
         batch: ImageBatch,
         lambda: f64,
         rect: Option<[usize; 4]>,
-    ) -> RivetResult<ImageBatch> {
+    ) -> VisionResult<ImageBatch> {
         self.validate()?;
         let dims = batch.images.dims();
         if dims.len() != 4 || dims[0] == 0 || !lambda.is_finite() || !(0.0..=1.0).contains(&lambda)
@@ -251,7 +251,7 @@ fn mix_labels(
     n: usize,
     num_classes: Option<usize>,
     lam: f32,
-) -> RivetResult<Tensor> {
+) -> VisionResult<Tensor> {
     let weight = 1.0 - lam;
     match labels.dims() {
         [size] if *size == n && labels.dtype() == DType::I64 => {

@@ -213,10 +213,10 @@ def _load_decoded_cache(
     *,
     offline: bool,
     storage: str = "disk",
-) -> tuple[rivet.Dataset, dict[str, Any]]:
+) -> tuple[rivet.vision.Dataset, dict[str, Any]]:
     start = time.perf_counter()
     if storage == "memory":
-        dataset = rivet.load_dataset(source, split="train", storage="memory")
+        dataset = rivet.vision.load_dataset(source, split="train", storage="memory")
     else:
         dataset = load_train_dataset(source, offline=offline)
     encoding = detect_encoding(dataset)
@@ -231,7 +231,7 @@ def _load_decoded_cache(
 
 
 def _bench_cached_rivet(
-    cached: rivet.Dataset,
+    cached: rivet.vision.Dataset,
     batch_size: int,
     workers: int,
     epochs: int,
@@ -440,7 +440,7 @@ def _compile_tensor_ir(args: argparse.Namespace, to_tensor_first: bool):
 
 
 def _bench_tensor_ir(
-    cached: rivet.Dataset, args: argparse.Namespace, to_tensor_first: bool
+    cached: rivet.vision.Dataset, args: argparse.Namespace, to_tensor_first: bool
 ) -> dict[str, float]:
     compiled = _compile_tensor_ir(args, to_tensor_first)
     epoch_seconds = []
@@ -619,7 +619,7 @@ def main() -> None:
 
     torch_root = args.torch_root
     if torch_root is None:
-        torch_root = rivet.download_dataset(CIFAR10_SOURCE, offline=args.offline)
+        torch_root = rivet.vision.download_dataset(CIFAR10_SOURCE, offline=args.offline)
     torch_result = bench_torchvision(
         torch_root,
         args.batch,

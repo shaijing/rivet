@@ -1,7 +1,7 @@
 //! Random Gaussian blur parameter sampling.
 
 use super::GaussianBlurConfig;
-use crate::errors::{RivetResult, invalid_argument};
+use crate::errors::{VisionResult, invalid_argument};
 use crate::sample::image::ImageSample;
 use rivet_core::Generator;
 
@@ -23,7 +23,7 @@ impl RandomGaussianBlurConfig {
         self.kernel_dimensions = Some(dimensions);
         self
     }
-    pub fn validate(&self) -> RivetResult<()> {
+    pub fn validate(&self) -> VisionResult<()> {
         if self.sigma.iter().any(|v| !v.is_finite() || *v <= 0.0) || self.sigma[0] > self.sigma[1] {
             return Err(invalid_argument(
                 "random gaussian sigma must be a positive ordered range",
@@ -37,7 +37,7 @@ impl RandomGaussianBlurConfig {
         };
         config.validate()
     }
-    pub fn apply(&self, sample: ImageSample, rng: &mut Generator) -> RivetResult<ImageSample> {
+    pub fn apply(&self, sample: ImageSample, rng: &mut Generator) -> VisionResult<ImageSample> {
         self.validate()?;
         let sigma = self.sigma[0] + (self.sigma[1] - self.sigma[0]) * rng.next_f32();
         let config = GaussianBlurConfig::new(sigma);

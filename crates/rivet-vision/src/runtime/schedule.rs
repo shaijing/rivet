@@ -1,24 +1,23 @@
 //! Morsel execution and scheduling for stages bound by data pipelines.
 
 use std::any::{Any, TypeId};
-use std::collections::HashMap;
+
 use std::fmt;
 use std::mem::DropGuard;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::pipeline::graph::{DeviceClass, NodeId, ValueGranularity};
 use rivet_core::{DType, Tensor};
-use rivet_plan::{DeviceClass, NodeId, ValueGranularity};
 
-use crate::memory::KernelMemoryRequirements;
+use crate::runtime::memory::KernelMemoryRequirements;
 use crate::runtime::{RuntimeError, RuntimeResult};
 
-/// Stable index into a [`ExecutableGraph`].
+/// Dense identifier local to a single execution or pipeline.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct PhysNodeId(usize);
+pub struct StageId(pub usize);
 
-impl PhysNodeId {
+impl StageId {
     pub fn index(self) -> usize {
         self.0
     }
@@ -228,7 +227,7 @@ pub struct PhysicalNodeSpec {
     pub kind: PhysicalNodeKind,
     pub lane: ExecutionLane,
     pub operator: Option<Arc<dyn PhysicalOperator>>,
-    pub selection: Option<rivet_plan::PlacementCandidate>,
+    pub selection: Option<crate::pipeline::graph::PlacementCandidate>,
     pub storage_effect: PhysicalStorageEffect,
     /// Destination lane for a transfer node. Transfer execution itself runs on
     /// the transfer lane; the target remains explicit for planning/runtime.
@@ -304,16 +303,16 @@ impl PhysicalNodeSpec {
 
 #[derive(Clone)]
 pub struct PhysicalNode {
-    pub id: PhysNodeId,
+    pub id: StageId,
     pub logical_id: Option<NodeId>,
     pub kind: PhysicalNodeKind,
     pub lane: ExecutionLane,
-    pub inputs: Vec<PhysNodeId>,
+    pub inputs: Vec<StageId>,
     /// Number of graph edges that consume this node's result, plus one for a
     /// root result retained by the caller.
     pub last_use_count: usize,
     pub operator: Option<Arc<dyn PhysicalOperator>>,
-    pub selection: Option<rivet_plan::PlacementCandidate>,
+    pub selection: Option<crate::pipeline::graph::PlacementCandidate>,
     pub storage_effect: PhysicalStorageEffect,
     pub transfer_target: Option<ExecutionLane>,
     pub estimated_transfer_bytes: Option<u64>,
@@ -327,91 +326,27 @@ pub struct PhysicalNode {
 
 /// Runtime graph facts in execution order, including synthetic nodes.
 #[derive(Clone, Debug, PartialEq)]
-pub struct PhysicalExplanation {
-    pub root: PhysNodeId,
-    pub nodes: Vec<PhysicalNodeExplanation>,
-    pub diagnostics: Vec<rivet_plan::Diagnostic>,
+#[cfg(test)]
+pub(crate) struct ScheduleInfo {
+    pub root: StageId,
+    pub nodes: Vec<ScheduleStageInfo>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct PhysicalNodeExplanation {
-    pub id: PhysNodeId,
+#[cfg(test)]
+pub(crate) struct ScheduleStageInfo {
+    pub id: StageId,
     pub logical_id: Option<NodeId>,
     pub kind: PhysicalNodeKind,
     pub lane: ExecutionLane,
-    pub inputs: Vec<PhysNodeId>,
+    pub inputs: Vec<StageId>,
     pub last_use_count: usize,
     pub operator: Option<String>,
-    pub selection: Option<rivet_plan::PlacementCandidate>,
+    pub selection: Option<crate::pipeline::graph::PlacementCandidate>,
     pub storage_effect: PhysicalStorageEffect,
     pub transfer_target: Option<ExecutionLane>,
     pub estimated_transfer_bytes: Option<u64>,
     pub parallelism: ParallelismClass,
-}
-
-impl fmt::Display for PhysicalExplanation {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        writeln!(f, "ExecutableGraph(root=p{})", self.root.index())?;
-        for node in &self.nodes {
-            let inputs = node
-                .inputs
-                .iter()
-                .map(|id| format!("p{}", id.index()))
-                .collect::<Vec<_>>()
-                .join(", ");
-            let logical = node
-                .logical_id
-                .map(|id| format!(" logical=%{}", id.index()))
-                .unwrap_or_default();
-            let operator = node
-                .operator
-                .as_ref()
-                .map(|op| format!(" op={op}"))
-                .unwrap_or_default();
-            let transfer_target = node
-                .transfer_target
-                .as_ref()
-                .map(|target| format!(" target={target:?}"))
-                .unwrap_or_default();
-            let transfer_estimate = node
-                .estimated_transfer_bytes
-                .map(|bytes| format!(" estimated_transfer_bytes={bytes}"))
-                .unwrap_or_default();
-            let implementation = node
-                .selection
-                .as_ref()
-                .map(|candidate| {
-                    format!(
-                        " kernel={} cost={:.6}s candidates={:?} rejected={:?}",
-                        candidate.kernel,
-                        candidate.cost.total_score,
-                        candidate.alternatives,
-                        candidate.rejected,
-                    )
-                })
-                .unwrap_or_default();
-            writeln!(
-                f,
-                "  p{} {} lane={:?} parallelism={:?}{}{}{}{}{} <- [{}] last_uses={} storage={:?}",
-                node.id.index(),
-                node.kind,
-                node.lane,
-                node.parallelism,
-                logical,
-                operator,
-                implementation,
-                transfer_target,
-                transfer_estimate,
-                inputs,
-                node.last_use_count,
-                node.storage_effect,
-            )?;
-        }
-        for diagnostic in &self.diagnostics {
-            writeln!(f, "  {}: {}", diagnostic.code, diagnostic.message)?;
-        }
-        Ok(())
-    }
 }
 
 impl fmt::Debug for PhysicalNode {
@@ -449,7 +384,7 @@ pub enum ScheduleError {
     MemoryAccounting {
         node: usize,
         #[source]
-        source: crate::memory::MemoryAccountingError,
+        source: crate::runtime::memory::MemoryAccountingError,
     },
 
     #[error("physical graph has no root")]
@@ -469,8 +404,7 @@ pub enum ScheduleError {
 pub struct ExecutableGraph<S = Prepared> {
     state: S,
     nodes: Vec<PhysicalNode>,
-    root: Option<PhysNodeId>,
-    diagnostics: Vec<rivet_plan::Diagnostic>,
+    root: Option<StageId>,
 }
 
 impl ExecutableGraph<()> {
@@ -478,17 +412,13 @@ impl ExecutableGraph<()> {
         Self::default()
     }
 
-    pub fn set_diagnostics(&mut self, diagnostics: Vec<rivet_plan::Diagnostic>) {
-        self.diagnostics = diagnostics;
-    }
-
     pub fn add_node(
         &mut self,
         logical_id: Option<NodeId>,
         spec: PhysicalNodeSpec,
-        inputs: impl IntoIterator<Item = PhysNodeId>,
-    ) -> PhysNodeId {
-        let id = PhysNodeId(self.nodes.len());
+        inputs: impl IntoIterator<Item = StageId>,
+    ) -> StageId {
+        let id = StageId(self.nodes.len());
         self.nodes.push(PhysicalNode {
             id,
             logical_id,
@@ -509,14 +439,14 @@ impl ExecutableGraph<()> {
         id
     }
 
-    pub fn set_root(&mut self, root: PhysNodeId) -> Result<(), ScheduleError> {
+    pub fn set_root(&mut self, root: StageId) -> Result<(), ScheduleError> {
         self.node(root)?;
         self.root = Some(root);
         Ok(())
     }
 }
 impl<S> ExecutableGraph<S> {
-    pub fn root(&self) -> Result<PhysNodeId, ScheduleError> {
+    pub fn root(&self) -> Result<StageId, ScheduleError> {
         self.root.ok_or(ScheduleError::MissingRoot)
     }
 
@@ -524,14 +454,14 @@ impl<S> ExecutableGraph<S> {
         &self.nodes
     }
 
-    pub fn node(&self, id: PhysNodeId) -> Result<&PhysicalNode, ScheduleError> {
+    pub fn node(&self, id: StageId) -> Result<&PhysicalNode, ScheduleError> {
         self.nodes.get(id.0).ok_or(ScheduleError::InvalidNode(id.0))
     }
 }
 impl ExecutableGraph<()> {
     pub fn set_operator(
         &mut self,
-        id: PhysNodeId,
+        id: StageId,
         operator: Arc<dyn PhysicalOperator>,
     ) -> Result<(), ScheduleError> {
         self.nodes
@@ -542,14 +472,14 @@ impl ExecutableGraph<()> {
     }
 }
 impl<S> ExecutableGraph<S> {
-    pub fn execution_order(&self) -> Result<Vec<PhysNodeId>, ScheduleError> {
+    pub fn execution_order(&self) -> Result<Vec<StageId>, ScheduleError> {
         self.topological_order()
     }
 }
 impl ExecutableGraph<()> {
     /// Add explicit transfer nodes for host/device lane changes on the
     /// input edges, including DAG branches. Host I/O and CPU share residency.
-    pub fn insert_transfers_for_lane_changes(&mut self) -> Result<Vec<PhysNodeId>, ScheduleError> {
+    pub fn insert_transfers_for_lane_changes(&mut self) -> Result<Vec<StageId>, ScheduleError> {
         let order = self.topological_order()?;
         let original_len = self.nodes.len();
         let mut inserted = Vec::new();
@@ -581,11 +511,7 @@ impl ExecutableGraph<()> {
         Ok(inserted)
     }
 
-    pub fn set_transfer_estimate(
-        &mut self,
-        id: PhysNodeId,
-        bytes: u64,
-    ) -> Result<(), ScheduleError> {
+    pub fn set_transfer_estimate(&mut self, id: StageId, bytes: u64) -> Result<(), ScheduleError> {
         let node = self
             .nodes
             .get_mut(id.index())
@@ -630,7 +556,7 @@ impl ExecutableGraph<()> {
         Ok(())
     }
 
-    pub fn arrange_stages(&mut self) -> Result<Vec<PhysNodeId>, ScheduleError> {
+    pub fn arrange_stages(&mut self) -> Result<Vec<StageId>, ScheduleError> {
         self.move_samplers_before_source()?;
         self.move_batch_kernels_after_batch()?;
         self.ensure_sampler_before_source()?;
@@ -641,7 +567,7 @@ impl ExecutableGraph<()> {
         self.validate_order().map(|_| ())
     }
 
-    pub(crate) fn validate_order(&mut self) -> Result<Vec<PhysNodeId>, ScheduleError> {
+    pub(crate) fn validate_order(&mut self) -> Result<Vec<StageId>, ScheduleError> {
         let root = self.root()?;
         self.node(root)?;
         let mut consumers = vec![0usize; self.nodes.len()];
@@ -717,22 +643,15 @@ impl ExecutableGraph<()> {
         }
         self.topological_order()
     }
-
-    pub fn explain(&mut self) -> Result<String, ScheduleError> {
-        let order = self.validate_order()?;
-        Ok(self.explain_order(&order)?.to_string())
-    }
 }
 impl<S> ExecutableGraph<S> {
-    pub(crate) fn explain_order(
-        &self,
-        order: &[PhysNodeId],
-    ) -> Result<PhysicalExplanation, ScheduleError> {
+    #[cfg(test)]
+    fn inspect_order(&self, order: &[StageId]) -> Result<ScheduleInfo, ScheduleError> {
         let nodes = order
             .iter()
             .map(|&id| {
                 let node = self.node(id)?;
-                Ok(PhysicalNodeExplanation {
+                Ok(ScheduleStageInfo {
                     id,
                     logical_id: node.logical_id,
                     kind: node.kind,
@@ -748,20 +667,19 @@ impl<S> ExecutableGraph<S> {
                 })
             })
             .collect::<Result<_, ScheduleError>>()?;
-        Ok(PhysicalExplanation {
+        Ok(ScheduleInfo {
             root: self.root()?,
             nodes,
-            diagnostics: self.diagnostics.clone(),
         })
     }
 
-    fn topological_order(&self) -> Result<Vec<PhysNodeId>, ScheduleError> {
+    fn topological_order(&self) -> Result<Vec<StageId>, ScheduleError> {
         let mut state = vec![0u8; self.nodes.len()];
         fn visit(
-            id: PhysNodeId,
+            id: StageId,
             nodes: &[PhysicalNode],
             state: &mut [u8],
-            out: &mut Vec<PhysNodeId>,
+            out: &mut Vec<StageId>,
         ) -> Result<(), ScheduleError> {
             if id.0 >= nodes.len() {
                 return Err(ScheduleError::InvalidNode(id.0));
@@ -952,363 +870,6 @@ fn lanes_match(lhs: &ExecutionLane, rhs: &ExecutionLane) -> bool {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct NodeProfile {
-    pub executions: u64,
-    /// Time spent executing this physical node's action.
-    pub elapsed: Duration,
-    /// Time spent blocked on adjacent bounded stage queues.
-    pub wait_elapsed: Duration,
-    pub wait_events: u64,
-    /// Cumulative producer-reported logical bytes per execution/port.
-    /// Shared values may be counted repeatedly; zero may be unreported.
-    pub input_bytes: u64,
-    /// Cumulative reported logical output bytes, not live backing capacity.
-    pub output_bytes: u64,
-}
-
-#[derive(Default)]
-struct AtomicNodeProfile {
-    executions: AtomicU64,
-    elapsed_ns: AtomicU64,
-    wait_ns: AtomicU64,
-    wait_events: AtomicU64,
-    input_bytes: AtomicU64,
-    output_bytes: AtomicU64,
-}
-
-#[derive(Default)]
-struct AtomicMemoryProfile {
-    boundary_observations: AtomicU64,
-    peak_backing: AtomicU64,
-    peak_unknown: AtomicU64,
-    incomplete: AtomicU64,
-    value_failures: AtomicU64,
-    live_failures: AtomicU64,
-    scheduler: Option<AtomicDagSchedulerProfile>,
-}
-
-/// Timing and depth observed at the DAG coordinator.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct DagSchedulerProfile {
-    /// Time waiting for a result when the worker result channel was empty.
-    pub result_wait: Duration,
-    /// Time a completed result spent buffered behind an earlier sequence.
-    pub reorder_wait: Duration,
-    /// Coordinator time blocked on capacity until a delivery releases it.
-    pub budget_wait: Duration,
-    /// Empty-channel wait with no later result buffered.
-    pub worker_wait: Duration,
-    /// Empty-channel wait while a later result is buffered.
-    pub earliest_sequence_wait: Duration,
-    /// Time between delivery and the next pull with outstanding work.
-    pub downstream_wait: Duration,
-    pub preflight_time: Duration,
-    pub preflight_morsels: u64,
-    pub preflight_source_reads: u64,
-    pub preflight_source_read_time: Duration,
-    pub preflight_dimension_checks: u64,
-    pub peak_pending_morsels: u64,
-    pub peak_pending_encoded_bytes: u64,
-    pub peak_reordered_logical_bytes: u64,
-    pub peak_reordered_reserved_bytes: u64,
-    pub peak_in_flight_morsels: u64,
-    pub peak_reordered_morsels: u64,
-}
-
-#[derive(Default)]
-struct AtomicDagSchedulerProfile {
-    result_wait_ns: AtomicU64,
-    reorder_wait_ns: AtomicU64,
-    budget_wait_ns: AtomicU64,
-    worker_wait_ns: AtomicU64,
-    earliest_sequence_wait_ns: AtomicU64,
-    downstream_wait_ns: AtomicU64,
-    preflight_ns: AtomicU64,
-    preflight_morsels: AtomicU64,
-    preflight_source_reads: AtomicU64,
-    preflight_source_read_ns: AtomicU64,
-    preflight_dimension_checks: AtomicU64,
-    peak_pending_morsels: AtomicU64,
-    peak_pending_encoded_bytes: AtomicU64,
-    peak_reordered_logical_bytes: AtomicU64,
-    peak_reordered_reserved_bytes: AtomicU64,
-    peak_in_flight: AtomicU64,
-    peak_reordered: AtomicU64,
-}
-
-fn add_duration(counter: &AtomicU64, duration: Duration) {
-    counter.fetch_add(
-        duration.as_nanos().min(u64::MAX as u128) as u64,
-        Ordering::Relaxed,
-    );
-}
-
-#[derive(Clone)]
-pub struct PhysicalProfiler {
-    nodes: Option<Arc<[AtomicNodeProfile]>>,
-    memory: Option<Arc<AtomicMemoryProfile>>,
-}
-
-impl PhysicalProfiler {
-    fn scheduler(&self) -> Option<&AtomicDagSchedulerProfile> {
-        self.memory.as_ref()?.scheduler.as_ref()
-    }
-
-    pub fn dag_scheduler_snapshot(&self) -> Option<DagSchedulerProfile> {
-        let scheduler = self.scheduler()?;
-        Some(DagSchedulerProfile {
-            result_wait: Duration::from_nanos(scheduler.result_wait_ns.load(Ordering::Relaxed)),
-            reorder_wait: Duration::from_nanos(scheduler.reorder_wait_ns.load(Ordering::Relaxed)),
-            budget_wait: Duration::from_nanos(scheduler.budget_wait_ns.load(Ordering::Relaxed)),
-            worker_wait: Duration::from_nanos(scheduler.worker_wait_ns.load(Ordering::Relaxed)),
-            earliest_sequence_wait: Duration::from_nanos(
-                scheduler.earliest_sequence_wait_ns.load(Ordering::Relaxed),
-            ),
-            downstream_wait: Duration::from_nanos(
-                scheduler.downstream_wait_ns.load(Ordering::Relaxed),
-            ),
-            preflight_time: Duration::from_nanos(scheduler.preflight_ns.load(Ordering::Relaxed)),
-            preflight_morsels: scheduler.preflight_morsels.load(Ordering::Relaxed),
-            preflight_source_reads: scheduler.preflight_source_reads.load(Ordering::Relaxed),
-            preflight_source_read_time: Duration::from_nanos(
-                scheduler.preflight_source_read_ns.load(Ordering::Relaxed),
-            ),
-            preflight_dimension_checks: scheduler
-                .preflight_dimension_checks
-                .load(Ordering::Relaxed),
-            peak_pending_morsels: scheduler.peak_pending_morsels.load(Ordering::Relaxed),
-            peak_pending_encoded_bytes: scheduler
-                .peak_pending_encoded_bytes
-                .load(Ordering::Relaxed),
-            peak_reordered_logical_bytes: scheduler
-                .peak_reordered_logical_bytes
-                .load(Ordering::Relaxed),
-            peak_reordered_reserved_bytes: scheduler
-                .peak_reordered_reserved_bytes
-                .load(Ordering::Relaxed),
-            peak_in_flight_morsels: scheduler.peak_in_flight.load(Ordering::Relaxed),
-            peak_reordered_morsels: scheduler.peak_reordered.load(Ordering::Relaxed),
-        })
-    }
-
-    pub(crate) fn observe_dag_depth(&self, in_flight: u64, reordered: usize) {
-        if let Some(scheduler) = self.scheduler() {
-            scheduler
-                .peak_in_flight
-                .fetch_max(in_flight, Ordering::Relaxed);
-            scheduler
-                .peak_reordered
-                .fetch_max(reordered as u64, Ordering::Relaxed);
-        }
-    }
-
-    pub(crate) fn record_dag_reorder_residence(&self, elapsed: Duration) {
-        if let Some(scheduler) = self.scheduler() {
-            add_duration(&scheduler.reorder_wait_ns, elapsed);
-        }
-    }
-
-    pub fn record_dag_preflight_read(&self, elapsed: Duration) {
-        if let Some(scheduler) = self.scheduler() {
-            scheduler
-                .preflight_source_reads
-                .fetch_add(1, Ordering::Relaxed);
-            add_duration(&scheduler.preflight_source_read_ns, elapsed);
-        }
-    }
-
-    pub fn record_dag_preflight_dimension_checks(&self, count: usize) {
-        if let Some(scheduler) = self.scheduler() {
-            scheduler
-                .preflight_dimension_checks
-                .fetch_add(count as u64, Ordering::Relaxed);
-        }
-    }
-
-    pub(crate) fn observe_dag_preflight(&self, elapsed: Duration, bytes: Option<usize>) {
-        if let Some(scheduler) = self.scheduler() {
-            scheduler.preflight_morsels.fetch_add(1, Ordering::Relaxed);
-            add_duration(&scheduler.preflight_ns, elapsed);
-            if let Some(bytes) = bytes {
-                scheduler
-                    .peak_pending_morsels
-                    .fetch_max(1, Ordering::Relaxed);
-                scheduler
-                    .peak_pending_encoded_bytes
-                    .fetch_max(bytes as u64, Ordering::Relaxed);
-            }
-        }
-    }
-
-    pub(crate) fn observe_dag_reorder_bytes(&self, logical: u64, reserved: usize) {
-        if let Some(scheduler) = self.scheduler() {
-            scheduler
-                .peak_reordered_logical_bytes
-                .fetch_max(logical, Ordering::Relaxed);
-            scheduler
-                .peak_reordered_reserved_bytes
-                .fetch_max(reserved as u64, Ordering::Relaxed);
-        }
-    }
-
-    pub(crate) fn record_dag_worker_wait(&self, elapsed: Duration, waiting_for_sequence: bool) {
-        if let Some(scheduler) = self.scheduler() {
-            add_duration(&scheduler.result_wait_ns, elapsed);
-            let counter = if waiting_for_sequence {
-                &scheduler.earliest_sequence_wait_ns
-            } else {
-                &scheduler.worker_wait_ns
-            };
-            add_duration(counter, elapsed);
-        }
-    }
-
-    pub(crate) fn record_dag_budget_wait(&self, elapsed: Duration) {
-        if let Some(scheduler) = self.scheduler() {
-            add_duration(&scheduler.budget_wait_ns, elapsed);
-        }
-    }
-
-    pub(crate) fn record_dag_downstream_wait(&self, elapsed: Duration) {
-        if let Some(scheduler) = self.scheduler() {
-            add_duration(&scheduler.downstream_wait_ns, elapsed);
-        }
-    }
-
-    /// Graph boundary observations only; stage queues retain their own reported
-    /// payload counters. Managed executor budgeting and kernel scratch are absent.
-    pub fn memory_snapshot(&self) -> Option<crate::memory::GraphMemoryProfile> {
-        let memory = self.memory.as_ref()?;
-        Some(crate::memory::GraphMemoryProfile {
-            boundary_observations: memory.boundary_observations.load(Ordering::Relaxed),
-            peak_known_backing_bytes_per_invocation: memory.peak_backing.load(Ordering::Relaxed),
-            peak_unknown_values_per_invocation: memory.peak_unknown.load(Ordering::Relaxed),
-            incomplete_observations: memory.incomplete.load(Ordering::Relaxed),
-            value_logical_limit_failures: memory.value_failures.load(Ordering::Relaxed),
-            observed_live_limit_failures: memory.live_failures.load(Ordering::Relaxed),
-        })
-    }
-    fn record_memory(&self, snapshot: crate::memory::LiveMemorySnapshot) {
-        let Some(memory) = &self.memory else {
-            return;
-        };
-        memory.boundary_observations.fetch_add(1, Ordering::Relaxed);
-        memory
-            .peak_backing
-            .fetch_max(snapshot.known_backing_bytes as u64, Ordering::Relaxed);
-        memory
-            .peak_unknown
-            .fetch_max(snapshot.unknown_values as u64, Ordering::Relaxed);
-        if !snapshot.is_complete() {
-            memory.incomplete.fetch_add(1, Ordering::Relaxed);
-        }
-    }
-    fn record_memory_failure(&self, live: bool) {
-        if let Some(memory) = &self.memory {
-            let counter = if live {
-                &memory.live_failures
-            } else {
-                &memory.value_failures
-            };
-            counter.fetch_add(1, Ordering::Relaxed);
-        }
-    }
-
-    /// Create an enabled profiler with one dense counter slot per physical node.
-    /// Profiling is opt-in because even atomic accounting perturbs short kernels.
-    pub fn enabled(node_count: usize) -> Self {
-        Self::enabled_with_memory(node_count, AtomicMemoryProfile::default())
-    }
-
-    pub(crate) fn enabled_for_dag(node_count: usize) -> Self {
-        Self::enabled_with_memory(
-            node_count,
-            AtomicMemoryProfile {
-                scheduler: Some(AtomicDagSchedulerProfile::default()),
-                ..Default::default()
-            },
-        )
-    }
-
-    fn enabled_with_memory(node_count: usize, memory: AtomicMemoryProfile) -> Self {
-        let nodes = (0..node_count)
-            .map(|_| AtomicNodeProfile::default())
-            .collect::<Vec<_>>()
-            .into();
-        Self {
-            nodes: Some(nodes),
-            memory: Some(Arc::new(memory)),
-        }
-    }
-
-    pub fn is_enabled(&self) -> bool {
-        self.nodes.is_some()
-    }
-
-    pub fn snapshot(&self) -> HashMap<PhysNodeId, NodeProfile> {
-        let Some(nodes) = &self.nodes else {
-            return HashMap::new();
-        };
-        nodes
-            .iter()
-            .enumerate()
-            .filter_map(|(index, node)| {
-                let profile = NodeProfile {
-                    executions: node.executions.load(Ordering::Relaxed),
-                    elapsed: Duration::from_nanos(node.elapsed_ns.load(Ordering::Relaxed)),
-                    wait_elapsed: Duration::from_nanos(node.wait_ns.load(Ordering::Relaxed)),
-                    wait_events: node.wait_events.load(Ordering::Relaxed),
-                    input_bytes: node.input_bytes.load(Ordering::Relaxed),
-                    output_bytes: node.output_bytes.load(Ordering::Relaxed),
-                };
-                (profile.executions != 0 || profile.wait_events != 0)
-                    .then_some((PhysNodeId(index), profile))
-            })
-            .collect()
-    }
-
-    pub(crate) fn record(&self, id: PhysNodeId, elapsed: Duration, input: usize, output: usize) {
-        let Some(profile) = self.nodes.as_ref().and_then(|nodes| nodes.get(id.index())) else {
-            return;
-        };
-        profile.executions.fetch_add(1, Ordering::Relaxed);
-        profile.elapsed_ns.fetch_add(
-            elapsed.as_nanos().min(u64::MAX as u128) as u64,
-            Ordering::Relaxed,
-        );
-        profile
-            .input_bytes
-            .fetch_add(input as u64, Ordering::Relaxed);
-        profile
-            .output_bytes
-            .fetch_add(output as u64, Ordering::Relaxed);
-    }
-
-    pub(crate) fn record_wait(&self, id: PhysNodeId, elapsed: Duration) {
-        if elapsed.is_zero() {
-            return;
-        }
-        let Some(profile) = self.nodes.as_ref().and_then(|nodes| nodes.get(id.index())) else {
-            return;
-        };
-        profile.wait_ns.fetch_add(
-            elapsed.as_nanos().min(u64::MAX as u128) as u64,
-            Ordering::Relaxed,
-        );
-        profile.wait_events.fetch_add(1, Ordering::Relaxed);
-    }
-}
-
-impl Default for PhysicalProfiler {
-    fn default() -> Self {
-        Self {
-            nodes: None,
-            memory: None,
-        }
-    }
-}
-
 /// Executes attached operators in topological order. Fan-out shares the
 /// morsel's cloneable values; domain operators that mutate backing storage
 /// must use copy-on-write or produce a fresh output.
@@ -1323,31 +884,14 @@ impl ExecutableGraph<()> {
         Ok(ExecutableGraph {
             nodes: self.nodes,
             root: self.root,
-            diagnostics: self.diagnostics,
             state: Prepared(Arc::new(schedule)),
         })
     }
 }
 
 impl ExecutableGraph {
-    pub(crate) fn scheduled_ids(&self) -> impl ExactSizeIterator<Item = PhysNodeId> + '_ {
+    pub(crate) fn scheduled_ids(&self) -> impl ExactSizeIterator<Item = StageId> + '_ {
         self.state.0.nodes.iter().map(|node| node.id)
-    }
-
-    pub fn execute_with_limit(
-        &self,
-        morsel: Morsel,
-        profiler: &PhysicalProfiler,
-        max_value_logical_bytes: usize,
-    ) -> Result<Morsel, ScheduleError> {
-        self.execute_with_memory_limits(
-            morsel,
-            profiler,
-            crate::memory::GraphMemoryLimits {
-                max_value_logical_bytes,
-                ..Default::default()
-            },
-        )
     }
 
     /// Explicit per-value and observed per-invocation limits. Checks happen at
@@ -1355,23 +899,17 @@ impl ExecutableGraph {
     pub fn execute_with_memory_limits(
         &self,
         morsel: Morsel,
-        profiler: &PhysicalProfiler,
-        limits: crate::memory::GraphMemoryLimits,
+        limits: crate::runtime::memory::GraphMemoryLimits,
     ) -> Result<Morsel, ScheduleError> {
-        self.execute_reusing(morsel, profiler, limits, &mut self.scratch())
+        self.execute_reusing(morsel, limits, &mut self.scratch())
     }
 
-    pub fn explanation(&self) -> Result<PhysicalExplanation, ScheduleError> {
-        let order = self.scheduled_ids().collect::<Vec<_>>();
-        self.explain_order(&order)
+    #[cfg(test)]
+    pub(crate) fn schedule_info(&self) -> Result<ScheduleInfo, ScheduleError> {
+        self.inspect_order(&self.scheduled_ids().collect::<Vec<_>>())
     }
-
-    pub fn execute(
-        &self,
-        morsel: Morsel,
-        profiler: &PhysicalProfiler,
-    ) -> Result<Morsel, ScheduleError> {
-        self.execute_with_memory_limits(morsel, profiler, Default::default())
+    pub fn execute(&self, morsel: Morsel) -> Result<Morsel, ScheduleError> {
+        self.execute_with_memory_limits(morsel, Default::default())
     }
 
     pub(crate) fn scratch(&self) -> GraphScratch {
@@ -1381,27 +919,24 @@ impl ExecutableGraph {
     pub(crate) fn execute_reusing(
         &self,
         morsel: Morsel,
-        profiler: &PhysicalProfiler,
-        limits: crate::memory::GraphMemoryLimits,
+        limits: crate::runtime::memory::GraphMemoryLimits,
         scratch: &mut GraphScratch,
     ) -> Result<Morsel, ScheduleError> {
-        self.execute_reusing_with_budget(morsel, profiler, limits, scratch, None, None)
+        self.execute_reusing_with_budget(morsel, limits, scratch, None, None)
     }
 
     pub(crate) fn execute_reusing_with_budget(
         &self,
         morsel: Morsel,
-        profiler: &PhysicalProfiler,
-        limits: crate::memory::GraphMemoryLimits,
+        limits: crate::runtime::memory::GraphMemoryLimits,
         scratch: &mut GraphScratch,
-        reservation: Option<&mut crate::memory::MemoryReservation>,
+        reservation: Option<&mut crate::runtime::memory::MemoryReservation>,
         cancelled: Option<&AtomicBool>,
     ) -> Result<Morsel, ScheduleError> {
         execute_graph(
             self,
             &self.state.0,
             morsel,
-            profiler,
             limits,
             scratch,
             reservation,
@@ -1411,7 +946,7 @@ impl ExecutableGraph {
 }
 
 struct ScheduledNode {
-    id: PhysNodeId,
+    id: StageId,
     input_slots: Vec<usize>,
     direct_unary: bool,
     workspace: Option<usize>,
@@ -1426,7 +961,7 @@ struct ExecutionSchedule {
 }
 
 impl ExecutionSchedule {
-    fn new(graph: &ExecutableGraph<()>, order: &[PhysNodeId]) -> Result<Self, ScheduleError> {
+    fn new(graph: &ExecutableGraph<()>, order: &[StageId]) -> Result<Self, ScheduleError> {
         for id in order {
             let node = graph.node(*id)?;
             if matches!(node.kind, PhysicalNodeKind::Transfer(_)) {
@@ -1449,15 +984,16 @@ impl ExecutionSchedule {
                 }
             }
         }
-        let workspace_slots =
-            crate::memory::MemoryPlanner::workspace_slots(order.iter().filter_map(|&id| {
+        let workspace_slots = crate::runtime::memory::MemoryPlanner::workspace_slots(
+            order.iter().filter_map(|&id| {
                 let node = &graph.nodes[id.index()];
                 let operator = node.operator.as_ref()?;
                 if node.inputs.len() > 1 || !operator.supports_direct_unary() {
                     return None;
                 }
                 Some((id, operator.workspace_type()?))
-            }));
+            }),
+        );
         let workspace_count = workspace_slots.values().max().map_or(0, |&slot| slot + 1);
         let nodes: Vec<_> = order
             .iter()
@@ -1522,10 +1058,9 @@ fn execute_graph(
     graph: &ExecutableGraph,
     schedule: &ExecutionSchedule,
     morsel: Morsel,
-    profiler: &PhysicalProfiler,
-    limits: crate::memory::GraphMemoryLimits,
+    limits: crate::runtime::memory::GraphMemoryLimits,
     scratch: &mut GraphScratch,
-    mut reservation: Option<&mut crate::memory::MemoryReservation>,
+    mut reservation: Option<&mut crate::runtime::memory::MemoryReservation>,
     cancelled: Option<&AtomicBool>,
 ) -> Result<Morsel, ScheduleError> {
     let GraphScratch {
@@ -1536,8 +1071,8 @@ fn execute_graph(
     remaining_uses.copy_from_slice(&schedule.initial_uses);
     // Release retained outputs on success, error, and unwind.
     let mut slots = DropGuard::new(outputs, |outputs| outputs.fill_with(|| None));
-    let observe = profiler.is_enabled() || limits.max_observed_live_backing_bytes.is_some();
-    let mut managed_backings = crate::memory::ManagedBackings::default();
+    let observe = limits.max_observed_live_backing_bytes.is_some();
+    let mut managed_backings = crate::runtime::memory::ManagedBackings::default();
     let mut tracked_managed_output = false;
     let mut entry_value = Some(morsel);
     let mut entry_uses = schedule.entry_uses;
@@ -1592,7 +1127,6 @@ fn execute_graph(
                     .filter_map(Option::as_ref)
                     .chain(inputs.as_slice())
                     .chain(entry_value.iter()),
-                profiler,
                 limits,
                 id,
             )?;
@@ -1615,11 +1149,6 @@ fn execute_graph(
         } else {
             None
         };
-        let input_bytes = inputs
-            .as_slice()
-            .iter()
-            .fold(0usize, |sum, input| sum.saturating_add(input.bytes));
-        let started = profiler.is_enabled().then(Instant::now);
         let value = match (inputs, &node.operator) {
             (NodeInputs::Direct(input), Some(operator)) => match scheduled.workspace {
                 Some(slot) => {
@@ -1652,11 +1181,7 @@ fn execute_graph(
                 )));
             }
         }
-        if let Some(started) = started {
-            profiler.record(id, started.elapsed(), input_bytes, value.bytes);
-        }
         if value.bytes > limits.max_value_logical_bytes {
-            profiler.record_memory_failure(false);
             return Err(ScheduleError::ValueLogicalLimit {
                 node: id.index(),
                 bytes: value.bytes,
@@ -1670,7 +1195,6 @@ fn execute_graph(
                     .filter_map(Option::as_ref)
                     .chain(std::iter::once(&value))
                     .chain(entry_value.iter()),
-                profiler,
                 limits,
                 id,
             )?;
@@ -1689,20 +1213,17 @@ fn execute_graph(
 
 fn observe_graph_memory<'a>(
     morsels: impl IntoIterator<Item = &'a Morsel>,
-    profiler: &PhysicalProfiler,
-    limits: crate::memory::GraphMemoryLimits,
-    node: PhysNodeId,
+    limits: crate::runtime::memory::GraphMemoryLimits,
+    node: StageId,
 ) -> Result<(), ScheduleError> {
-    let snapshot = crate::memory::observe_live_morsels(morsels);
-    profiler.record_memory(snapshot);
+    let snapshot = crate::runtime::memory::observe_live_morsels(morsels);
     if let Some(limit) = limits.max_observed_live_backing_bytes {
-        snapshot.check_observed_limit(limit).map_err(|source| {
-            profiler.record_memory_failure(true);
-            ScheduleError::MemoryAccounting {
+        snapshot
+            .check_observed_limit(limit)
+            .map_err(|source| ScheduleError::MemoryAccounting {
                 node: node.index(),
                 source,
-            }
-        })?;
+            })?;
     }
     Ok(())
 }
@@ -1713,8 +1234,8 @@ mod tests {
     fn stage(
         graph: &mut ExecutableGraph<()>,
         kind: PhysicalNodeKind,
-        inputs: impl IntoIterator<Item = PhysNodeId>,
-    ) -> PhysNodeId {
+        inputs: impl IntoIterator<Item = StageId>,
+    ) -> StageId {
         graph.add_node(
             Some(NodeId(graph.nodes().len())),
             PhysicalNodeSpec::new(kind, ExecutionLane::Cpu),
@@ -1776,29 +1297,18 @@ mod tests {
         graph.nodes[join.index()].operator = Some(Arc::new(OrderedJoin));
         graph.validate().unwrap();
         assert_eq!(graph.node(shared).unwrap().last_use_count, 3);
-        let profiler = PhysicalProfiler::enabled(graph.nodes().len());
+
         let graph = graph.prepare().unwrap();
         let mut scratch = graph.scratch();
         let result = graph
-            .execute_reusing(
-                Morsel::new(9, vec![4, 8]),
-                &profiler,
-                Default::default(),
-                &mut scratch,
-            )
+            .execute_reusing(Morsel::new(9, vec![4, 8]), Default::default(), &mut scratch)
             .unwrap();
         assert_eq!(result.bytes, 64);
         assert_eq!(result.source_indices, [4, 8]);
-        assert_eq!(profiler.snapshot()[&shared].executions, 1);
-        assert_eq!(profiler.snapshot()[&left].executions, 1);
+
         assert_eq!(
             graph
-                .execute_reusing(
-                    Morsel::new(10, vec![1]),
-                    &profiler,
-                    Default::default(),
-                    &mut scratch
-                )
+                .execute_reusing(Morsel::new(10, vec![1]), Default::default(), &mut scratch)
                 .unwrap()
                 .bytes,
             64
@@ -1849,12 +1359,7 @@ mod tests {
             let weak = Arc::downgrade(&backing);
             morsel.values.push(ExecutionValue::Encoded(backing));
             let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                prepared.execute_reusing(
-                    morsel,
-                    &PhysicalProfiler::default(),
-                    Default::default(),
-                    &mut scratch,
-                )
+                prepared.execute_reusing(morsel, Default::default(), &mut scratch)
             }));
             if sequence == 0 {
                 assert!(outcome.unwrap().is_err());
@@ -1884,7 +1389,7 @@ mod tests {
             graph
                 .prepare()
                 .unwrap()
-                .execute(Morsel::new(0, vec![]), &PhysicalProfiler::default())
+                .execute(Morsel::new(0, vec![]))
                 .unwrap_err()
                 .to_string()
                 .contains("requires an operator")
@@ -1905,22 +1410,13 @@ mod tests {
         graph.set_root(sink).unwrap();
 
         let mut physical = graph;
-        let explanation = physical.explain().unwrap();
-        assert_eq!(
-            explanation,
-            concat!(
-                "ExecutableGraph(root=p3)\n",
-                "  p0 Source lane=Cpu parallelism=Serial logical=%0 <- [] last_uses=1 storage=SourceRead\n",
-                "  p1 SampleKernel lane=Cpu parallelism=Serial logical=%1 <- [p0] last_uses=1 storage=Unspecified\n",
-                "  p2 Batch lane=Cpu parallelism=Serial logical=%2 <- [p1] last_uses=1 storage=Materialize\n",
-                "  p3 Sink lane=Cpu parallelism=Serial logical=%3 <- [p2] last_uses=1 storage=Unspecified\n",
-            )
-        );
+        physical.validate_order().unwrap();
+
         assert_eq!(physical.nodes()[0].last_use_count, 1);
     }
 
     #[test]
-    fn graph_executor_profiles_operator_and_preserves_morsel_metadata() {
+    fn graph_executor_preserves_morsel_metadata() {
         let mut graph = ExecutableGraph::new();
         let source = graph.add_node(
             None,
@@ -1934,15 +1430,13 @@ mod tests {
             [source],
         );
         graph.set_root(sink).unwrap();
-        let profiler = PhysicalProfiler::enabled(graph.nodes().len());
+
         let morsel = Morsel::new(42, vec![7, 3]);
 
-        let output = graph.prepare().unwrap().execute(morsel, &profiler).unwrap();
+        let output = graph.prepare().unwrap().execute(morsel).unwrap();
         assert_eq!(output.sequence_id, 42);
         assert_eq!(output.source_indices, [7, 3]);
         assert_eq!(output.bytes, 16);
-        assert_eq!(profiler.snapshot()[&source].executions, 1);
-        assert_eq!(profiler.snapshot()[&source].output_bytes, 16);
     }
 
     #[test]
@@ -2170,9 +1664,6 @@ mod tests {
         assert_eq!(transfer.inputs, [batch]);
         assert_eq!(graph.node(batch).unwrap().last_use_count, 1);
         graph.set_transfer_estimate(transfers[0], 512).unwrap();
-        assert!(graph.explain().unwrap().contains(
-            "Transfer(H2D) lane=Transfer parallelism=Serial target=Device { class: Metal, ordinal: 2 } estimated_transfer_bytes=512"
-        ));
     }
 
     #[test]
@@ -2226,7 +1717,7 @@ mod tests {
         let sink = graph.add_node(
             None,
             PhysicalNodeSpec::new(PhysicalNodeKind::Sink, ExecutionLane::Cpu),
-            [PhysNodeId(2)],
+            [StageId(2)],
         );
         let transfer = graph.add_node(
             None,

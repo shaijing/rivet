@@ -1,8 +1,9 @@
 use super::{
     Affine3DConfig, VolumeBorder, VolumeInterpolation, VolumeSample, resample::IntoVolumeFloat,
 };
-use crate::errors::{RivetResult, invalid_argument};
-use crate::{Generator, transforms::degradation::frequency::Fft3};
+use crate::errors::{VisionResult, invalid_argument};
+use crate::transforms::degradation::frequency::Fft3;
+use rivet_core::Generator;
 use rivet_core::{DType, Tensor};
 use rustfft::num_complex::Complex64;
 
@@ -20,7 +21,7 @@ impl VolumeSample {
         mut self,
         config: MotionArtifactConfig,
         rng: &mut Generator,
-    ) -> RivetResult<Self> {
+    ) -> VisionResult<Self> {
         self.validate()?;
         let shape = self.spatial_shape()?;
         let [min, max] = config.num_events_range;

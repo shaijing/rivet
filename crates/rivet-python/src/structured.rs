@@ -718,11 +718,11 @@ pub(crate) fn mix_batch(
     config.validate().map_err(to_py_err)?;
     let batch = py
         .detach(move || {
-            let mut rng = rivet_vision::api::RandomContext::new(seed)
+            let mut rng = rivet_data::RandomContext::new(seed)
                 .with_epoch(epoch)
                 .stream(
-                    rivet_vision::api::SampleKey::from_index(batch_index),
-                    rivet_vision::api::OpKey::from_parts(config.name(), 0),
+                    rivet_data::SampleKey::from_index(batch_index),
+                    rivet_data::OpKey::from_parts(config.name(), 0),
                 );
             config.apply(batch, &mut rng)
         })

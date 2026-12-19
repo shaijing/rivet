@@ -8,7 +8,7 @@ use super::{
 };
 use super::{ConstrainedCoarseDropoutConfig, MaskDropoutConfig};
 use super::{CropNonEmptyMaskConfig, MosaicConfig, OverlayElementsConfig};
-use crate::errors::{RivetResult, invalid_argument, invalid_shape};
+use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use crate::pipeline::{
     TransformSequence,
     op::{ImageOp, SampleContext},
@@ -65,7 +65,7 @@ impl StructuredOp {
             Self::AtLeastOneBBoxRandomCrop(_) => "AtLeastOneBBoxRandomCrop",
         }
     }
-    pub fn validate(&self) -> RivetResult<()> {
+    pub fn validate(&self) -> VisionResult<()> {
         match self {
             Self::Image(op) => validate_image(op),
             Self::RandomIoUCrop(c) => c.validate(),
@@ -96,7 +96,7 @@ impl StructuredOp {
         }
     }
 }
-fn validate_image(op: &ImageOp) -> RivetResult<()> {
+fn validate_image(op: &ImageOp) -> VisionResult<()> {
     op.validate()?;
     match op {
         ImageOp::Decode(_)
@@ -138,7 +138,7 @@ pub struct StructuredPipeline {
     pub shuffle: bool,
 }
 impl StructuredPipeline {
-    pub fn new(samples: Vec<StructuredSample>) -> RivetResult<Self> {
+    pub fn new(samples: Vec<StructuredSample>) -> VisionResult<Self> {
         for sample in &samples {
             sample.validate()?;
         }
@@ -162,7 +162,7 @@ impl StructuredPipeline {
         self.ops.push(op);
         self
     }
-    pub fn compile(self) -> RivetResult<StructuredLoader> {
+    pub fn compile(self) -> VisionResult<StructuredLoader> {
         if self.batch_size == 0 || self.workers > 256 {
             return Err(invalid_argument(
                 "batch size must be positive and workers <=256",
@@ -197,7 +197,7 @@ impl StructuredPipeline {
         &self,
         mut sample: StructuredSample,
         index: usize,
-    ) -> RivetResult<StructuredSample> {
+    ) -> VisionResult<StructuredSample> {
         sample.validate()?;
         let ctx =
             SampleContext::with_random(index, RandomContext::new(self.seed).with_epoch(self.epoch));
@@ -257,7 +257,7 @@ pub struct StructuredLoader {
     failed: bool,
 }
 impl StructuredLoader {
-    pub fn next_batch(&mut self) -> RivetResult<Option<StructuredBatch>> {
+    pub fn next_batch(&mut self) -> VisionResult<Option<StructuredBatch>> {
         if self.failed || self.position >= self.indices.len() {
             return Ok(None);
         }
@@ -271,12 +271,12 @@ impl StructuredLoader {
         }
         let indices = &self.indices[self.position..end];
         self.position = end;
-        let result = (|| -> RivetResult<StructuredBatch> {
+        let result = (|| -> VisionResult<StructuredBatch> {
             let samples = if self.pipeline.workers == 0 || indices.len() < 2 {
                 indices
                     .iter()
                     .map(|&i| self.pipeline.apply(self.pipeline.samples[i].clone(), i))
-                    .collect::<RivetResult<Vec<_>>>()?
+                    .collect::<VisionResult<Vec<_>>>()?
             } else {
                 let chunk = indices
                     .len()
@@ -289,7 +289,7 @@ impl StructuredLoader {
                             scope.spawn(move || {
                                 ids.iter()
                                     .map(|&i| pipeline.apply(pipeline.samples[i].clone(), i))
-                                    .collect::<RivetResult<Vec<_>>>()
+                                    .collect::<VisionResult<Vec<_>>>()
                             })
                         })
                         .collect::<Vec<_>>();

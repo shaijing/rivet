@@ -1,6 +1,6 @@
 """Standalone IR reordering checks using generated PNG/Arrow data.
 
-Run: .venv/bin/python tests/test_ir_reordering.py --show-plans
+Run: .venv/bin/python tests/test_ir_reordering.py
 Also collected by pytest; no downloaded dataset or pytest fixture is needed.
 """
 
@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import argparse
 import io
-import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -32,46 +31,7 @@ def write_arrow(path: Path, encoded: list[bytes]) -> None:
         writer.write_table(table, max_chunksize=6)
 
 
-def graph_chain(graph: str) -> list[str]:
-    """Follow input edges, since arena/display order is not execution order."""
-    root = re.search(r"^ImageGraph\(root=%(\d+)\)$", graph, re.MULTILINE)
-    if root is None:
-        raise AssertionError(f"missing logical graph root:\n{graph}")
-    nodes: dict[int, tuple[str, list[int]]] = {}
-    for match in re.finditer(
-        r"^\s+%(\d+) (\w+)(?: ([\w:]+))? <- \[(.*?)\]$", graph, re.MULTILINE
-    ):
-        node, kind, payload, parents = match.groups()
-        label = payload.rsplit("::", 1)[-1] if payload else kind
-        nodes[int(node)] = (
-            label,
-            [int(parent) for parent in re.findall(r"%(\d+)", parents)],
-        )
-    chain = []
-    seen = set()
-    current = int(root.group(1))
-    while True:
-        if current in seen:
-            raise AssertionError("cycle in explained graph")
-        seen.add(current)
-        label, parents = nodes[current]
-        chain.append(label)
-        if not parents:
-            break
-        if len(parents) != 1:
-            raise AssertionError("this test expects a unary pipeline")
-        current = parents[0]
-    return chain[::-1]
-
-
-def plans(explanation: str) -> tuple[list[str], list[str]]:
-    declared, optimized = explanation.split("Optimized logical graph:\n", 1)
-    declared = declared.split("Declared logical graph:\n", 1)[1]
-    optimized = optimized.split("PlacementPlan", 1)[0]
-    return graph_chain(declared), graph_chain(optimized)
-
-
-def collect(pipeline: rivet.Pipeline) -> tuple[np.ndarray, np.ndarray]:
+def collect(pipeline: rivet.vision.Pipeline) -> tuple[np.ndarray, np.ndarray]:
     batches = list(pipeline.execute())
     if not batches:
         raise AssertionError("expected at least one batch")
@@ -84,7 +44,6 @@ def collect(pipeline: rivet.Pipeline) -> tuple[np.ndarray, np.ndarray]:
 class TestIRReordering(unittest.TestCase):
     worker_counts = (0, 3)
     epoch_values = (0, 7)
-    show_plans = False
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -107,28 +66,15 @@ class TestIRReordering(unittest.TestCase):
 
     def scan(
         self, workers: int, epoch: int = 0, *, corrupt: bool = False
-    ) -> rivet.Pipeline:
+    ) -> rivet.vision.Pipeline:
         return (
-            rivet.scan_arrow(
+            rivet.vision.scan_arrow(
                 [self.bad_path if corrupt else self.path], image_column="image"
             )
             .seed(123)
             .epoch(epoch)
             .workers(workers)
         )
-
-    def assert_plan(
-        self, pipeline: rivet.Pipeline, declared: list[str], optimized: list[str]
-    ) -> str:
-        explanation = pipeline.explain()
-        before, after = plans(explanation)
-        self.assertEqual(before, ["Source", *declared, "BatchConfig", "Sink"])
-        self.assertEqual(after, ["Source", *optimized, "BatchConfig", "Sink"])
-        if self.show_plans:
-            print(
-                f"\n{self._testMethodName}:\n  declared: {' -> '.join(before)}\n  optimized: {' -> '.join(after)}"
-            )
-        return explanation
 
     def test_take_crosses_decode_and_random_crop(self) -> None:
         for workers in self.worker_counts:
@@ -142,12 +88,6 @@ class TestIRReordering(unittest.TestCase):
                         .shuffle(11)
                         .batch(4)
                     )
-                    explanation = self.assert_plan(
-                        original,
-                        ["Decode", "RandomCrop", "IndexOp", "IndexOp"],
-                        ["IndexOp", "IndexOp", "Decode", "RandomCrop"],
-                    )
-                    self.assertIn("rewrite.index-source-pushdown", explanation)
                     pushed = (
                         base.take(4)
                         .decode_image()
@@ -173,25 +113,6 @@ class TestIRReordering(unittest.TestCase):
                     )
                     full, full_labels = collect(transformed.batch(5))
                     selected = transformed.skip(3).take(7).shuffle(11).batch(3)
-                    self.assert_plan(
-                        selected,
-                        [
-                            "Decode",
-                            "RandomCrop",
-                            "RandomHorizontalFlip",
-                            "IndexOp",
-                            "IndexOp",
-                            "IndexOp",
-                        ],
-                        [
-                            "IndexOp",
-                            "IndexOp",
-                            "IndexOp",
-                            "Decode",
-                            "RandomCrop",
-                            "RandomHorizontalFlip",
-                        ],
-                    )
                     actual, labels = collect(selected)
                     self.assertEqual(sorted(labels.tolist()), list(range(3, 10)))
                     by_label = dict(zip(full_labels.tolist(), full, strict=True))
@@ -229,11 +150,6 @@ class TestIRReordering(unittest.TestCase):
                     .shuffle(19)
                     .take(5)
                     .batch(3)
-                )
-                self.assert_plan(
-                    sliced,
-                    ["Decode", *["IndexOp"] * 6],
-                    [*["IndexOp"] * 6, "Decode"],
                 )
                 actual, actual_labels = collect(sliced)
                 # Apply the second permutation to the already sliced sequence.
@@ -284,23 +200,26 @@ class TestIRReordering(unittest.TestCase):
             )
         )
 
-    def test_explain_is_repeatable_and_keeps_declared_pipeline(self) -> None:
+    def test_loader_uses_optimization_options(self) -> None:
+        options = rivet.vision.ImageOptimizationOptions(
+            canonicalize_layouts=False
+        )
+        self.assertTrue(options.common_subplan_elimination)
+        self.assertTrue(options.canonicalize_selections)
+        self.assertFalse(options.allow_float_reassociation)
+        self.assertFalse(options.canonicalize_layouts)
         pipeline = (
-            self.scan(0, corrupt=True)
+            self.scan(0)
             .decode_image()
-            .random_crop(32, 32, padding=4)
+            .hwc_to_chw()
+            .chw_to_hwc()
             .take(4)
+            .stage_queue_max_bytes(65536)
+            .dag_max_value_logical_bytes(131072)
             .batch(4)
         )
-        explanation = pipeline.explain()
-        self.assertEqual(pipeline.explain(), explanation)
-        before, after = plans(explanation)
-        self.assertNotEqual(before, after)
-        first, labels = collect(pipeline)
-        repeated, repeated_labels = collect(pipeline)
-        np.testing.assert_array_equal(first, repeated)
-        np.testing.assert_array_equal(labels, repeated_labels)
-        self.assertEqual(pipeline.explain(), explanation)
+        loader = pipeline.execute(options=options)
+        np.testing.assert_array_equal(next(loader)["images"], self.pixels[:4])
 
     def test_adjacent_slices_are_canonicalized(self) -> None:
         for workers in self.worker_counts:
@@ -315,12 +234,6 @@ class TestIRReordering(unittest.TestCase):
                     .take(20)
                     .batch(4)
                 )
-                explanation = self.assert_plan(
-                    selected,
-                    ["Decode", *["IndexOp"] * 5],
-                    ["IndexOp", "IndexOp", "Decode"],
-                )
-                self.assertIn("rewrite.canonical-selection", explanation)
                 images, labels = collect(selected)
                 np.testing.assert_array_equal(labels, np.arange(5, 12))
                 np.testing.assert_array_equal(images, self.pixels[5:12])
@@ -336,12 +249,6 @@ class TestIRReordering(unittest.TestCase):
                     .take(4)
                     .batch(4)
                 )
-                explanation = self.assert_plan(
-                    pipeline,
-                    ["Decode", "Layout", "Layout", "IndexOp"],
-                    ["IndexOp", "Decode"],
-                )
-                self.assertIn("rewrite.inverse-layout", explanation)
                 images, labels = collect(pipeline)
                 np.testing.assert_array_equal(images, self.pixels[:4])
                 np.testing.assert_array_equal(labels, np.arange(4))
@@ -356,11 +263,6 @@ class TestIRReordering(unittest.TestCase):
                     .normalize([0.5], [0.5])
                     .take(4)
                     .batch(4)
-                )
-                self.assert_plan(
-                    pipeline,
-                    ["Decode", "RandomCrop", "Normalize", "IndexOp"],
-                    ["IndexOp", "Decode", "RandomCrop", "Normalize"],
                 )
                 images, labels = collect(pipeline)
                 padded = np.pad(self.pixels[labels], ((0, 0), (4, 4), (4, 4), (0, 0)))
@@ -383,20 +285,14 @@ class TestIRReordering(unittest.TestCase):
                     .crop(0, 0, 16, 16)
                     .batch(4)
                 )
-                for action in (invalid.explain, invalid.execute):
-                    with self.assertRaisesRegex(ValueError, "Crop"):
-                        action()
+                with self.assertRaisesRegex(ValueError, "Crop"):
+                    invalid.execute()
 
     def test_selection_avoids_decoding_excluded_corrupt_row(self) -> None:
         for workers in self.worker_counts:
             with self.subTest(workers=workers):
                 base = self.scan(workers, corrupt=True).decode_image()
                 selected = base.take(4).shuffle(11).batch(4)
-                self.assert_plan(
-                    selected,
-                    ["Decode", "IndexOp", "IndexOp"],
-                    ["IndexOp", "IndexOp", "Decode"],
-                )
                 images, labels = collect(selected)
                 np.testing.assert_array_equal(images, self.pixels[labels])
                 self.assertEqual(sorted(labels.tolist()), [0, 1, 2, 3])
@@ -408,24 +304,21 @@ class TestIRReordering(unittest.TestCase):
         for workers in self.worker_counts:
             with self.subTest(workers=workers):
                 invalid = self.scan(workers).decode_image().batch(4).take(2)
-                for action in (invalid.explain, invalid.execute):
-                    with self.assertRaisesRegex(
-                        ValueError, "outside the shared source prefix"
-                    ):
-                        action()
+                with self.assertRaisesRegex(
+                    ValueError, "outside the shared source prefix"
+                ):
+                    invalid.execute()
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workers", type=int, nargs="+", default=[0, 3])
     parser.add_argument("--epochs", type=int, nargs="+", default=[0, 7])
-    parser.add_argument("--show-plans", action="store_true")
     args = parser.parse_args()
     if any(value < 0 for value in [*args.workers, *args.epochs]):
         parser.error("workers and epochs must be nonnegative")
     TestIRReordering.worker_counts = tuple(args.workers)
     TestIRReordering.epoch_values = tuple(args.epochs)
-    TestIRReordering.show_plans = args.show_plans
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(TestIRReordering)
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     raise SystemExit(0 if result.wasSuccessful() else 1)

@@ -15,7 +15,6 @@ pub use tokenizers::{
 #[derive(Clone)]
 pub struct TextTokenizer {
     inner: PipelineTokenizer,
-    identity: u64,
 }
 impl TextTokenizer {
     /// Accept canonical v2 and legacy tokenizer.json files via the upstream
@@ -30,15 +29,9 @@ impl TextTokenizer {
         Self::from_json(&std::fs::read_to_string(path)?)
     }
     pub fn from_tokenizer(inner: PipelineTokenizer) -> Self {
-        Self {
-            inner,
-            identity: resource_identity(),
-        }
+        Self { inner }
     }
-    /// Process-local semantic resource identity; preserved by clone.
-    pub fn identity(&self) -> u64 {
-        self.identity
-    }
+
     pub fn as_tokenizer(&self) -> &PipelineTokenizer {
         &self.inner
     }
@@ -198,13 +191,4 @@ pub(crate) fn padded_length(length: usize, multiple: Option<usize>) -> TextResul
             .ok_or_else(|| invalid("padded sequence length overflow")),
         _ => Ok(length),
     }
-}
-
-pub(crate) fn resource_identity() -> u64 {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static NEXT: AtomicU64 = AtomicU64::new(1);
-    NEXT.try_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
-        value.checked_add(1)
-    })
-    .expect("text resource identity exhausted")
 }

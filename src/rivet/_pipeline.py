@@ -6,7 +6,7 @@ import math
 from collections.abc import Iterable, Sequence
 from typing import TYPE_CHECKING
 
-from ._rivet import _ImagePipeline
+from ._rivet import ImageOptimizationOptions, _ImagePipeline
 from ._transforms import Transform
 from ._utils import (
     _crop_pad_side_ranges,
@@ -2341,6 +2341,16 @@ class Pipeline:
             as_numpy=self.as_numpy,
         )
 
+    def stage_queue_max_bytes(self, max_bytes: int) -> Pipeline:
+        """Limit payload bytes in each persistent queue and pending encoded batch."""
+        return Pipeline(self._inner.stage_queue_max_bytes(max_bytes), as_numpy=self.as_numpy)
+
+    def dag_max_value_logical_bytes(self, max_bytes: int) -> Pipeline:
+        """Limit the reported logical size of a single DAG output after allocation."""
+        return Pipeline(
+            self._inner.dag_max_value_logical_bytes(max_bytes), as_numpy=self.as_numpy
+        )
+
     def dag_managed_budget_bytes(self, max_bytes: int) -> Pipeline:
         """Limit managed decode and batch tensor storage in DAG execution."""
         return Pipeline(
@@ -2357,6 +2367,7 @@ class Pipeline:
         as_numpy: bool | None = None,
         device: str | None = None,
         device_prefetch: int | None = None,
+        options: ImageOptimizationOptions | None = None,
     ) -> DataLoader:
         """Return a loader, optionally placing each tensor batch on device.
 
@@ -2371,12 +2382,5 @@ class Pipeline:
             as_numpy=self.as_numpy if as_numpy is None else as_numpy,
             device=device,
             device_prefetch=device_prefetch,
+            options=options,
         )
-
-    def explain(self) -> str:
-        """Explain declared/optimized IR and placement without reading images.
-
-        This validates and optimizes a separate plan for inspection. Calling
-        execute() still compiles its own execution plan.
-        """
-        return self._inner.explain()

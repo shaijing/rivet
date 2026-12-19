@@ -1,4 +1,4 @@
-use crate::errors::{RivetResult, invalid_argument};
+use crate::errors::{VisionResult, invalid_argument};
 use crate::transforms::contiguous_values;
 use rivet_core::{DType, Tensor};
 
@@ -10,7 +10,7 @@ fn wrapping_u8(value: f32) -> u8 {
     }
 }
 
-pub(in crate::transforms) fn cast_unscaled(input: &Tensor, dtype: DType) -> RivetResult<Tensor> {
+pub(in crate::transforms) fn cast_unscaled(input: &Tensor, dtype: DType) -> VisionResult<Tensor> {
     if !matches!(input.dtype(), DType::U8 | DType::F32) || !matches!(dtype, DType::U8 | DType::F32)
     {
         return Err(invalid_argument("ToDtype supports uint8 and float32 only"));

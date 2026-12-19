@@ -17,7 +17,7 @@ def test_hf_indices_rejected() -> None:
 
     shuffled = ds.shuffle(seed=42)
     with pytest.raises(ValueError, match="flatten_indices"):
-        rivet.scan_hf(shuffled)
+        rivet.vision.scan_hf(shuffled)
 
 
 def test_rust_numpy_export_does_not_clone_image_batch() -> None:

@@ -24,7 +24,7 @@ from ._io import (
 )
 from ._loader import DataLoader
 from ._pipeline import Pipeline
-from ._rivet import load_dataset, pad_image_batch
+from ._rivet import ImageOptimizationOptions, load_dataset, pad_image_batch
 from ._structured import (
     AnnotatedSample,
     CutMix,
@@ -35,18 +35,18 @@ from ._structured import (
     VideoSample,
     uniform_temporal_subsample,
 )
-from ._transforms import Compose, Transform
+from ._transforms import Transform
 from ._volume import VolumeSample
 
 __all__ = [
     "AnnotatedSample",
     "ArrowDataset",
-    "Compose",
     "CutMix",
     "DataLoader",
     "Dataset",
     "DatasetDict",
     "ImageFolder",
+    "ImageOptimizationOptions",
     "MixUp",
     "Pipeline",
     "StructuredDataLoader",

@@ -1,5 +1,5 @@
 use super::V2Config;
-use crate::errors::{RivetResult, invalid_argument, invalid_shape};
+use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use crate::sample::image::{ImageAxisOrder, ImageSample};
 use crate::transforms::representation::channels::{convert_rgb, permute};
 use crate::transforms::{
@@ -12,7 +12,7 @@ use crate::transforms::{
 use rivet_core::{DType, Generator, Tensor};
 
 impl V2Config {
-    pub fn apply_batch(&self, input: Tensor, axis: ImageAxisOrder) -> RivetResult<Tensor> {
+    pub fn apply_batch(&self, input: Tensor, axis: ImageAxisOrder) -> VisionResult<Tensor> {
         self.validate()?;
         if input.rank() != 4 {
             return Err(invalid_shape("batch ToDtype requires rank-4 image input"));
@@ -32,7 +32,7 @@ impl V2Config {
         sample: ImageSample,
         axis: ImageAxisOrder,
         rng: &mut Generator,
-    ) -> RivetResult<ImageSample> {
+    ) -> VisionResult<ImageSample> {
         self.validate()?;
         if let Self::ToDtype { dtype, scale } = self {
             return if *scale {
@@ -60,13 +60,14 @@ impl V2Config {
                 hue,
                 probability,
             } => {
-                let factor = |range: (f32, f32), rng: &mut Generator| -> RivetResult<Option<f32>> {
-                    Ok(if rng.gen_bool(*probability)? {
-                        Some(range.0 + (range.1 - range.0) * rng.next_f64() as f32)
-                    } else {
-                        None
-                    })
-                };
+                let factor =
+                    |range: (f32, f32), rng: &mut Generator| -> VisionResult<Option<f32>> {
+                        Ok(if rng.gen_bool(*probability)? {
+                            Some(range.0 + (range.1 - range.0) * rng.next_f64() as f32)
+                        } else {
+                            None
+                        })
+                    };
                 let b = factor(*brightness, rng)?;
                 let ct = factor(*contrast, rng)?;
                 let sat = factor(*saturation, rng)?;

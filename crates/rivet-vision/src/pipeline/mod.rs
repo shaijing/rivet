@@ -11,7 +11,7 @@ pub use builder::ImagePipeline;
 pub(crate) use execution::ImageExecutionGraph;
 pub use execution::ImageGraphInfo;
 pub use planning::{ImageConcat, ImageOptimizationOptions};
-pub use transform::{Compose, ImageTransform, TransformSequence};
+pub use transform::TransformSequence;
 
 #[cfg(test)]
 mod tests;

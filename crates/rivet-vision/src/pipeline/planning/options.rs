@@ -8,8 +8,6 @@ pub struct ImageOptimizationOptions {
     /// Allow U8->F32 conversion followed by normalization to use a reassociated
     /// affine expression. This can change low floating-point bits.
     pub allow_float_reassociation: bool,
-    /// Retain a full plan snapshot after every pass for debugging.
-    pub record_snapshots: bool,
 }
 
 impl Default for ImageOptimizationOptions {
@@ -19,7 +17,6 @@ impl Default for ImageOptimizationOptions {
             canonicalize_selections: true,
             canonicalize_layouts: true,
             allow_float_reassociation: false,
-            record_snapshots: false,
         }
     }
 }

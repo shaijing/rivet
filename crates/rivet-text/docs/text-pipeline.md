@@ -199,10 +199,7 @@ operation; classification labels are not reassigned to packed blocks.
 
 `TextPipeline::output_shape()` validates tokenizer settings, dtypes and batch
 size. It returns the batch and sequence extents, with `None` for a possible
-short final batch or variable padding width. `explain()` describes the source,
-optional noise, tokenizer and collation settings. The Python pipeline exposes
-the same methods. `compile()` validates the selection and builds the sampler
-and CPU pull loader directly.
+short final batch or variable padding width. The Rust and Python APIs both validate the selection when compiling the loader.
 
 Tensor collation uses typed writers directly into final aligned allocations.
 The tests use a tiny checked-in tokenizer, so validation and the example require

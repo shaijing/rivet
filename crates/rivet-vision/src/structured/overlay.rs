@@ -1,5 +1,5 @@
 use super::StructuredSample;
-use crate::errors::{RivetResult, invalid_argument, invalid_shape};
+use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use crate::sample::image::ImageAxisOrder;
 use rivet_core::{DType, Generator, Tensor, TensorElement};
 
@@ -21,7 +21,7 @@ pub struct OverlayElementsConfig {
 }
 
 impl OverlayElementsConfig {
-    pub fn validate(&self) -> RivetResult<()> {
+    pub fn validate(&self) -> VisionResult<()> {
         if self.elements.len() > 64 || !(0.0..=1.0).contains(&self.min_visibility) {
             return Err(invalid_argument("invalid OverlayElements configuration"));
         }
@@ -53,7 +53,7 @@ impl StructuredSample {
         mut self,
         config: &OverlayElementsConfig,
         rng: &mut Generator,
-    ) -> RivetResult<Self> {
+    ) -> VisionResult<Self> {
         config.validate()?;
         if config.elements.is_empty() {
             return Ok(self);
@@ -216,7 +216,7 @@ pub(super) fn compose<T: TensorElement>(
     elements: &[OverlayElement],
     pixels: &[Option<(usize, usize)>],
     c: usize,
-) -> RivetResult<Tensor> {
+) -> VisionResult<Tensor> {
     let overlays = elements
         .iter()
         .map(|e| e.image.to_vec::<T>())

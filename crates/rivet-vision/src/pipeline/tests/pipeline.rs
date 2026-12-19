@@ -835,18 +835,11 @@ fn image_pipeline_logical_round_trip_preserves_builder_configuration() {
         .workers(3)
         .prefetch_batches(4)
         .stage_queue_max_bytes(16_384)
-        .profiling(true)
         .seed(91)
         .epoch(7)
         .batch(2, true);
 
     let logical = original.to_graph();
-    let explain = logical.explain().unwrap();
-    assert!(explain.contains("ImageGraph(root="));
-    assert!(explain.contains("Source vision::Source"));
-    assert!(explain.contains("Op vision::Resize"));
-    assert!(explain.contains("Batch vision::BatchConfig"));
-    assert!(explain.contains("Sink <-"));
 
     let restored = ImagePipeline::from_graph(&logical).unwrap();
     assert_eq!(restored.index_ops.len(), 3);
@@ -865,7 +858,7 @@ fn image_pipeline_logical_round_trip_preserves_builder_configuration() {
     assert_eq!(restored.runtime.num_workers, 3);
     assert_eq!(restored.runtime.prefetch_batches, 4);
     assert_eq!(restored.runtime.stage_queue_max_bytes, 16_384);
-    assert!(restored.runtime.profiling_enabled);
+
     assert_eq!(restored.epoch, 7);
     assert_eq!(restored.global_seed, Some(91));
 }
@@ -882,7 +875,6 @@ fn optimizer_discovers_legal_normalize_layout_fusion() {
         &mut plan,
         0,
         crate::pipeline::ImageOptimizationOptions {
-            record_snapshots: true,
             ..Default::default()
         },
     )
@@ -891,12 +883,6 @@ fn optimizer_discovers_legal_normalize_layout_fusion() {
     assert!(context.diagnostics.iter().any(|diagnostic| {
         diagnostic.code == "fusion.legal" && diagnostic.message.contains("normalize-layout")
     }));
-    assert!(
-        context
-            .snapshots
-            .iter()
-            .any(|(name, _)| name == "fusion-discovery")
-    );
     assert!(plan.nodes().any(|(_, node)| {
         node.payload()
             .is_some_and(|payload| payload.name() == "FusionGroup")
@@ -908,11 +894,6 @@ fn optimizer_discovers_legal_normalize_layout_fusion() {
         "diagnostics: {:?}",
         context.diagnostics
     );
-    let explain = pipeline
-        .placement_explain(crate::pipeline::graph::MachineProfile::default())
-        .unwrap();
-    assert!(explain.contains("physical candidate"));
-    assert!(explain.contains("vision::NormalizeToChw-cpu-Fused"));
 }
 
 #[test]
@@ -1165,68 +1146,6 @@ fn optimizer_supports_normalize_layout_fusion_after_worker_sample_ops() {
 }
 
 #[test]
-fn placement_profile_changes_parallel_strategy_and_explains_cost() {
-    let pipeline = decoded_stub().resize(8, 8).batch(2, false);
-    let single = pipeline
-        .placement_explain(crate::pipeline::graph::MachineProfile {
-            cpu_threads: 1,
-            ..crate::pipeline::graph::MachineProfile::default()
-        })
-        .unwrap();
-    let multi = pipeline
-        .placement_explain(crate::pipeline::graph::MachineProfile {
-            cpu_threads: 4,
-            ..crate::pipeline::graph::MachineProfile::default()
-        })
-        .unwrap();
-    assert!(single.contains("kernel=vision::ImageOp-cpu-Sample"));
-    assert!(single.contains("cost="));
-    assert!(single.contains("parallelism=1"));
-    assert!(single.contains("physical candidate"));
-    assert!(multi.contains("parallelism=4"));
-    assert!(multi.contains("source access=RandomAccess"));
-}
-
-#[test]
-fn placement_rejects_unavailable_preferred_device_sink() {
-    let pipeline = decoded_stub()
-        .normalize(vec![0.5; 3], vec![0.5; 3])
-        .batch(2, false);
-    let error = pipeline
-        .placement_explain(crate::pipeline::graph::MachineProfile {
-            cpu_threads: 4,
-            available_devices: vec![
-                crate::pipeline::graph::DeviceClass::Cpu,
-                crate::pipeline::graph::DeviceClass::Metal,
-            ],
-            preferred_sink_device: Some(crate::pipeline::graph::DeviceClass::Metal),
-            ..crate::pipeline::graph::MachineProfile::default()
-        })
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("no compatible registered kernel"));
-}
-
-#[test]
-fn device_capabilities_do_not_place_a_pipeline_without_a_device_cut() {
-    let pipeline = decoded_stub()
-        .normalize(vec![0.5; 3], vec![0.5; 3])
-        .batch(1, false);
-    let explanation = pipeline
-        .placement_explain(crate::pipeline::graph::MachineProfile {
-            cpu_threads: 2,
-            available_devices: vec![
-                crate::pipeline::graph::DeviceClass::Cpu,
-                crate::pipeline::graph::DeviceClass::Metal,
-            ],
-            ..crate::pipeline::graph::MachineProfile::default()
-        })
-        .unwrap();
-    assert!(explanation.contains("device=Cpu"), "{explanation}");
-    assert!(!explanation.contains("device=Metal"), "{explanation}");
-}
-
-#[test]
 fn device_cut_logical_round_trip_preserves_target_and_position() {
     let pipeline = stub(10)
         .decode_image()
@@ -1235,8 +1154,6 @@ fn device_cut_logical_round_trip_preserves_target_and_position() {
         .normalize(vec![0.1, 0.2, 0.3], vec![1.0; 3])
         .batch(2, true);
     let logical = pipeline.to_graph();
-    let explain = logical.explain().unwrap();
-    assert!(explain.contains("DeviceCutToMetal(2)"), "{explain}");
 
     let ordered = logical
         .nodes()
@@ -1256,7 +1173,6 @@ fn device_cut_logical_round_trip_preserves_target_and_position() {
     );
 
     let cloned = logical.clone();
-    assert_eq!(cloned.explain().unwrap(), explain);
     let restored = ImagePipeline::from_graph(&cloned).unwrap();
     assert_eq!(
         restored.ops.iter().map(|op| op.name()).collect::<Vec<_>>(),
@@ -1277,9 +1193,6 @@ fn device_cut_logical_round_trip_preserves_target_and_position() {
         ordered
     );
     assert_eq!(restored.batch.unwrap().size, 2);
-
-    let metal = stub(1).device_cut_to_metal(1).to_graph();
-    assert!(metal.explain().unwrap().contains("DeviceCutToMetal(1)"));
 }
 
 #[test]
@@ -1371,8 +1284,12 @@ fn device_cut_after_batch_round_trips_after_the_batch_node() {
     );
     let restored = ImagePipeline::from_graph(&logical).unwrap();
     assert_eq!(
-        restored.to_graph().explain().unwrap(),
-        logical.explain().unwrap()
+        restored
+            .to_graph()
+            .nodes()
+            .map(|(_, n)| n.kind())
+            .collect::<Vec<_>>(),
+        order
     );
     let annotations = logical
         .infer_properties(&crate::pipeline::planning::inference::VisionPropertyInference::default())
@@ -1664,12 +1581,7 @@ fn vision_dag_executes_sample_and_batch_joins_in_port_order() {
         for after_batch in [false, true] {
             let plan = concat_graph(decoded_stub().workers(workers), after_batch, 2);
             let mut loader = ImagePipeline::compile_graph(plan, 0).unwrap();
-            assert!(
-                loader
-                    .physical_explain()
-                    .unwrap()
-                    .contains("DAG morsel executor")
-            );
+
             let batch = loader.next_batch().unwrap().unwrap();
             assert_eq!(batch.images.dims(), [1, 1, 1, 6]);
             assert_eq!(

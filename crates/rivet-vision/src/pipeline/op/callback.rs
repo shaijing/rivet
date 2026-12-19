@@ -1,8 +1,8 @@
-use crate::errors::{RivetResult, invalid_argument};
+use crate::errors::{VisionResult, invalid_argument};
 use rivet_core::{Generator, Tensor};
 use std::sync::Arc;
 
-pub type TargetCallback = dyn Fn(&str, &Tensor, u64) -> RivetResult<Tensor> + Send + Sync;
+pub type TargetCallback = dyn Fn(&str, &Tensor, u64) -> VisionResult<Tensor> + Send + Sync;
 
 #[derive(Clone)]
 pub struct CallbackConfig {
@@ -11,18 +11,18 @@ pub struct CallbackConfig {
 }
 
 impl CallbackConfig {
-    pub fn validate(&self) -> RivetResult<()> {
+    pub fn validate(&self) -> VisionResult<()> {
         if !(0.0..=1.0).contains(&self.probability) {
             return Err(invalid_argument("Lambda probability must be in [0, 1]"));
         }
         Ok(())
     }
 
-    pub(crate) fn sample(&self, rng: &mut Generator) -> RivetResult<Option<u64>> {
+    pub(crate) fn sample(&self, rng: &mut Generator) -> VisionResult<Option<u64>> {
         Ok(rng.gen_bool(self.probability)?.then(|| rng.next_u64()))
     }
 
-    pub(crate) fn apply(&self, name: &str, input: &Tensor, seed: u64) -> RivetResult<Tensor> {
+    pub(crate) fn apply(&self, name: &str, input: &Tensor, seed: u64) -> VisionResult<Tensor> {
         let output = (self.callback)(name, input, seed)?;
         if output.dims() != input.dims()
             || output.dtype() != input.dtype()

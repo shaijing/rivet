@@ -4,13 +4,13 @@ use crate::cache::{
     CachePolicy, DecodedImageMemoryDataset, DenseImageMemoryDataset, PackedImageMemoryDataset,
     materialize_decoded_to_memory,
 };
-use crate::errors::{RivetResult, VisionResult, invalid_argument};
+use crate::errors::{VisionResult, invalid_argument};
 use crate::pipeline::op::PipelineImageState;
 use crate::sample::image::ImageAxisOrder;
 use crate::sample::image::{DecodedSample, EncodedImageSample, ImageBatch, ImageSample};
 use rivet_core::DType;
+use rivet_data::dataset::cache::materialize_to_memory;
 use rivet_data::dataset::{Dataset, Source, SourceCapabilities};
-use rivet_exec::cache::materialize_to_memory;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -173,7 +173,7 @@ impl ImageSource {
         capabilities
     }
 
-    pub fn get_batch(&self, indices: &[usize]) -> Option<RivetResult<ImageBatch>> {
+    pub fn get_batch(&self, indices: &[usize]) -> Option<VisionResult<ImageBatch>> {
         match self {
             Self::DenseDecoded(_, dataset) => Some(dataset.get_batch(indices)),
             Self::PackedDecoded(_, dataset) if dataset.is_fixed_shape() => {
@@ -188,7 +188,7 @@ impl ImageSource {
     ///
     /// Decoded caching is only valid for encoded sources. Re-caching an
     /// already decoded source is a cheap clone of the source handle.
-    pub fn cache(&self, policy: CachePolicy) -> RivetResult<Self> {
+    pub fn cache(&self, policy: CachePolicy) -> VisionResult<Self> {
         match policy {
             CachePolicy::None => Ok(self.clone()),
             CachePolicy::Encoded { chunk_size } => match self {
@@ -238,15 +238,15 @@ impl ImageSource {
     }
 
     /// Cache this source using the public vision cache configuration.
-    pub fn cache_config(&self, config: crate::cache::CacheConfig) -> RivetResult<Self> {
+    pub fn cache_config(&self, config: crate::cache::CacheConfig) -> VisionResult<Self> {
         self.cache(config.policy())
     }
 
-    pub fn cache_encoded(&self, chunk_size: usize) -> RivetResult<Self> {
+    pub fn cache_encoded(&self, chunk_size: usize) -> VisionResult<Self> {
         self.cache(CachePolicy::Encoded { chunk_size })
     }
 
-    pub fn cache_decoded(&self, chunk_size: usize, max_bytes: Option<usize>) -> RivetResult<Self> {
+    pub fn cache_decoded(&self, chunk_size: usize, max_bytes: Option<usize>) -> VisionResult<Self> {
         self.cache(CachePolicy::Decoded {
             chunk_size,
             max_bytes,

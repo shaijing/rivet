@@ -1,4 +1,4 @@
-use crate::errors::{RivetResult, invalid_argument};
+use crate::errors::{VisionResult, invalid_argument};
 use rivet_core::{DType, Generator, Tensor};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,7 +27,7 @@ pub(in crate::transforms) fn tone_curve(
     input: &Tensor,
     scale: f64,
     rng: &mut Generator,
-) -> RivetResult<Tensor> {
+) -> VisionResult<Tensor> {
     if scale == 0.0 {
         return Ok(input.clone());
     }
@@ -108,7 +108,7 @@ pub(in crate::transforms) fn clahe(
     input: &Tensor,
     grid: (u32, u32),
     clip_limit: f64,
-) -> RivetResult<Tensor> {
+) -> VisionResult<Tensor> {
     let [height, width, channels] = *input.dims() else {
         return Err(invalid_argument("CLAHE expects a rank-3 HWC image"));
     };
@@ -180,7 +180,7 @@ pub(in crate::transforms) fn vignette(
     input: &Tensor,
     intensity: f64,
     center: (f64, f64),
-) -> RivetResult<Tensor> {
+) -> VisionResult<Tensor> {
     let [height, width, channels] = *input.dims() else {
         return Err(invalid_argument("Vignetting expects a rank-3 HWC image"));
     };
@@ -277,7 +277,7 @@ fn blackbody_rgb(kelvin: f64) -> [f64; 3] {
     ]
 }
 
-pub(in crate::transforms) fn planckian_jitter(input: &Tensor, kelvin: f64) -> RivetResult<Tensor> {
+pub(in crate::transforms) fn planckian_jitter(input: &Tensor, kelvin: f64) -> VisionResult<Tensor> {
     if !matches!(input.dims(), [h, w, 3] if *h > 0 && *w > 0)
         || !matches!(input.dtype(), DType::U8 | DType::F32)
     {
@@ -351,7 +351,7 @@ pub(in crate::transforms) fn illumination(
     mode: IlluminationMode,
     effect: IlluminationEffect,
     rng: &mut Generator,
-) -> RivetResult<Tensor> {
+) -> VisionResult<Tensor> {
     let amount = intensity.0 + rng.next_f64() * (intensity.1 - intensity.0);
     let signed = match effect {
         IlluminationEffect::Brighten => amount,
@@ -390,7 +390,7 @@ fn apply_light_field(
     name: &str,
     identity: bool,
     field: impl Fn(f64, f64) -> (f64, f64),
-) -> RivetResult<Tensor> {
+) -> VisionResult<Tensor> {
     let [height, width, channels] = *input.dims() else {
         return Err(invalid_argument(format!("{name} expects HWC input")));
     };
@@ -452,7 +452,7 @@ pub(in crate::transforms) fn apply_plasma(
     identity: bool,
     rng: &mut Generator,
     affine: impl Fn(f64) -> (f64, f64),
-) -> RivetResult<Tensor> {
+) -> VisionResult<Tensor> {
     if identity {
         return apply_light_field(input, name, true, |_, _| (1.0, 0.0));
     }
@@ -518,7 +518,7 @@ pub(in crate::transforms) fn random_shadow(
     input: &Tensor,
     config: &RandomShadowConfig,
     rng: &mut Generator,
-) -> RivetResult<Tensor> {
+) -> VisionResult<Tensor> {
     let (min, max) = config.num_shadows_range;
     let (low, high) = config.shadow_intensity_range;
     let count = rng.gen_range_usize(min as usize..max as usize + 1)?;

@@ -73,8 +73,8 @@ def labels(arrow_files: list[Path]) -> np.ndarray:
 
 
 @pytest.fixture(scope="module")
-def dataset(arrow_files: list[Path]) -> rivet.ArrowDataset:
-    return rivet.ArrowDataset(arrow_files, image_column=IMAGE_COLUMN)
+def dataset(arrow_files: list[Path]) -> rivet.vision.ArrowDataset:
+    return rivet.vision.ArrowDataset(arrow_files, image_column=IMAGE_COLUMN)
 
 
 def test_multiple_arrow_files(arrow_files: list[Path]) -> None:
@@ -83,7 +83,7 @@ def test_multiple_arrow_files(arrow_files: list[Path]) -> None:
 
 
 def test_row_indexing_matches_upstream_labels(
-    dataset: rivet.ArrowDataset,
+    dataset: rivet.vision.ArrowDataset,
     labels: np.ndarray,
 ) -> None:
     assert len(dataset) == len(labels)
@@ -98,11 +98,11 @@ def test_row_indexing_matches_upstream_labels(
 
 def test_decoded_batch_spans_files(
     arrow_files: list[Path],
-    dataset: rivet.ArrowDataset,
+    dataset: rivet.vision.ArrowDataset,
     labels: np.ndarray,
 ) -> None:
     loader = (
-        rivet.scan_arrow(arrow_files, image_column=IMAGE_COLUMN)
+        rivet.vision.scan_arrow(arrow_files, image_column=IMAGE_COLUMN)
         .decode_image()
         .resize(224, 224)
         .batch(32)

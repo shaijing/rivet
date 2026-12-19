@@ -1,6 +1,6 @@
 //! Channel permutation and conversion to RGB.
 
-use crate::errors::{RivetResult, invalid_argument};
+use crate::errors::{VisionResult, invalid_argument};
 use crate::sample::image::ImageAxisOrder;
 use rivet_core::{DType, Tensor};
 
@@ -9,7 +9,7 @@ pub(in crate::transforms) fn permute(
     dims: &[usize],
     axis: ImageAxisOrder,
     order: &[usize],
-) -> RivetResult<Tensor> {
+) -> VisionResult<Tensor> {
     let (h, w) = match axis {
         ImageAxisOrder::Hwc => (dims[0], dims[1]),
         ImageAxisOrder::Chw => (dims[1], dims[2]),
@@ -79,7 +79,7 @@ pub(in crate::transforms) fn convert_rgb(
     height: usize,
     width: usize,
     channels: usize,
-) -> RivetResult<Tensor> {
+) -> VisionResult<Tensor> {
     if !(1..=4).contains(&channels) {
         return Err(invalid_argument("RGB requires 1, 2, 3, or 4 channels"));
     }

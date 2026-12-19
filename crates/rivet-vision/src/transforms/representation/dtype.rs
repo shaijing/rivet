@@ -1,4 +1,4 @@
-use crate::errors::{RivetResult, invalid_argument, invalid_shape};
+use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use crate::sample::image::{ImageAxisOrder, ImageSample};
 use crate::transforms::contiguous_values;
 use rivet_core::{DType, Tensor};
@@ -18,7 +18,7 @@ impl ConvertImageDtypeConfig {
         Self { dtype }
     }
 
-    pub fn validate(&self) -> RivetResult<()> {
+    pub fn validate(&self) -> VisionResult<()> {
         if matches!(self.dtype, DType::U8 | DType::F32) {
             Ok(())
         } else {
@@ -33,7 +33,7 @@ impl ConvertImageDtypeConfig {
         &self,
         sample: ImageSample,
         _axis_order: ImageAxisOrder,
-    ) -> RivetResult<ImageSample> {
+    ) -> VisionResult<ImageSample> {
         self.validate()?;
         let sample = sample.into_decoded()?;
         let output = self.convert_tensor(&sample.image)?;
@@ -49,7 +49,7 @@ impl ConvertImageDtypeConfig {
     /// Dtype conversion is intentionally a batch-stage operation: it is
     /// deterministic, has no per-sample policy, and can read the stacked
     /// storage once instead of allocating one converted tensor per sample.
-    pub fn apply_batch(&self, input: Tensor, _axis_order: ImageAxisOrder) -> RivetResult<Tensor> {
+    pub fn apply_batch(&self, input: Tensor, _axis_order: ImageAxisOrder) -> VisionResult<Tensor> {
         self.validate()?;
         if input.rank() != 4 {
             return Err(invalid_shape(format!(
@@ -66,13 +66,13 @@ impl ConvertImageDtypeConfig {
         &self,
         input: Tensor,
         _axis_order: ImageAxisOrder,
-    ) -> RivetResult<Tensor> {
+    ) -> VisionResult<Tensor> {
         debug_assert!(matches!(self.dtype, DType::U8 | DType::F32));
         debug_assert_eq!(input.rank(), 4);
         self.convert_tensor(&input)
     }
 
-    fn convert_tensor(&self, input: &Tensor) -> RivetResult<Tensor> {
+    fn convert_tensor(&self, input: &Tensor) -> VisionResult<Tensor> {
         if input.dtype() == self.dtype {
             return Ok(input.clone());
         }

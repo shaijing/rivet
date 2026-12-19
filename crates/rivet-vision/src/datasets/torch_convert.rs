@@ -1,7 +1,7 @@
 //! Write staged torchvision pixel arrays as losslessly encoded images.
 
 use super::image_bundle::{native_schema, validate_split_name, write_image_manifest};
-use crate::errors::{RivetResult, invalid_argument};
+use crate::errors::{VisionResult, invalid_argument};
 use arrow::array::{BinaryBuilder, Int32Builder};
 use arrow::error::ArrowError;
 use arrow::record_batch::RecordBatch;
@@ -21,7 +21,7 @@ pub fn convert_torch_bundle(
     splits: BTreeMap<String, TorchImageSplit>,
     classes: Option<&[String]>,
     format: PreparedFormat,
-) -> RivetResult<()> {
+) -> VisionResult<()> {
     let writer = PreparedWriter::new(format)?;
     let extension = format.extension();
     fs::create_dir(output).map_err(DataError::from)?;

@@ -1,5 +1,5 @@
 use super::annotations::{BoxFormat, StructuredSample, convert_boxes};
-use crate::errors::{RivetResult, invalid_argument, invalid_shape};
+use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageSample};
 use crate::transforms::spatial::remap::{SpatialRemap, remap_image};
 use crate::transforms::{
@@ -22,7 +22,7 @@ fn point(m: Matrix, x: f64, y: f64) -> [f32; 2] {
         ((m[1][0] * x + m[1][1] * y + m[1][2]) / d) as f32,
     ]
 }
-pub(super) fn inverse(m: Matrix) -> RivetResult<Matrix> {
+pub(super) fn inverse(m: Matrix) -> VisionResult<Matrix> {
     let [[a, b, c], [d, e, f], [g, h, i]] = m;
     let det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
     if !det.is_finite() || det.abs() < 1e-14 {
@@ -54,7 +54,7 @@ pub(super) fn targets(
     m: Matrix,
     k: Matrix,
     clamp: bool,
-) -> RivetResult<StructuredSample> {
+) -> VisionResult<StructuredSample> {
     if let Some(boxes) = s.xyxy()? {
         let values = boxes.to_vec::<f32>()?;
         let mut out = Vec::with_capacity(values.len());
@@ -95,7 +95,7 @@ pub(super) fn targets(
     if clamp { s.clamp_boxes() } else { Ok(s) }
 }
 /// Map instance masks using precomputed integer coordinates and typed writers.
-fn masks_map<F>(input: &Tensor, oh: usize, ow: usize, mapping: F) -> RivetResult<Tensor>
+fn masks_map<F>(input: &Tensor, oh: usize, ow: usize, mapping: F) -> VisionResult<Tensor>
 where
     F: FnMut(usize, usize) -> Option<(usize, usize)>,
 {
@@ -108,7 +108,7 @@ pub(super) fn masks_map_fill<F>(
     ow: usize,
     fill: i64,
     mut mapping: F,
-) -> RivetResult<Tensor>
+) -> VisionResult<Tensor>
 where
     F: FnMut(usize, usize) -> Option<(usize, usize)>,
 {
@@ -176,7 +176,7 @@ pub(super) fn crop_visible_instances(
     mut sample: StructuredSample,
     boxes: Option<&[f32]>,
     [x0, y0, x1, y1]: [usize; 4],
-) -> RivetResult<StructuredSample> {
+) -> VisionResult<StructuredSample> {
     if let Some(boxes) = boxes {
         let keep: Vec<_> = boxes
             .chunks_exact(4)
@@ -206,7 +206,7 @@ pub(super) fn crop(
     y: u32,
     w: u32,
     h: u32,
-) -> RivetResult<StructuredSample> {
+) -> VisionResult<StructuredSample> {
     if w == 0 || h == 0 {
         return Err(invalid_shape("crop dimensions must be positive"));
     }
@@ -222,7 +222,7 @@ pub(super) fn crop(
     let m = [[1., 0., -(x as f64)], [0., 1., -(y as f64)], [0., 0., 1.]];
     targets(s, m, m, true)
 }
-pub(super) fn pad(s: StructuredSample, p: &PadConfig) -> RivetResult<StructuredSample> {
+pub(super) fn pad(s: StructuredSample, p: &PadConfig) -> VisionResult<StructuredSample> {
     pad_with_mask_fill(s, p, 0)
 }
 
@@ -230,7 +230,7 @@ pub(super) fn pad_with_mask_fill(
     mut s: StructuredSample,
     p: &PadConfig,
     mask_fill: i64,
-) -> RivetResult<StructuredSample> {
+) -> VisionResult<StructuredSample> {
     if s.masks
         .as_ref()
         .is_some_and(|mask| mask.dtype() == rivet_core::DType::U8)
@@ -285,7 +285,7 @@ pub(super) fn resize(
     w: u32,
     h: u32,
     interpolation: InterpolationMode,
-) -> RivetResult<StructuredSample> {
+) -> VisionResult<StructuredSample> {
     let (ih, iw) = s.size()?;
     let mut input = image(&s);
     if s.axis_order == ImageAxisOrder::Chw {
@@ -308,7 +308,7 @@ pub(super) fn resize(
     ];
     targets(s, m, m, false)
 }
-pub(super) fn flip(mut s: StructuredSample, horizontal: bool) -> RivetResult<StructuredSample> {
+pub(super) fn flip(mut s: StructuredSample, horizontal: bool) -> VisionResult<StructuredSample> {
     let (h, w) = s.size()?;
     let cfg = if horizontal {
         FlipConfig::horizontal()
@@ -354,7 +354,7 @@ pub(super) fn warp_targets(
     mut s: StructuredSample,
     m_inv: Matrix,
     projective: bool,
-) -> RivetResult<StructuredSample> {
+) -> VisionResult<StructuredSample> {
     let (h, w) = s.size()?;
     if let Some(mask) = &s.masks {
         let md = mask.dims();
@@ -436,7 +436,7 @@ pub(super) fn affine_inverse(c: &AffineConfig, w: usize, h: usize) -> Matrix {
         m[2] * (-cx - c.translate[0]) + m[3] * (-cy - c.translate[1]) + cy,
     ])
 }
-pub(super) fn validate_occlusion_fill(s: &StructuredSample, fill: Option<i64>) -> RivetResult<()> {
+pub(super) fn validate_occlusion_fill(s: &StructuredSample, fill: Option<i64>) -> VisionResult<()> {
     if fill.is_some_and(|v| u8::try_from(v).is_err())
         && s.masks
             .as_ref()
@@ -455,7 +455,7 @@ pub(super) fn apply_occlusion(
     w: usize,
     fill: Option<i64>,
     covered: impl Fn(usize, usize) -> bool,
-) -> RivetResult<StructuredSample> {
+) -> VisionResult<StructuredSample> {
     apply_occlusion_with_visibility(s, h, w, fill, 0.0, covered)
 }
 
@@ -466,7 +466,7 @@ pub(super) fn apply_occlusion_with_visibility(
     fill: Option<i64>,
     min_visibility: f64,
     covered: impl Fn(usize, usize) -> bool,
-) -> RivetResult<StructuredSample> {
+) -> VisionResult<StructuredSample> {
     validate_occlusion_fill(&s, fill)?;
     if let (Some(mask), Some(fill)) = (&s.masks, fill) {
         s.masks = Some(masks_map_fill(mask, h, w, fill, |y, x| {
@@ -504,7 +504,7 @@ pub(super) fn apply_occlusion_with_visibility(
     Ok(s)
 }
 
-pub(super) fn transpose(mut s: StructuredSample) -> RivetResult<StructuredSample> {
+pub(super) fn transpose(mut s: StructuredSample) -> VisionResult<StructuredSample> {
     let order = match s.axis_order {
         ImageAxisOrder::Hwc => [1, 0, 2],
         ImageAxisOrder::Chw => [0, 2, 1],
@@ -521,7 +521,7 @@ pub(super) fn transpose(mut s: StructuredSample) -> RivetResult<StructuredSample
     targets(s, swap, swap, false)
 }
 
-pub(super) fn rotate_quarters(s: StructuredSample, turns: usize) -> RivetResult<StructuredSample> {
+pub(super) fn rotate_quarters(s: StructuredSample, turns: usize) -> VisionResult<StructuredSample> {
     match turns {
         0 => Ok(s),
         1 => flip(transpose(s)?, false),
@@ -536,7 +536,7 @@ pub(super) fn remap_structured(
     interpolation: InterpolationMode,
     fill: u8,
     fill_mask: i64,
-) -> RivetResult<StructuredSample> {
+) -> VisionResult<StructuredSample> {
     let (h, w) = sample.size()?;
     if sample.image.dtype() != rivet_core::DType::U8 {
         return Err(invalid_argument(
@@ -569,7 +569,7 @@ pub(super) fn remap_targets(
     fill_mask: i64,
     tensor_nearest: bool,
     source: impl Fn(usize, usize) -> [f64; 2],
-) -> RivetResult<StructuredSample> {
+) -> VisionResult<StructuredSample> {
     let (h, w) = sample.size()?;
     if let Some(mask) = &sample.masks {
         sample.masks = Some(masks_map_fill(mask, h, w, fill_mask, |y, x| {

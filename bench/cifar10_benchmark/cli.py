@@ -12,7 +12,7 @@ from .torch_backend import bench_torch
 
 
 def sweep_rivet(
-    dataset: rivet.Dataset,
+    dataset: rivet.vision.Dataset,
     batch: int,
     epochs: int,
     resize: int,

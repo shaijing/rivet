@@ -1,5 +1,5 @@
 use super::StructuredSample;
-use crate::errors::{RivetResult, invalid_argument};
+use crate::errors::{VisionResult, invalid_argument};
 use rivet_core::Generator;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -14,7 +14,7 @@ pub struct ConstrainedCoarseDropoutConfig {
 }
 
 impl ConstrainedCoarseDropoutConfig {
-    pub fn validate(&self) -> RivetResult<()> {
+    pub fn validate(&self) -> VisionResult<()> {
         let (lo, hi) = self.num_holes_range;
         if lo > hi
             || hi > 1024
@@ -36,7 +36,7 @@ impl StructuredSample {
         mut self,
         config: &ConstrainedCoarseDropoutConfig,
         rng: &mut Generator,
-    ) -> RivetResult<Self> {
+    ) -> VisionResult<Self> {
         config.validate()?;
         let (height, width) = self.size()?;
         let (lo, hi) = config.num_holes_range;

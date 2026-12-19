@@ -1,9 +1,6 @@
 use super::{VolumeBorder, VolumeInterpolation, VolumeSample, warp};
-use crate::{
-    Generator,
-    errors::{RivetResult, invalid_argument},
-};
-use rivet_core::Tensor;
+use crate::errors::{VisionResult, invalid_argument};
+use rivet_core::{Generator, Tensor};
 
 #[derive(Clone, Debug)]
 pub struct ElasticTransform3DConfig {
@@ -69,7 +66,7 @@ impl VolumeSample {
         mut self,
         config: &ElasticTransform3DConfig,
         rng: &mut Generator,
-    ) -> RivetResult<Self> {
+    ) -> VisionResult<Self> {
         self.validate()?;
         warp::validate_fill(&self, &config.fill, config.fill_mask, config.border)?;
         let [lo, hi] = config.displacement_range;

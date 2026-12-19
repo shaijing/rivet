@@ -1,4 +1,4 @@
-use crate::errors::{RivetResult, invalid_shape};
+use crate::errors::{VisionResult, invalid_shape};
 use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageSample};
 use rivet_core::Tensor;
 
@@ -16,7 +16,7 @@ impl LayoutConfig {
         &self,
         sample: ImageSample,
         input_layout: ImageAxisOrder,
-    ) -> RivetResult<ImageSample> {
+    ) -> VisionResult<ImageSample> {
         let sample = sample.into_decoded()?;
         if input_layout == self.axis_order {
             return Ok(ImageSample::Decoded(sample));
@@ -40,7 +40,7 @@ impl LayoutConfig {
         }))
     }
 
-    pub fn apply_batch(&self, input: Tensor, input_layout: ImageAxisOrder) -> RivetResult<Tensor> {
+    pub fn apply_batch(&self, input: Tensor, input_layout: ImageAxisOrder) -> VisionResult<Tensor> {
         if input_layout == self.axis_order {
             return Ok(input);
         }
@@ -64,7 +64,7 @@ impl LayoutConfig {
         &self,
         input: Tensor,
         input_layout: ImageAxisOrder,
-    ) -> RivetResult<Tensor> {
+    ) -> VisionResult<Tensor> {
         if input_layout == self.axis_order {
             return Ok(input);
         }

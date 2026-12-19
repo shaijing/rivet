@@ -1,5 +1,6 @@
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
-use rivet_core::{DType, Device, Tensor};
+use rivet_core::{DType, Device, Generator, Tensor};
+use rivet_data::{OpKey, RandomContext, SampleKey};
 use rivet_vision::api::*;
 use std::{hint::black_box, time::Duration};
 

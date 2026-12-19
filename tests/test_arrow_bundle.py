@@ -58,9 +58,9 @@ def test_load_dataset_discovers_and_selects_splits(tmp_path: Path) -> None:
             }
         )
     )
-    dataset = rivet.load_dataset(tmp_path)
+    dataset = rivet.vision.load_dataset(tmp_path)
 
-    assert isinstance(dataset, rivet.DatasetDict)
+    assert isinstance(dataset, rivet.vision.DatasetDict)
     assert dataset.keys() == ["test", "train"]
     assert len(dataset) == 2
     assert "train" in dataset
@@ -68,12 +68,12 @@ def test_load_dataset_discovers_and_selects_splits(tmp_path: Path) -> None:
     assert dataset["train"].get_encoded(1)["label"] == 1
     cached_train = dataset["train"].cache("encoded", chunk_size=1)
     assert [cached_train.get_encoded(index)["label"] for index in [1, 0]] == [1, 0]
-    assert isinstance(rivet.load_dataset(tmp_path, split="test"), rivet.Dataset)
+    assert isinstance(rivet.vision.load_dataset(tmp_path, split="test"), rivet.vision.Dataset)
 
     with pytest.raises(KeyError, match="available splits: test, train"):
         dataset["dev"]
     with pytest.raises(KeyError, match="available splits: test, train"):
-        rivet.load_dataset(tmp_path, split="dev")
+        rivet.vision.load_dataset(tmp_path, split="dev")
 
 
 def test_manifest_is_authoritative_and_physical_paths_stay_single(
@@ -93,17 +93,17 @@ def test_manifest_is_authoritative_and_physical_paths_stay_single(
         )
     )
 
-    dataset = rivet.load_dataset(tmp_path)
+    dataset = rivet.vision.load_dataset(tmp_path)
     assert dataset.keys() == ["train"]
     physical_path = tmp_path / "payload.arrow"
     assert dataset["train"].path == physical_path
-    assert rivet.load_dataset(tmp_path, split="train").path == physical_path
-    physical = rivet.load_dataset(physical_path)
+    assert rivet.vision.load_dataset(tmp_path, split="train").path == physical_path
+    physical = rivet.vision.load_dataset(physical_path)
     assert physical.path == physical_path
     assert len(physical) == 2
 
     with pytest.raises(ValueError, match="single Arrow IPC"):
-        rivet.load_dataset(tmp_path / "payload.arrow", split="train")
+        rivet.vision.load_dataset(tmp_path / "payload.arrow", split="train")
 
 
 def test_v2_manifest_binds_semantic_features_to_arrow_columns(tmp_path: Path) -> None:
@@ -138,7 +138,7 @@ def test_v2_manifest_binds_semantic_features_to_arrow_columns(tmp_path: Path) ->
         )
     )
 
-    dataset = rivet.load_dataset(
+    dataset = rivet.vision.load_dataset(
         tmp_path, image_column="ignored", label_column="ignored"
     )
     assert dataset.keys() == ["train"]
@@ -165,7 +165,7 @@ def test_v2_manifest_rejects_missing_semantic_binding(tmp_path: Path) -> None:
     )
 
     with pytest.raises(ValueError, match="class_label"):
-        rivet.load_dataset(tmp_path)
+        rivet.vision.load_dataset(tmp_path)
 
 
 def test_v2_manifest_validates_class_label_dtype(tmp_path: Path) -> None:
@@ -193,7 +193,7 @@ def test_v2_manifest_validates_class_label_dtype(tmp_path: Path) -> None:
     )
 
     with pytest.raises(ValueError, match="expects int64"):
-        rivet.load_dataset(tmp_path)
+        rivet.vision.load_dataset(tmp_path)
 
 
 def test_encoded_cache_is_explicit_and_keeps_original_lazy_dataset(
@@ -201,7 +201,7 @@ def test_encoded_cache_is_explicit_and_keeps_original_lazy_dataset(
 ) -> None:
     _write_split(tmp_path / "train.arrow", [0, 1, 2], image=PNG_1X1)
 
-    lazy = rivet.load_dataset(tmp_path / "train.arrow")
+    lazy = rivet.vision.load_dataset(tmp_path / "train.arrow")
     cached = lazy.cache("encoded", chunk_size=1)
 
     assert cached is not lazy
@@ -238,10 +238,10 @@ def test_decoded_cache_skips_decode_and_preserves_random_pipeline(
 ) -> None:
     _write_split(tmp_path / "train.arrow", [0], image=_png_2x1())
 
-    lazy = rivet.load_dataset(tmp_path / "train.arrow")
+    lazy = rivet.vision.load_dataset(tmp_path / "train.arrow")
     decoded = lazy.cache("decoded")
 
-    def run(dataset: rivet.Dataset, seed: int, decode: bool) -> bytes:
+    def run(dataset: rivet.vision.Dataset, seed: int, decode: bool) -> bytes:
         pipeline = dataset.pipeline()
         if decode:
             pipeline = pipeline.decode_image()

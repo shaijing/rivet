@@ -39,7 +39,7 @@ object types, argument order, memory strides, or support for every dtype.
 | BOX / HAMMING resize | `resize(..., interpolation="box" / "hamming")` | The same signed fixed-point resampler, with Pillow filter definitions |
 
 Native methods are available on both `TransformSequence` and `ImagePipeline`,
-and through Python `rivet.Transform` / `rivet.Pipeline`. Typed configs are
+and through Python `rivet.vision.Transform` / `rivet.vision.Pipeline`. Typed configs are
 exported from `rivet_vision::transforms` and `rivet_vision::api`.
 
 Random wrappers lower to existing Rust composition nodes. Policy algorithms
@@ -54,7 +54,7 @@ resolved parameters need the new saturation/order fields; prefer constructors.
 
 | Family | Existing support |
 | --- | --- |
-| Composition | Compose/TransformSequence, RandomApply, RandomChoice, RandomOrder |
+| Composition | TransformSequence, RandomApply, RandomChoice, RandomOrder |
 | Spatial | Resize, Crop, CenterCrop, Pad (constant/edge/reflect/symmetric), horizontal/vertical flip, RandomCrop, RandomResizedCrop, RandomHorizontalFlip |
 | Geometry | Fixed/arbitrary rotate, RandomAffine, Perspective, RandomPerspective, ElasticTransform |
 | Color | Brightness, Contrast, Hue, Grayscale, RandomGrayscale, Sharpness, Invert, Posterize, Solarize, Autocontrast, Equalize |
@@ -149,7 +149,7 @@ Crops after an explicit batch barrier are also rejected.
 
 ## Existing API parameter completion
 
-These additions are available on both `rivet.Transform` and `rivet.Pipeline`.
+These additions are available on both `rivet.vision.Transform` and `rivet.vision.Pipeline`.
 They extend existing operators; the v2-only image and data-model gaps above
 remain separate work.
 
@@ -231,7 +231,7 @@ Example native pipeline:
 import rivet
 
 train = (
-    rivet.scan_image_folder("train")
+    rivet.vision.scan_image_folder("train")
     .decode_image()
     .random_resized_crop(224, 224)
     .random_vertical_flip(0.1)

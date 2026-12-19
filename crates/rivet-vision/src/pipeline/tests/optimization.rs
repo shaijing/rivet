@@ -74,11 +74,6 @@ fn canonicalization_options_preserve_executed_slices_layouts_and_labels() {
             .flat_map(|batch| batch.labels.to_vec::<i64>().unwrap())
             .collect::<Vec<_>>();
         assert_eq!(labels, [5, 6, 7, 8, 9]);
-        let explain = builder
-            .optimization_explain(ImageOptimizationOptions::default())
-            .unwrap();
-        assert!(explain.contains("Declared logical graph:"));
-        assert!(explain.contains("Optimized logical graph:"));
     }
 }
 
@@ -92,10 +87,6 @@ fn default_float_precision_matches_unoptimized_conversion_bit_for_bit() {
         let strict = drain(original.clone().compile().unwrap());
         let reference = drain(original.clone().compile_unoptimized_for_test(0).unwrap());
         same_f32(&strict, &reference);
-        let strict_explain = original
-            .optimization_explain(ImageOptimizationOptions::default())
-            .unwrap();
-        assert!(!strict_explain.contains("rewrite.dtype-late-promotion"));
         let options = ImageOptimizationOptions {
             allow_float_reassociation: true,
             ..Default::default()
@@ -122,81 +113,6 @@ fn default_float_precision_matches_unoptimized_conversion_bit_for_bit() {
             changed_bits,
             "fixture must exercise float rounding differences"
         );
-        assert!(
-            original
-                .optimization_explain(options)
-                .unwrap()
-                .contains("rewrite.dtype-late-promotion")
-        );
-    }
-}
-
-#[test]
-fn snapshots_and_incremental_properties_do_not_change_optimized_graph() {
-    for workers in [0, 3] {
-        let builder = pipeline(workers)
-            .horizontal_flip()
-            .crop(1, 1, 3, 2)
-            .take(8)
-            .shuffle(91)
-            .skip(2)
-            .normalize(vec![0.5; 3], vec![0.5; 3])
-            .hwc_to_chw()
-            .batch(3, false);
-        let mut normal = builder.to_graph();
-        let mut traced = normal.clone();
-        let (normal_context, normal_placement) =
-            crate::pipeline::planning::optimizer::optimize_vision_plan_with_options(
-                &mut normal,
-                workers,
-                ImageOptimizationOptions::default(),
-            )
-            .unwrap();
-        let (traced_context, traced_placement) =
-            crate::pipeline::planning::optimizer::optimize_vision_plan_with_options(
-                &mut traced,
-                workers,
-                ImageOptimizationOptions {
-                    record_snapshots: true,
-                    ..Default::default()
-                },
-            )
-            .unwrap();
-        assert_eq!(normal.explain().unwrap(), traced.explain().unwrap());
-        assert!(normal_placement.is_valid_for(&normal));
-        assert!(traced_placement.is_valid_for(&traced));
-        assert_eq!(normal_placement.candidates, traced_placement.candidates);
-        assert_eq!(
-            normal_placement.transfer_boundaries,
-            traced_placement.transfer_boundaries
-        );
-        assert!(normal_context.snapshots.is_empty());
-        assert!(!traced_context.snapshots.is_empty());
-        assert_eq!(
-            normal_context
-                .diagnostics
-                .iter()
-                .filter(|d| d.code == "placement.explain")
-                .count(),
-            1
-        );
-        let full = normal
-            .infer_properties(
-                &crate::pipeline::planning::inference::VisionPropertyInference::new(workers),
-            )
-            .unwrap();
-        for (id, properties) in normal_context.annotations().iter() {
-            assert_eq!(Some(properties), full.get(id));
-        }
-        let (direct, _) = crate::pipeline::planning::optimizer::optimize_vision_plan_with_options(
-            &mut traced,
-            workers,
-            ImageOptimizationOptions::default(),
-        )
-        .unwrap();
-        for (id, properties) in normal_context.annotations().iter() {
-            assert_eq!(Some(properties), direct.annotations().get(id));
-        }
     }
 }
 
@@ -213,12 +129,6 @@ fn identity_dtype_is_not_needed_as_a_worker_scheduling_barrier() {
         let reference = drain(builder.clone().compile_unoptimized_for_test(0).unwrap());
         same_f32(&optimized, &reference);
         assert_eq!(optimized[0].images.dims(), [4, 3, 2, 3]);
-        assert!(
-            builder
-                .optimization_explain(ImageOptimizationOptions::default())
-                .unwrap()
-                .contains("rewrite.identity-dtype")
-        );
     }
 }
 
@@ -237,7 +147,10 @@ fn optimizing_twice_keeps_structure_and_values_stable() {
         Default::default(),
     )
     .unwrap();
-    let structure = plan.explain().unwrap();
+    let structure = plan
+        .nodes()
+        .map(|(id, node)| (id, node.kind(), node.inputs().iter().collect::<Vec<_>>()))
+        .collect::<Vec<_>>();
     let revision = plan.revision();
     let first = plan.clone();
     crate::pipeline::planning::optimizer::optimize_vision_plan_with_options(
@@ -246,7 +159,12 @@ fn optimizing_twice_keeps_structure_and_values_stable() {
         Default::default(),
     )
     .unwrap();
-    assert_eq!(structure, plan.explain().unwrap());
+    assert_eq!(
+        structure,
+        plan.nodes()
+            .map(|(id, node)| (id, node.kind(), node.inputs().iter().collect::<Vec<_>>()))
+            .collect::<Vec<_>>()
+    );
     assert_eq!(revision, plan.revision());
     same_f32(
         &drain(ImagePipeline::compile_graph(first, 0).unwrap()),
@@ -308,4 +226,22 @@ fn dag_value_limit_is_independent_of_queue_weight_limit() {
     let legacy = pipeline(0).stage_queue_max_bytes(17);
     assert_eq!(legacy.runtime.dag_max_value_logical_bytes, None);
     assert_eq!(legacy.runtime.stage_queue_max_bytes, 17);
+}
+
+#[test]
+fn execution_respects_layout_options() {
+    let options = ImageOptimizationOptions {
+        canonicalize_layouts: false,
+        ..Default::default()
+    };
+    let pipeline = pipeline(0).hwc_to_chw().chw_to_hwc().batch(4, false);
+    let loader = pipeline.compile_with_options(options).unwrap();
+    let info = loader.schedule_info().unwrap();
+    assert_eq!(
+        info.nodes
+            .iter()
+            .filter(|s| s.operator.as_deref() == Some("Layout"))
+            .count(),
+        2
+    );
 }

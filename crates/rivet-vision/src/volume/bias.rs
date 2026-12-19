@@ -2,8 +2,9 @@ use super::{
     VolumeSample,
     resample::{AxisSample, axis_samples},
 };
-use crate::errors::{RivetResult, invalid_argument};
-use crate::{Generator, transforms::degradation::noise::normal_pair};
+use crate::errors::{VisionResult, invalid_argument};
+use crate::transforms::degradation::noise::normal_pair;
+use rivet_core::Generator;
 use rivet_core::{DType, Tensor};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -14,7 +15,7 @@ pub struct BiasFieldConfig {
 }
 
 impl BiasFieldConfig {
-    pub fn validate(self) -> RivetResult<()> {
+    pub fn validate(self) -> VisionResult<()> {
         let [std0, std1] = self.std_range;
         let [scale0, scale1] = self.scale_range;
         if !(0.0..=1.0).contains(&std0)
@@ -36,7 +37,7 @@ impl BiasFieldConfig {
         shape: [usize; 3],
         channels: usize,
         rng: &mut Generator,
-    ) -> RivetResult<Tensor> {
+    ) -> VisionResult<Tensor> {
         self.validate()?;
         if !matches!(input.dtype(), DType::U8 | DType::F32) || channels == 0 || shape.contains(&0) {
             return Err(invalid_argument(
@@ -119,7 +120,11 @@ impl BiasFieldConfig {
 }
 
 impl VolumeSample {
-    pub fn bias_field(mut self, config: BiasFieldConfig, rng: &mut Generator) -> RivetResult<Self> {
+    pub fn bias_field(
+        mut self,
+        config: BiasFieldConfig,
+        rng: &mut Generator,
+    ) -> VisionResult<Self> {
         self.validate()?;
         let channels = self.volume.dims().get(3).copied().unwrap_or(1);
         self.volume = config.apply(&self.volume, self.spatial_shape()?, channels, rng)?;

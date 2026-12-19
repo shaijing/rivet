@@ -10,10 +10,10 @@ mod donation;
 mod jit;
 
 pub use buffer::XlaBuffer;
-pub use cache::CacheInfo;
 pub use jit::{
     Jit, JitArg, JitCache, JitOptions, ParameterizedJit, StaticValue, jit, jit_with_options,
 };
+use rivet_core::backend::xla::cache::CacheInfo;
 pub use rivet_pjrt::{CpuPoolInfo, ffi};
 
 #[derive(Debug, thiserror::Error)]

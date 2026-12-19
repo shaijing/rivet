@@ -1,4 +1,4 @@
-use crate::errors::{RivetResult, invalid_argument, invalid_shape};
+use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use crate::sample::image::{ImageAxisOrder, ImageSample};
 use crate::transforms::with_rgb_pixels;
 use rivet_core::{DType, ExactOutput, Generator, Tensor};
@@ -21,7 +21,7 @@ impl CropConfig {
         }
     }
 
-    pub fn apply(&self, sample: ImageSample, layout: ImageAxisOrder) -> RivetResult<ImageSample> {
+    pub fn apply(&self, sample: ImageSample, layout: ImageAxisOrder) -> VisionResult<ImageSample> {
         let sample = sample.into_decoded()?;
         if sample.image.rank() != 3 {
             return Err(invalid_shape(format!(
@@ -85,7 +85,7 @@ impl CenterCropConfig {
         Self { width, height }
     }
 
-    pub fn apply(&self, sample: ImageSample, layout: ImageAxisOrder) -> RivetResult<ImageSample> {
+    pub fn apply(&self, sample: ImageSample, layout: ImageAxisOrder) -> VisionResult<ImageSample> {
         let sample = sample.into_decoded()?;
         if sample.image.rank() != 3 {
             return Err(invalid_shape(format!(
@@ -161,7 +161,7 @@ impl RandomCropConfig {
         self
     }
 
-    pub fn validate(&self) -> RivetResult<()> {
+    pub fn validate(&self) -> VisionResult<()> {
         if self.width == 0 || self.height == 0 {
             return Err(invalid_argument(
                 "random_crop width and height must be greater than 0",
@@ -186,7 +186,7 @@ impl RandomCropConfig {
         sample: ImageSample,
         rng: &mut Generator,
         layout: ImageAxisOrder,
-    ) -> RivetResult<ImageSample> {
+    ) -> VisionResult<ImageSample> {
         self.validate()?;
         let sample = sample.into_decoded()?;
         if layout != ImageAxisOrder::Hwc {
@@ -275,7 +275,7 @@ impl RandomCropConfig {
         &self,
         mut sample: crate::sample::image::DecodedSample,
         rng: &mut Generator,
-    ) -> RivetResult<ImageSample> {
+    ) -> VisionResult<ImageSample> {
         let label = sample.label.clone();
         let [left, top, right, bottom] = self.padding_sides.unwrap_or([self.padding; 4]);
         // torchvision applies the requested padding first. It then pads a
@@ -333,7 +333,7 @@ fn apply_crop_padding_stage(
     sides: [u32; 4],
     fill: &[f32],
     mode: crate::transforms::PaddingMode,
-) -> RivetResult<crate::sample::image::DecodedSample> {
+) -> VisionResult<crate::sample::image::DecodedSample> {
     if sides == [0; 4] {
         return Ok(sample);
     }

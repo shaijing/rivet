@@ -1,6 +1,6 @@
 //! Random parameter policies whose execution stays in the native kernels.
 use super::{ArbitraryRotateConfig, InterpolationMode};
-use crate::errors::{RivetResult, invalid_argument};
+use crate::errors::{VisionResult, invalid_argument};
 use crate::sample::image::{ImageAxisOrder, ImageSample};
 use rivet_core::Generator;
 
@@ -44,7 +44,7 @@ impl RandomRotationConfig {
         self.fill_channels = Some(fill);
         self
     }
-    pub fn validate(&self) -> RivetResult<()> {
+    pub fn validate(&self) -> VisionResult<()> {
         if self.degrees.iter().any(|v| !v.is_finite()) || self.degrees[0] > self.degrees[1] {
             return Err(invalid_argument(
                 "random rotation degrees must be a finite ordered range",
@@ -65,7 +65,7 @@ impl RandomRotationConfig {
         sample: ImageSample,
         rng: &mut Generator,
         axis: ImageAxisOrder,
-    ) -> RivetResult<ImageSample> {
+    ) -> VisionResult<ImageSample> {
         self.validate()?;
         let angle = self.degrees[0] + (self.degrees[1] - self.degrees[0]) * rng.next_f32();
         let mut config = ArbitraryRotateConfig::new(angle).with_options(

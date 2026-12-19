@@ -1,5 +1,6 @@
 pub mod arrow;
 pub mod bundle;
+pub mod cache;
 pub mod catalog;
 pub mod download;
 pub mod image_folder;
@@ -34,13 +35,3 @@ pub use publish::{
 };
 pub use selection::DataFiles;
 pub use source::{AccessPattern, Dataset, Source, SourceCapabilities};
-
-/// Transitional aliases for the pre-P9 dataset namespace.
-///
-/// Arrow-backed implementation types are canonical under [`arrow`]. Keep
-/// these aliases for one migration window so downstream crates can move
-/// without an abrupt break; new code should use `dataset::arrow::{...}`.
-#[deprecated(note = "use rivet_data::dataset::arrow::ArrowRow instead")]
-pub use arrow::ArrowRow;
-#[deprecated(note = "use rivet_data::dataset::arrow::MmapArrowTable instead")]
-pub use arrow::MmapArrowTable;

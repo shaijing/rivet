@@ -1,7 +1,7 @@
 use arrow_buffer::Buffer;
 use rivet_core::Tensor;
 
-use crate::errors::{RivetResult, invalid_argument};
+use crate::errors::{VisionResult, invalid_argument};
 
 /// Semantic image axis order. The tensor itself remains the source of truth
 /// for shape, dtype, strides, and storage.
@@ -53,7 +53,7 @@ pub struct ImageBatch {
 
 impl ImageBatch {
     /// Transfer both tensors once, after worker transforms and batching.
-    pub fn to_device(&self, device: &rivet_core::Device) -> RivetResult<Self> {
+    pub fn to_device(&self, device: &rivet_core::Device) -> VisionResult<Self> {
         Ok(Self {
             images: self.images.to_device(device)?,
             labels: self.labels.to_device(device)?,
@@ -69,7 +69,7 @@ pub enum ImageSample {
 }
 
 impl ImageSample {
-    pub fn into_decoded(self) -> RivetResult<DecodedSample> {
+    pub fn into_decoded(self) -> VisionResult<DecodedSample> {
         match self {
             Self::Decoded(sample) => Ok(sample),
             Self::Encoded(_) => Err(invalid_argument("image must be decoded before batching")),

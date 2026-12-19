@@ -1,10 +1,12 @@
 use super::*;
-use crate::physical::{
+use crate::runtime::schedule::{
     ExecutableGraph, ExecutionLane, ExecutionValue, Morsel, PhysicalNodeKind, PhysicalNodeSpec,
-    PhysicalOperator, PhysicalProfiler, ScheduleError,
+    PhysicalOperator, ScheduleError,
 };
-use crate::runtime::{BoundedStageQueue, RuntimeResult, StageQueueLimits};
+use crate::runtime::stage_queue::BoundedStageQueue;
+use crate::runtime::{RuntimeResult, StageQueueLimits};
 use rivet_core::{Device, Tensor};
+
 use std::sync::Arc;
 
 fn tensor_morsel(tensor: Tensor) -> Morsel {
@@ -77,31 +79,24 @@ fn views_charge_full_storage_once_and_logical_regions_separately() {
 #[test]
 fn diamond_fanout_does_not_double_count_shared_allocations() {
     let graph = diamond(false);
-    let profiler = PhysicalProfiler::enabled(graph.nodes().len());
+
     graph
         .execute_with_memory_limits(
             Morsel::new(0, vec![]),
-            &profiler,
             GraphMemoryLimits {
                 max_value_logical_bytes: 8,
                 max_observed_live_backing_bytes: Some(8),
             },
         )
         .unwrap();
-    let profile = profiler.memory_snapshot().unwrap();
-    assert_eq!(profile.peak_known_backing_bytes_per_invocation, 8);
-    assert_eq!(profile.incomplete_observations, 0);
-    assert!(profile.has_complete_boundary_observations());
-    assert!(profile.boundary_observations > 0);
 }
 #[test]
 fn multiple_live_outputs_exceed_observed_limit_even_when_each_value_fits() {
     let graph = diamond(true);
-    let profiler = PhysicalProfiler::enabled(graph.nodes().len());
+
     let error = graph
         .execute_with_memory_limits(
             Morsel::new(0, vec![]),
-            &profiler,
             GraphMemoryLimits {
                 max_value_logical_bytes: 8,
                 max_observed_live_backing_bytes: Some(16),
@@ -118,17 +113,19 @@ fn multiple_live_outputs_exceed_observed_limit_even_when_each_value_fits() {
             ..
         }
     ));
-    let profile = profiler.memory_snapshot().unwrap();
-    assert_eq!(profile.value_logical_limit_failures, 0);
-    assert_eq!(profile.observed_live_limit_failures, 1);
-    assert_eq!(profile.peak_known_backing_bytes_per_invocation, 24);
 }
 #[test]
-fn single_value_failures_have_a_separate_error_and_profiler_counter() {
+fn single_value_failures_have_a_separate_error() {
     let graph = diamond(false);
-    let profiler = PhysicalProfiler::enabled(graph.nodes().len());
+
     let error = graph
-        .execute_with_limit(Morsel::new(0, vec![]), &profiler, 7)
+        .execute_with_memory_limits(
+            Morsel::new(0, vec![]),
+            GraphMemoryLimits {
+                max_value_logical_bytes: 7,
+                ..Default::default()
+            },
+        )
         .unwrap_err();
     assert!(matches!(
         error,
@@ -139,9 +136,6 @@ fn single_value_failures_have_a_separate_error_and_profiler_counter() {
         }
     ));
     assert!(error.to_string().contains("single-value"));
-    let profile = profiler.memory_snapshot().unwrap();
-    assert_eq!(profile.value_logical_limit_failures, 1);
-    assert_eq!(profile.observed_live_limit_failures, 0);
 }
 #[test]
 fn opaque_and_legacy_byte_only_values_have_unknown_capacity() {
@@ -181,11 +175,10 @@ fn observed_limit_fails_closed_on_unknown_graph_values() {
     );
     graph.set_root(root).unwrap();
     let graph = graph.prepare().unwrap();
-    let profiler = PhysicalProfiler::enabled(1);
+
     let error = graph
         .execute_with_memory_limits(
             Morsel::new(0, vec![]),
-            &profiler,
             GraphMemoryLimits {
                 max_observed_live_backing_bytes: Some(100),
                 ..Default::default()
@@ -193,17 +186,6 @@ fn observed_limit_fails_closed_on_unknown_graph_values() {
         )
         .unwrap_err();
     assert!(error.to_string().contains("unknown backing capacity"));
-    assert_eq!(
-        profiler.memory_snapshot().unwrap().incomplete_observations,
-        1
-    );
-    assert_eq!(
-        profiler
-            .memory_snapshot()
-            .unwrap()
-            .observed_live_limit_failures,
-        1
-    );
 }
 #[test]
 fn queue_weight_is_released_at_dequeue_while_payload_is_still_alive() {
@@ -214,9 +196,8 @@ fn queue_weight_is_released_at_dequeue_while_payload_is_still_alive() {
     })
     .unwrap();
     queue.send(0, Arc::clone(&value), 16).unwrap();
-    let received = queue.recv().unwrap().0.unwrap();
-    assert_eq!(queue.snapshot().queued_bytes, 0);
-    assert_eq!(queue.snapshot().peak_bytes, 16);
+    let received = queue.recv().unwrap().unwrap();
+    assert_eq!(queue.queued_bytes(), 0);
     assert!(Arc::ptr_eq(&received.value, &value));
     assert!(
         queue
@@ -227,13 +208,8 @@ fn queue_weight_is_released_at_dequeue_while_payload_is_still_alive() {
     );
 }
 #[test]
-fn disabled_profiling_keeps_accounting_absent_and_default_limits_compatible() {
-    let profiler = PhysicalProfiler::default();
-    assert!(profiler.memory_snapshot().is_none());
-    diamond(true)
-        .execute(Morsel::new(0, vec![]), &profiler)
-        .unwrap();
-    assert!(profiler.snapshot().is_empty());
+fn default_limits_allow_diamond_execution() {
+    diamond(true).execute(Morsel::new(0, vec![])).unwrap();
 }
 #[test]
 fn empty_storage_and_accounting_overflow_are_explicit() {

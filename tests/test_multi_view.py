@@ -227,14 +227,12 @@ def test_loader_exhaustion_is_sticky_after_bad_crop(source):
         next(loader)
 
 
-def test_explain_is_lazy_and_records_crop(tmp_path):
+def test_crop_pipeline_construction_is_lazy(tmp_path):
     folder = tmp_path / "class"
     folder.mkdir()
     (folder / "bad.png").write_bytes(b"not an image")
-    explanation = (
-        rv.scan_image_folder(tmp_path).decode_image().ten_crop(9, 7).batch(2).explain()
-    )
-    assert "TenCrop" in explanation
+    pipeline = rv.scan_image_folder(tmp_path).decode_image().ten_crop(9, 7).batch(2)
+    assert isinstance(pipeline, rv.Pipeline)
 
 
 def test_source_selection_and_shuffle_preserve_view_groups(source):

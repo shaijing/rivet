@@ -9,8 +9,8 @@ import pytest
 import rivet
 
 
-def scan(arrow_file: Path) -> rivet.Pipeline:
-    return rivet.scan_arrow([arrow_file])
+def scan(arrow_file: Path) -> rivet.vision.Pipeline:
+    return rivet.vision.scan_arrow([arrow_file])
 
 
 def labels(batch: dict[str, Any]) -> list[int]:
@@ -157,7 +157,7 @@ def test_drop_last(arrow_file: Path) -> None:
 
 
 def test_take_larger_than_dataset(arrow_file: Path) -> None:
-    dataset = rivet.ArrowDataset([arrow_file])
+    dataset = rivet.vision.ArrowDataset([arrow_file])
     batch = next(
         scan(arrow_file).take(len(dataset) + 10).decode_image().batch(4).execute()
     )
@@ -166,7 +166,7 @@ def test_take_larger_than_dataset(arrow_file: Path) -> None:
 
 
 def test_skip_larger_than_dataset(arrow_file: Path) -> None:
-    dataset = rivet.ArrowDataset([arrow_file])
+    dataset = rivet.vision.ArrowDataset([arrow_file])
     loader = scan(arrow_file).skip(len(dataset) + 10).decode_image().batch(4).execute()
 
     with pytest.raises(StopIteration):

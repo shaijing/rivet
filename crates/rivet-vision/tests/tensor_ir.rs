@@ -75,8 +75,9 @@ fn batch_convenience_and_explicit_maps_use_the_same_sample_program() -> Result<(
 
 #[test]
 fn random_image_ir_matches_host_streams_and_pixels() -> rivet_vision::VisionResult<()> {
+    use rivet_data::{OpKey, RandomContext, SampleKey};
     use rivet_vision::{
-        DecodedSample, ImageSample, OpKey, RandomContext, SampleKey,
+        DecodedSample, ImageSample,
         pipeline::op::SampleContext,
         transforms::{RandomCropConfig, RandomHorizontalFlipConfig},
     };

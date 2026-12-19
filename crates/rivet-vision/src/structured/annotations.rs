@@ -1,4 +1,4 @@
-use crate::errors::{RivetResult, invalid_argument, invalid_shape};
+use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use crate::sample::image::ImageAxisOrder;
 use rivet_core::{DType, Device, Generator, Tensor};
 
@@ -41,7 +41,7 @@ pub struct StructuredSample {
     pub keypoints: Option<Tensor>,
 }
 impl StructuredSample {
-    pub fn size(&self) -> RivetResult<(usize, usize)> {
+    pub fn size(&self) -> VisionResult<(usize, usize)> {
         let d = self.image.dims();
         if d.len() != 3 {
             return Err(invalid_shape("structured image must have rank 3"));
@@ -51,7 +51,7 @@ impl StructuredSample {
             ImageAxisOrder::Chw => (d[1], d[2]),
         })
     }
-    pub fn validate(&self) -> RivetResult<()> {
+    pub fn validate(&self) -> VisionResult<()> {
         let (h, w) = self.size()?;
         let c = match self.axis_order {
             ImageAxisOrder::Hwc => self.image.dims()[2],
@@ -69,7 +69,7 @@ impl StructuredSample {
             ));
         }
         let mut instances = None;
-        let mut check = |tensor: &Tensor| -> RivetResult<()> {
+        let mut check = |tensor: &Tensor| -> VisionResult<()> {
             let n = tensor
                 .dims()
                 .first()
@@ -123,20 +123,20 @@ impl StructuredSample {
         }
         Ok(())
     }
-    pub fn xyxy(&self) -> RivetResult<Option<Tensor>> {
+    pub fn xyxy(&self) -> VisionResult<Option<Tensor>> {
         self.boxes
             .as_ref()
             .map(|b| convert_boxes(b, self.box_format, BoxFormat::Xyxy))
             .transpose()
     }
-    pub fn convert_boxes(mut self, format: BoxFormat) -> RivetResult<Self> {
+    pub fn convert_boxes(mut self, format: BoxFormat) -> VisionResult<Self> {
         if let Some(b) = &self.boxes {
             self.boxes = Some(convert_boxes(b, self.box_format, format)?);
         }
         self.box_format = format;
         Ok(self)
     }
-    pub fn clamp_boxes(mut self) -> RivetResult<Self> {
+    pub fn clamp_boxes(mut self) -> VisionResult<Self> {
         let (h, w) = self.size()?;
         if let Some(b) = self.xyxy()? {
             let values = b.to_vec::<f32>()?;
@@ -153,7 +153,7 @@ impl StructuredSample {
         Ok(self)
     }
     /// Clamp keypoints to valid pixel centers on the current image canvas.
-    pub fn clamp_keypoints(mut self) -> RivetResult<Self> {
+    pub fn clamp_keypoints(mut self) -> VisionResult<Self> {
         if let Some(points) = &self.keypoints {
             let (h, w) = self.size()?;
             if h == 0 || w == 0 {
@@ -172,7 +172,7 @@ impl StructuredSample {
     }
 
     /// Remove instances with any keypoint outside the current image canvas.
-    pub fn sanitize_keypoints(self) -> RivetResult<Self> {
+    pub fn sanitize_keypoints(self) -> VisionResult<Self> {
         let (h, w) = self.size()?;
         let points = self
             .keypoints
@@ -200,7 +200,7 @@ impl StructuredSample {
         self.retain_instances(&keep)
     }
 
-    pub fn sanitize(self, min_size: f32, min_area: f32) -> RivetResult<Self> {
+    pub fn sanitize(self, min_size: f32, min_area: f32) -> VisionResult<Self> {
         if !min_size.is_finite() || min_size < 1.0 || !min_area.is_finite() || min_area < 1.0 {
             return Err(invalid_argument(
                 "sanitize min_size and min_area must be finite and >=1",
@@ -230,7 +230,7 @@ impl StructuredSample {
         self.retain_instances(&keep)
     }
 
-    pub(super) fn retain_instances(mut self, keep: &[usize]) -> RivetResult<Self> {
+    pub(super) fn retain_instances(mut self, keep: &[usize]) -> VisionResult<Self> {
         self.boxes = self.boxes.map(|t| select_instances(&t, keep)).transpose()?;
         self.labels = self
             .labels
@@ -257,7 +257,7 @@ impl StructuredSample {
         self,
         cfg: &AtLeastOneBBoxRandomCropConfig,
         rng: &mut Generator,
-    ) -> RivetResult<Self> {
+    ) -> VisionResult<Self> {
         cfg.validate()?;
         let (height, width) = self.size()?;
         let (crop_width, crop_height) = (cfg.width as usize, cfg.height as usize);
@@ -323,7 +323,7 @@ impl StructuredSample {
         self,
         cfg: &RandomIoUCropConfig,
         rng: &mut Generator,
-    ) -> RivetResult<Self> {
+    ) -> VisionResult<Self> {
         cfg.validate()?;
         let (h, w) = self.size()?;
         let boxes = self
@@ -403,7 +403,7 @@ fn bbox_crop_origin(
     image: usize,
     erosion: f64,
     rng: &mut Generator,
-) -> RivetResult<usize> {
+) -> VisionResult<usize> {
     let span = crop as f64;
     let limit = (image - crop) as f64;
     // At zero erosion, contain the box when possible. For an oversized
@@ -437,7 +437,7 @@ pub struct AtLeastOneBBoxRandomCropConfig {
 }
 
 impl AtLeastOneBBoxRandomCropConfig {
-    pub fn validate(&self) -> RivetResult<()> {
+    pub fn validate(&self) -> VisionResult<()> {
         if self.width == 0 || self.height == 0 || !(0.0..=1.0).contains(&self.erosion_factor) {
             return Err(invalid_argument(
                 "invalid AtLeastOneBBoxRandomCrop configuration",
@@ -447,7 +447,11 @@ impl AtLeastOneBBoxRandomCropConfig {
     }
 }
 
-pub(super) fn convert_boxes(boxes: &Tensor, from: BoxFormat, to: BoxFormat) -> RivetResult<Tensor> {
+pub(super) fn convert_boxes(
+    boxes: &Tensor,
+    from: BoxFormat,
+    to: BoxFormat,
+) -> VisionResult<Tensor> {
     if from == to {
         return Ok(boxes.clone());
     }
@@ -477,7 +481,7 @@ pub(super) fn convert_boxes(boxes: &Tensor, from: BoxFormat, to: BoxFormat) -> R
     }
     Ok(Tensor::from_vec(out, boxes.dims(), &Device::Host)?)
 }
-fn select_instances(input: &Tensor, keep: &[usize]) -> RivetResult<Tensor> {
+fn select_instances(input: &Tensor, keep: &[usize]) -> VisionResult<Tensor> {
     let mut dims = input.dims().to_vec();
     dims[0] = keep.len();
     let item = input.dims()[1..].iter().product::<usize>();
@@ -550,7 +554,7 @@ impl Default for RandomIoUCropConfig {
     }
 }
 impl RandomIoUCropConfig {
-    pub fn validate(&self) -> RivetResult<()> {
+    pub fn validate(&self) -> VisionResult<()> {
         if !self.min_scale.is_finite()
             || !self.max_scale.is_finite()
             || self.min_scale <= 0.0

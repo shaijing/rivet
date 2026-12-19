@@ -64,14 +64,14 @@ def test_http_cache_and_offline(monkeypatch, tmp_path: Path, server) -> None:
     assert download_dataset(source) == path
     cache = tmp_path / "rivet" / "datasets"
     assert not cache.exists()
-    [listed] = rivet.list_datasets()
+    [listed] = rivet.vision.list_datasets()
     assert listed["path"] == path
     legacy_entry = cache / "http" / key
     legacy_entry.parent.mkdir(parents=True)
     path.parent.parent.rename(legacy_entry)
     with pytest.raises(FileNotFoundError):
         download_dataset(source, offline=True)
-    assert rivet.list_datasets() == []
+    assert rivet.vision.list_datasets() == []
     assert requests == ["/train.parquet?download=1"]
 
 
@@ -82,7 +82,7 @@ def test_http_download_respects_no_proxy(monkeypatch, tmp_path: Path, server) ->
     monkeypatch.setenv("NO_PROXY", "127.0.0.1")
     routes["/direct.txt"] = (200, {}, b"direct")
 
-    path = rivet.download_dataset(f"{endpoint}/direct.txt", cache_dir=tmp_path)
+    path = rivet.vision.download_dataset(f"{endpoint}/direct.txt", cache_dir=tmp_path)
 
     assert path.read_bytes() == b"direct"
     assert requests == ["/direct.txt"]
@@ -122,11 +122,11 @@ def test_http_verification_and_version_refresh(tmp_path: Path, server) -> None:
 
     with pytest.raises(OSError, match="SHA-256 mismatch"):
         download_dataset(source, sha256="0" * 64, **options)
-    assert rivet.list_datasets(tmp_path) == []
+    assert rivet.vision.list_datasets(tmp_path) == []
 
     first = download_dataset(source, sha256=digest, **options)
     first_prepared = download_dataset(source, format="arrow", **options)
-    [entry] = [entry for entry in rivet.list_datasets(tmp_path) if entry["kind"] == "download"]
+    [entry] = [entry for entry in rivet.vision.list_datasets(tmp_path) if entry["kind"] == "download"]
     assert entry["source"] == endpoint + "/version.jsonl"
     metadata = json.loads((first.parent.parent / "download.json").read_text())
     assert metadata["etag"] == '"first"'
@@ -165,14 +165,14 @@ def test_damaged_raw_and_prepared_cache(tmp_path: Path, server) -> None:
     raw.unlink()
     with pytest.raises(OSError, match="corrupt dataset cache entry"):
         download_dataset(source, offline=True, **options)
-    assert all(entry["path"] != raw for entry in rivet.list_datasets(tmp_path))
+    assert all(entry["path"] != raw for entry in rivet.vision.list_datasets(tmp_path))
     assert download_dataset(source, **options) == raw
 
     for name in ("train.arrow", "dataset.json"):
         (prepared / name).unlink()
         with pytest.raises(OSError, match="corrupt dataset cache entry"):
             download_dataset(source, format="arrow", offline=True, **options)
-        assert all(entry["path"] != prepared for entry in rivet.list_datasets(tmp_path))
+        assert all(entry["path"] != prepared for entry in rivet.vision.list_datasets(tmp_path))
         assert download_dataset(source, format="arrow", **options) == prepared
 
     (prepared / "train.arrow").write_bytes(b"truncated")
@@ -199,7 +199,7 @@ def test_http_short_body_leaves_no_completed_cache_entry(tmp_path: Path, server)
     routes["/short.txt"] = (200, {"Content-Length": "128"}, b"short")
     with pytest.raises(OSError):
         download_dataset(endpoint + "/short.txt", cache_dir=tmp_path)
-    assert rivet.list_datasets(tmp_path) == []
+    assert rivet.vision.list_datasets(tmp_path) == []
     assert not list((tmp_path / "downloads" / "http").iterdir())
 
 
@@ -284,7 +284,7 @@ def test_http_resumes_across_processes(tmp_path, server) -> None:
     command = [
         sys.executable, "-c",
         (
-            "import rivet, sys; print(rivet.download_dataset(sys.argv[1],"
+            "import rivet, sys; print(rivet.vision.download_dataset(sys.argv[1],"
             " cache_dir=sys.argv[2], sha256=sys.argv[3]))"
         ),
         source, str(tmp_path), hashlib.sha256(payload).hexdigest(),
@@ -343,7 +343,7 @@ def test_two_processes_share_download_and_preparation(tmp_path: Path, server) ->
         sys.executable,
         "-c",
         (
-            "import rivet, sys; print(rivet.download_dataset(sys.argv[1],"
+            "import rivet, sys; print(rivet.vision.download_dataset(sys.argv[1],"
             " cache_dir=sys.argv[2], format='arrow'))"
         ),
         endpoint + "/rows.jsonl",
@@ -358,7 +358,7 @@ def test_two_processes_share_download_and_preparation(tmp_path: Path, server) ->
     assert first_path == second_path
     assert Path(first_path.strip(), "train.arrow").is_file()
     assert requests == ["/rows.jsonl"]
-    assert len([entry for entry in rivet.list_datasets(tmp_path) if entry["kind"] == "derived"]) == 1
+    assert len([entry for entry in rivet.vision.list_datasets(tmp_path) if entry["kind"] == "derived"]) == 1
 
 
 def test_http_failure_and_unsafe_archive_are_not_cached(tmp_path: Path, server) -> None:
@@ -521,7 +521,7 @@ def test_huggingface_refresh_keeps_old_commit(monkeypatch, tmp_path: Path, serve
     with pa.ipc.open_file(str(second / "train.arrow")) as reader:
         assert reader.read_all().to_pylist() == [{"id": 1}]
     assert {
-        entry["revision"] for entry in rivet.list_datasets(tmp_path) if entry["kind"] == "download"
+        entry["revision"] for entry in rivet.vision.list_datasets(tmp_path) if entry["kind"] == "download"
     } == {old, new}
     assert len(requests) == 6
 
@@ -582,7 +582,7 @@ def test_huggingface_rejects_lfs_body_with_wrong_digest(backend, monkeypatch, tm
     )
     with pytest.raises(OSError, match="SHA-256 mismatch"):
         download_dataset("hf:owner/digest", cache_dir=tmp_path)
-    assert rivet.list_datasets(tmp_path) == []
+    assert rivet.vision.list_datasets(tmp_path) == []
 
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="Git is unavailable")
@@ -648,9 +648,9 @@ def test_remote_arrow_archive_reads_canonical_manifest(
     routes[f"/arrow.{extension}"] = (200, {}, data.getvalue())
     source = f"{endpoint}/arrow.{extension}"
     cache = tmp_path / "cache"
-    dataset = rivet.load_dataset(source, split="train", cache_dir=cache)
+    dataset = rivet.vision.load_dataset(source, split="train", cache_dir=cache)
     assert dataset.get_encoded(0)["label"] == 7
-    assert rivet.load_dataset(source, cache_dir=cache, offline=True).keys() == ["train"]
+    assert rivet.vision.load_dataset(source, cache_dir=cache, offline=True).keys() == ["train"]
     if extension == "zip":
         prepared = download_dataset(source, format="arrow", cache_dir=cache, offline=True)
         assert pa.ipc.open_file(prepared / "train.arrow").read_all()["label"].to_pylist() == [7]
@@ -675,7 +675,7 @@ def test_remote_arrow_manifest_cannot_open_split_outside_cache(tmp_path: Path, s
     routes["/bundle.zip"] = (200, {}, content.getvalue())
 
     with pytest.raises(ValueError, match="leaves the cache"):
-        rivet.load_dataset(f"{endpoint}/bundle.zip", cache_dir=tmp_path / "cache")
+        rivet.vision.load_dataset(f"{endpoint}/bundle.zip", cache_dir=tmp_path / "cache")
 
 
 def test_download_parquet_as_arrow_and_reuse(
@@ -707,17 +707,17 @@ def test_download_parquet_as_arrow_and_reuse(
         / derived_key
     )
     assert pa.ipc.open_file(derived / "train.arrow").read_all().equals(table)
-    assert rivet.load_dataset(derived, split="train").get_encoded(0)["label"] == 7
+    assert rivet.vision.load_dataset(derived, split="train").get_encoded(0)["label"] == 7
     raw = download_dataset(source, offline=True)
     assert raw == tmp_path / "rivet" / "downloads" / "http" / raw_key / "data" / "train.parquet"
-    prepared = next(entry for entry in rivet.list_datasets() if entry["path"] == derived)
+    prepared = next(entry for entry in rivet.vision.list_datasets() if entry["path"] == derived)
     assert prepared["raw_path"] == raw
-    assert rivet.load_dataset(raw, split="train").get_encoded(0)["label"] == 7
+    assert rivet.vision.load_dataset(raw, split="train").get_encoded(0)["label"] == 7
     assert download_dataset(source, format="arrow", offline=True) == derived
     previous = derived.parents[1] / "derived" / derived.parent.name / derived.name
     previous.parent.mkdir(parents=True)
     derived.rename(previous)
-    assert all(entry["path"] != previous for entry in rivet.list_datasets())
+    assert all(entry["path"] != previous for entry in rivet.vision.list_datasets())
     assert download_dataset(source, format="arrow", offline=True) == derived
     assert requests == ["/train.parquet"]
 
@@ -813,7 +813,7 @@ def test_torchvision_download_preserves_native_root(
     with pytest.raises(ValueError, match="invalid or repeated"):
         download_dataset("torch:CIFAR10?download=false")
 
-    bundle = rivet.load_dataset("torch:CIFAR10", offline=True)
+    bundle = rivet.vision.load_dataset("torch:CIFAR10", offline=True)
     assert bundle.keys() == ["test", "train"]
     assert bundle["train"].get_encoded(0)["label"] == 0
     assert (
@@ -822,9 +822,9 @@ def test_torchvision_download_preserves_native_root(
     expected_parent = tmp_path / "rivet" / "datasets" / "cifar10"
     stream = download_dataset("torch:CIFAR10", format="arrow-ipc-stream", offline=True)
     assert stream.parent == expected_parent
-    assert rivet.load_dataset(stream, split="test").get_encoded(0)["label"] == 1
+    assert rivet.vision.load_dataset(stream, split="test").get_encoded(0)["label"] == 1
     assert (
-        rivet.load_dataset(
+        rivet.vision.load_dataset(
             "torch:CIFAR10?split=test", split="test", offline=True
         ).get_encoded(0)["label"]
         == 1
@@ -848,7 +848,7 @@ def test_list_datasets_includes_completed_downloads_and_arrow(
 ) -> None:
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
     cache = tmp_path / "rivet" / "datasets"
-    assert rivet.list_datasets() == []
+    assert rivet.vision.list_datasets() == []
 
     endpoint, routes, requests = server
     routes["/data.parquet"] = (200, {}, b"file")
@@ -926,7 +926,7 @@ def test_remote_load_prepares_arrow_file_and_lists_both_states(
     assert row["prepared"] is None
 
     location = original if input_format == "arrow" else source
-    loaded = rivet.load_dataset(location, split="train", cache_dir=tmp_path, offline=True)
+    loaded = rivet.vision.load_dataset(location, split="train", cache_dir=tmp_path, offline=True)
     assert loaded.get_encoded(1)["label"] == 7
     assert loaded.get_encoded(0)["label"] == 3
     assert main(["list", "--json", "--cache-dir", str(tmp_path)]) == 0
@@ -936,7 +936,7 @@ def test_remote_load_prepares_arrow_file_and_lists_both_states(
     prepared = Path(row["prepared"]["path"])
     with pa.memory_map(str(prepared / "train.arrow"), "r") as mapped:
         assert pa.ipc.open_file(mapped).read_all().to_pylist() == table.to_pylist()
-    assert rivet.load_dataset(prepared, split="train").get_encoded(1)["label"] == 7
+    assert rivet.vision.load_dataset(prepared, split="train").get_encoded(1)["label"] == 7
     assert download_dataset(source, format="arrow", cache_dir=tmp_path, offline=True) == prepared
     assert original.read_bytes() == stream.getvalue()
     assert requests == [route]
@@ -961,10 +961,10 @@ def test_offline_prepare_uses_saved_archive_and_explicit_split(tmp_path, server)
     source = endpoint + "/bundle.zip"
     raw = download_dataset(source, cache_dir=tmp_path, extract=False)
     with pytest.raises(ValueError, match="multiple input formats"):
-        rivet.load_dataset(source, cache_dir=tmp_path, offline=True)
+        rivet.vision.load_dataset(source, cache_dir=tmp_path, offline=True)
     assert not list(tmp_path.rglob("dataset.json"))
 
-    bundle = rivet.load_dataset(
+    bundle = rivet.vision.load_dataset(
         source, cache_dir=tmp_path, offline=True,
         data_files={"validation": "data/custom.parquet"},
     )
@@ -1318,13 +1318,13 @@ def test_delete_cached_dataset_by_name_and_format(tmp_path: Path, server, capsys
         json.dumps({"format_version": 2, "dataset": {"name": "fixture"}, "splits": {"train": {"uri": "train.arrow"}}})
     )
     (native / "download-artifact").write_text(str(raw.relative_to(tmp_path / "downloads")))
-    assert all(entry["path"] != native for entry in rivet.list_datasets(tmp_path))
+    assert all(entry["path"] != native for entry in rivet.vision.list_datasets(tmp_path))
     with pytest.raises(FileNotFoundError):
-        rivet.delete_dataset("reviews-jsonl", cache_dir=tmp_path, format="arrow-ipc-stream")
+        rivet.vision.delete_dataset("reviews-jsonl", cache_dir=tmp_path, format="arrow-ipc-stream")
     assert native.exists() and raw.is_file()
     assert (unrelated / "keep").read_text() == "outside the bundle"
 
-    assert rivet.delete_dataset("reviews-jsonl", cache_dir=tmp_path) == 2
+    assert rivet.vision.delete_dataset("reviews-jsonl", cache_dir=tmp_path) == 2
     assert not raw.parent.parent.exists()
     assert not arrow.exists()
     assert other_raw.is_file() and other_arrow.is_dir()
@@ -1345,7 +1345,7 @@ def test_load_dataset_selects_and_converts_ipc_formats(tmp_path: Path, server) -
     routes["/train.arrow"] = (200, {}, data.getvalue())
 
     cache = tmp_path / "cache"
-    loaded = rivet.load_dataset(
+    loaded = rivet.vision.load_dataset(
         source, format="arrow-ipc-stream", split="train", cache_dir=cache
     )
     assert loaded.get_encoded(0)["label"] == 7
@@ -1360,13 +1360,13 @@ def test_load_dataset_selects_and_converts_ipc_formats(tmp_path: Path, server) -
     assert requests == ["/train.arrow"]
 
     local_cache = tmp_path / "local-cache"
-    assert rivet.load_dataset(
+    assert rivet.vision.load_dataset(
         stream, format="arrow-ipc-stream", split="train", cache_dir=local_cache
     ).get_encoded(0)["label"] == 7
     assert not local_cache.exists()
 
     for _ in range(2):
-        assert rivet.load_dataset(stream, split="train", cache_dir=local_cache).get_encoded(0)[
+        assert rivet.vision.load_dataset(stream, split="train", cache_dir=local_cache).get_encoded(0)[
             "label"
         ] == 7
     (converted,) = local_cache.rglob("train.arrow")
@@ -1383,10 +1383,10 @@ def test_load_dataset_converts_arrow_file_to_stream(tmp_path: Path) -> None:
         writer.write_table(table)
 
     cache = tmp_path / "cache"
-    dataset = rivet.load_dataset(source, format="arrow-ipc-stream", cache_dir=cache)
+    dataset = rivet.vision.load_dataset(source, format="arrow-ipc-stream", cache_dir=cache)
     assert dataset.path.suffix == ".arrow"
     assert dataset.get_encoded(0)["label"] == 7
-    assert rivet.load_dataset(dataset.path, cache_dir=cache).get_encoded(0)["label"] == 7
+    assert rivet.vision.load_dataset(dataset.path, cache_dir=cache).get_encoded(0)["label"] == 7
     converted = dataset.path
     with pa.ipc.open_stream(str(converted)) as reader:
         assert reader.read_all().equals(table)
@@ -1422,7 +1422,7 @@ def test_local_prepare_only_fingerprints_selected_files(tmp_path):
     output = source / ".local-prepared"
 
     def prepare():
-        return rivet.load_dataset(source, split="train", **options)
+        return rivet.vision.load_dataset(source, split="train", **options)
 
     def variants():
         return set(output.glob("*/*/dataset.json"))
@@ -1501,7 +1501,7 @@ def test_storage_directory_load_and_refresh(backend, monkeypatch, tmp_path, serv
         download_dataset(source, offline=True, **options)
     write_version(1)
     first = download_dataset(source, **options)
-    loaded = rivet.load_dataset(source, **selection, **options)
+    loaded = rivet.vision.load_dataset(source, **selection, **options)
     assert loaded.get_encoded(0)["label"] == 1
     write_version(2)
     request_count = len(requests)
@@ -1512,13 +1512,13 @@ def test_storage_directory_load_and_refresh(backend, monkeypatch, tmp_path, serv
     assert second != first
     assert download_dataset(source, refresh=True, **options) == second
     request_count = len(requests)
-    loaded = rivet.load_dataset(second, offline=True, **selection, **options)
+    loaded = rivet.vision.load_dataset(second, offline=True, **selection, **options)
     assert loaded.get_encoded(0)["label"] == 2
     assert len(requests) == request_count
     assert pq.read_table(first / name)["label"].to_pylist() == [1]
     assert {
         row["provider"]
-        for row in rivet.list_datasets(options["cache_dir"])
+        for row in rivet.vision.list_datasets(options["cache_dir"])
         if row["kind"] == "download"
     } == {backend}
 
@@ -1610,7 +1610,7 @@ def test_remote_memory_load_only_reads_requested_split(
         routes.update(proxy_routes)
         route = endpoint + route
     cache_dir = tmp_path / "cache"
-    dataset = rivet.load_dataset(source, split="train", storage="memory", cache_dir=cache_dir)
+    dataset = rivet.vision.load_dataset(source, split="train", storage="memory", cache_dir=cache_dir)
     assert [(dataset.get_encoded(i)["image"], dataset.get_encoded(i)["label"]) for i in range(2)] == [
         (b"one", 3), (b"two", 7),
     ]
@@ -1621,7 +1621,7 @@ def test_remote_memory_load_only_reads_requested_split(
     assert requests.count(route) == 1
 
     with pytest.raises(OSError, match="memory_limit_bytes"):
-        rivet.load_dataset(
+        rivet.vision.load_dataset(
             source, split="train", storage="memory", memory_limit_bytes=len(content),
             cache_dir=cache_dir,
         )

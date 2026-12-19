@@ -1898,6 +1898,3 @@ class Transform:
 
     def random_order(self, nested: Transform) -> Transform:
         return Transform(self._inner.random_order(nested._inner))
-
-
-Compose = Transform

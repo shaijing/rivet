@@ -1,11 +1,11 @@
 use super::VolumeSample;
-use crate::errors::{RivetResult, invalid_argument, invalid_shape};
+use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use rivet_core::Tensor;
 
 impl VolumeSample {
     /// Reorient output DHW axes by permuting input axes and then reflecting
     /// selected output axes. The channel axis and label are preserved.
-    pub fn reorient(mut self, order: [usize; 3], reflected_axes: &[usize]) -> RivetResult<Self> {
+    pub fn reorient(mut self, order: [usize; 3], reflected_axes: &[usize]) -> VisionResult<Self> {
         self.validate()?;
         if volume_axis_mask(&order)? != 0b111 {
             return Err(invalid_argument("3D axis order must be a permutation"));
@@ -50,7 +50,7 @@ impl VolumeSample {
         Ok(self)
     }
 
-    pub fn rotate90(self, [a, b]: [usize; 2], turns: u8) -> RivetResult<Self> {
+    pub fn rotate90(self, [a, b]: [usize; 2], turns: u8) -> VisionResult<Self> {
         if a >= b || b >= 3 || turns >= 4 {
             return Err(invalid_argument(
                 "expected ascending DHW axes and 0 to 3 quarter turns",
@@ -69,7 +69,7 @@ impl VolumeSample {
     }
 
     /// Apply one of the 48 signed spatial permutations, with identity at 0.
-    pub fn cubic_symmetry(self, element: usize) -> RivetResult<Self> {
+    pub fn cubic_symmetry(self, element: usize) -> VisionResult<Self> {
         const PERMUTATIONS: [[usize; 3]; 6] = [
             [0, 1, 2],
             [0, 2, 1],
@@ -89,7 +89,7 @@ impl VolumeSample {
     }
 }
 
-pub fn volume_axis_mask(axes: &[usize]) -> RivetResult<u8> {
+pub fn volume_axis_mask(axes: &[usize]) -> VisionResult<u8> {
     let mut mask = 0;
     for &axis in axes {
         if axis >= 3 || mask & (1 << axis) != 0 {
@@ -105,7 +105,7 @@ impl VolumeSample {
         mut self,
         grid: [usize; 3],
         rng: &mut rivet_core::Generator,
-    ) -> RivetResult<Self> {
+    ) -> VisionResult<Self> {
         self.validate()?;
         let shape = self.spatial_shape()?;
         if (0..3).any(|i| grid[i] == 0 || grid[i] > shape[i]) {
@@ -176,7 +176,7 @@ fn shuffle_volume(
     grid: [usize; 3],
     origins: &[[usize; 3]],
     sources: &[usize],
-) -> RivetResult<Tensor> {
+) -> VisionResult<Tensor> {
     let input = tensor.contiguous()?;
     let channels = input.dims().get(3).copied().unwrap_or(1);
     let height = input.dims()[1];

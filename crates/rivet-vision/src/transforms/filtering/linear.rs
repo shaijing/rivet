@@ -1,5 +1,5 @@
 //! Float32 image whitening in torchvision's CHW flattening order.
-use crate::errors::{RivetResult, invalid_argument, invalid_shape};
+use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageSample};
 use rivet_core::{DType, Tensor};
 
@@ -15,7 +15,7 @@ impl LinearTransformationConfig {
             mean_vector,
         }
     }
-    pub fn validate(&self) -> RivetResult<()> {
+    pub fn validate(&self) -> VisionResult<()> {
         let matrix = &self.transformation_matrix;
         let mean = &self.mean_vector;
         if matrix.rank() != 2
@@ -35,7 +35,7 @@ impl LinearTransformationConfig {
         }
         Ok(())
     }
-    pub fn apply(&self, sample: ImageSample, axis: ImageAxisOrder) -> RivetResult<ImageSample> {
+    pub fn apply(&self, sample: ImageSample, axis: ImageAxisOrder) -> VisionResult<ImageSample> {
         self.validate()?;
         let sample = sample.into_decoded()?;
         let input = &sample.image;

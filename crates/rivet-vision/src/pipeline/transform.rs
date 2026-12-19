@@ -18,12 +18,6 @@ pub struct TransformSequence {
     pub(crate) ops: Vec<ImageOp>,
 }
 
-/// Compatibility name for callers that prefer the torchvision terminology.
-pub type Compose = TransformSequence;
-
-/// Descriptive alias for the public image transform sequence.
-pub type ImageTransform = TransformSequence;
-
 impl TransformSequence {
     pub fn new() -> Self {
         Self::default()

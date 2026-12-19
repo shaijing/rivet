@@ -1,6 +1,6 @@
 use super::context::SampleContext;
 use super::image::{ImageOp, PipelineImageState};
-use crate::errors::{RivetResult, invalid_pipeline};
+use crate::errors::{VisionResult, invalid_pipeline};
 use crate::sample::image::{ImageAxisOrder, ImageSample};
 use crate::transforms::{ConvertImageDtypeConfig, LayoutConfig, NormalizeConfig};
 use rivet_core::DType;
@@ -18,7 +18,7 @@ impl BatchConfig {
         Self { size, drop_last }
     }
 
-    pub fn validate(&self) -> RivetResult<()> {
+    pub fn validate(&self) -> VisionResult<()> {
         if self.size == 0 {
             return Err(crate::errors::invalid_argument(
                 "batch size must be greater than 0",
@@ -71,7 +71,7 @@ impl CompiledNormalize {
         &self,
         sample: ImageSample,
         table: &[[f32; 256]; 3],
-    ) -> RivetResult<ImageSample> {
+    ) -> VisionResult<ImageSample> {
         use rivet_core::{Error, Tensor};
 
         let decoded = sample.into_decoded()?;
@@ -149,7 +149,7 @@ impl CompiledNormalize {
         &self,
         sample: ImageSample,
         table: &[[f32; 256]; 3],
-    ) -> RivetResult<ImageSample> {
+    ) -> VisionResult<ImageSample> {
         let ImageSample::Decoded(decoded) = &sample else {
             return self.config.apply_trusted(sample, self.input_layout);
         };
@@ -194,7 +194,7 @@ impl CompiledNormalize {
     // Keep the planar writer's view setup out of the common per-sample
     // dispatch body, which is also used by the RGB HWC fast path.
     #[inline(never)]
-    fn apply_to_chw_sample(&self, sample: ImageSample) -> RivetResult<ImageSample> {
+    fn apply_to_chw_sample(&self, sample: ImageSample) -> VisionResult<ImageSample> {
         let decoded = sample.into_decoded()?;
         // Rank changes are views; only the final CHW result is allocated.
         let image = self
@@ -267,7 +267,7 @@ impl CompiledProgram {
         &self,
         mut sample: ImageSample,
         ctx: &SampleContext,
-    ) -> RivetResult<ImageSample> {
+    ) -> VisionResult<ImageSample> {
         for op in &self.ops {
             sample = op.execute(sample, ctx)?;
         }
@@ -284,7 +284,7 @@ impl CompiledSampleOp {
         }
     }
 
-    pub(crate) fn expand(&self, sample: ImageSample) -> RivetResult<Vec<ImageSample>> {
+    pub(crate) fn expand(&self, sample: ImageSample) -> VisionResult<Vec<ImageSample>> {
         let layout = match self.input_state {
             PipelineImageState::Decoded { axis_order, .. } => axis_order,
             _ => return Err(invalid_pipeline("multi-view crop requires decoded input")),
@@ -304,7 +304,7 @@ impl CompiledSampleOp {
         &self,
         mut sample: ImageSample,
         ctx: &SampleContext,
-    ) -> RivetResult<ImageSample> {
+    ) -> VisionResult<ImageSample> {
         match &self.kernel {
             SampleKernel::Semantic(kernel) => {
                 kernel.apply_sample_compiled(sample, ctx, self.input_state, self.random_key)
@@ -396,7 +396,7 @@ impl BatchKernel {
         }
     }
 
-    pub(crate) fn transition(&self, input: PipelineImageState) -> RivetResult<PipelineImageState> {
+    pub(crate) fn transition(&self, input: PipelineImageState) -> VisionResult<PipelineImageState> {
         match self {
             Self::ToDtype { dtype, scale, .. } => {
                 ImageOp::V2(crate::transforms::V2Config::ToDtype {
@@ -423,7 +423,7 @@ impl BatchKernel {
         }
     }
 
-    pub(crate) fn execute(&self, batch: rivet_core::Tensor) -> RivetResult<rivet_core::Tensor> {
+    pub(crate) fn execute(&self, batch: rivet_core::Tensor) -> VisionResult<rivet_core::Tensor> {
         match self {
             Self::ToDtype {
                 dtype,

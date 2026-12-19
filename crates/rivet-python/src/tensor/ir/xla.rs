@@ -446,7 +446,7 @@ impl XlaExecutable {
 }
 
 #[pyclass(module = "rivet", frozen)]
-struct CacheInfo(xla::CacheInfo);
+struct CacheInfo(rivet_core::backend::xla::cache::CacheInfo);
 
 #[pymethods]
 impl CacheInfo {

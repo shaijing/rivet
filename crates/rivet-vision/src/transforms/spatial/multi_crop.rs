@@ -1,4 +1,4 @@
-use crate::errors::RivetResult;
+use crate::errors::VisionResult;
 use crate::sample::image::{ImageAxisOrder, ImageSample};
 use crate::transforms::spatial::crop::CropConfig;
 use crate::transforms::spatial::flip::FlipConfig;
@@ -15,7 +15,7 @@ impl FiveCropConfig {
         Self { width, height }
     }
 
-    pub fn validate(&self) -> RivetResult<()> {
+    pub fn validate(&self) -> VisionResult<()> {
         if self.width == 0 || self.height == 0 {
             return Err(crate::errors::invalid_argument(
                 "five_crop width and height must be greater than 0",
@@ -28,7 +28,7 @@ impl FiveCropConfig {
         &self,
         sample: ImageSample,
         axis_order: ImageAxisOrder,
-    ) -> RivetResult<Vec<ImageSample>> {
+    ) -> VisionResult<Vec<ImageSample>> {
         self.validate()?;
         let decoded = sample.into_decoded()?;
         if decoded.image.rank() != 3 {
@@ -93,7 +93,7 @@ impl TenCropConfig {
         self
     }
 
-    pub fn validate(&self) -> RivetResult<()> {
+    pub fn validate(&self) -> VisionResult<()> {
         FiveCropConfig::new(self.width, self.height).validate()
     }
 
@@ -101,7 +101,7 @@ impl TenCropConfig {
         &self,
         sample: ImageSample,
         axis_order: ImageAxisOrder,
-    ) -> RivetResult<Vec<ImageSample>> {
+    ) -> VisionResult<Vec<ImageSample>> {
         self.validate()?;
         let decoded = sample.into_decoded()?;
         let five = FiveCropConfig::new(self.width, self.height);

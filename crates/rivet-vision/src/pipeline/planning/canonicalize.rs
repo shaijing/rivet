@@ -285,10 +285,10 @@ mod tests {
     use crate::pipeline::graph::{Contiguity, ShapeDim, ValueProperties, ValueShape};
     use crate::pipeline::op::compile_sampler;
     use crate::sample::image::{DecodedSample, ImageSample};
-    use crate::sampler::IndexSampler;
     use crate::transforms::LayoutConfig;
     use rivet_core::{Device, Tensor};
     use rivet_data::random::RandomContext;
+    use rivet_data::sampler::IndexSampler;
 
     fn index_plan(ops: &[IndexOp]) -> ImageGraph {
         let mut plan = ImageGraph::new();
@@ -359,8 +359,8 @@ mod tests {
                             compile_sampler(usize::MAX, &canonical, RandomContext::new(0)).unwrap();
                         match (before, after) {
                             (
-                                crate::sampler::SamplerPlan::Sequential { start: a, end: b },
-                                crate::sampler::SamplerPlan::Sequential { start: c, end: d },
+                                rivet_data::sampler::SamplerPlan::Sequential { start: a, end: b },
+                                rivet_data::sampler::SamplerPlan::Sequential { start: c, end: d },
                             ) => assert_eq!((a, b), (c, d)),
                             _ => panic!("slice-only samplers must remain sequential"),
                         }

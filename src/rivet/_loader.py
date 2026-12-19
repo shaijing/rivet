@@ -6,6 +6,7 @@ from typing import Any
 
 from ._datasets import ArrowDataset, Dataset, ImageFolder
 from ._pipeline import Pipeline
+from ._rivet import ImageOptimizationOptions
 from ._utils import _maybe_numpy_batch
 
 
@@ -52,6 +53,7 @@ class DataLoader:
         as_numpy: bool = True,
         device: str | None = None,
         device_prefetch: int | None = None,
+        options: ImageOptimizationOptions | None = None,
     ) -> None:
         if device_prefetch and (device_prefetch < 0 or device is None):
             raise ValueError(
@@ -60,12 +62,12 @@ class DataLoader:
         if isinstance(source, Pipeline):
             if batch_size is not None:
                 raise ValueError("batch_size belongs in pipeline.batch(size)")
-            self._inner = source._inner.execute()
+            self._inner = source._inner.execute(options)
         else:
             if batch_size is None:
                 raise ValueError("batch_size is required when source is a dataset")
             self._inner = (
-                source.pipeline().decode_image().batch(batch_size)._inner.execute()
+                source.pipeline().decode_image().batch(batch_size)._inner.execute(options)
             )
 
         self.as_numpy = as_numpy

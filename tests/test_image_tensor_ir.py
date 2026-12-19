@@ -377,7 +377,7 @@ def test_random_ir_replays_worker_pipeline_across_batch_boundaries(tmp_path):
     for i, image in enumerate(images):
         Image.fromarray(image).save(folder / "class" / f"{i}.png")
     pipeline = (
-        rv.scan_image_folder(folder)
+        rv.vision.scan_image_folder(folder)
         .decode_image()
         .random_crop(4, 3, 1)
         .random_horizontal_flip(0.5)
@@ -411,7 +411,7 @@ def test_device_prefetch_order_tail_and_early_drop(tmp_path, device):
     images = np.arange(7 * 4 * 5 * 3, dtype=np.uint8).reshape(7, 4, 5, 3)
     for i, image in enumerate(images):
         Image.fromarray(image).save(folder / "class" / f"{i}.png")
-    pipeline = rv.scan_image_folder(folder).decode_image().workers(2).batch(2)
+    pipeline = rv.vision.scan_image_folder(folder).decode_image().workers(2).batch(2)
     with pytest.raises(ValueError, match="device_prefetch"):
         pipeline.execute(device_prefetch=1)
     with pytest.raises(ValueError, match="device_prefetch"):

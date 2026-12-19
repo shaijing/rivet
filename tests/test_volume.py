@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from rivet import VolumeSample
+from rivet.vision import VolumeSample
 
 
 def test_resize3d_trilinear_half_pixel_grid_and_xyz_keypoints():

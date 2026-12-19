@@ -28,7 +28,7 @@ def _write_test_image(root: Path) -> tuple[Path, np.ndarray]:
     return image_path, pixels
 
 
-def _rivet_image(root: Path, pipeline: rivet.Pipeline) -> np.ndarray:
+def _rivet_image(root: Path, pipeline: rivet.vision.Pipeline) -> np.ndarray:
     batch = next(pipeline.batch(1).execute())
     return batch["images"][0]
 
@@ -43,7 +43,7 @@ def test_geometry_and_normalize_match_torchvision(tmp_path: Path) -> None:
 
     actual = _rivet_image(
         class_dir.parent,
-        rivet.scan_image_folder(class_dir.parent)
+        rivet.vision.scan_image_folder(class_dir.parent)
         .decode_image()
         .center_crop(9, 7)
         .horizontal_flip()
@@ -88,7 +88,7 @@ def test_resize_matches_torchvision(
 
     actual = _rivet_image(
         class_dir.parent,
-        rivet.scan_image_folder(class_dir.parent)
+        rivet.vision.scan_image_folder(class_dir.parent)
         .decode_image()
         .resize(17, 15, rivet_mode),
     )
@@ -112,7 +112,7 @@ def test_crop_flip_and_pad_match_torchvision_exactly(tmp_path: Path) -> None:
 
     actual = _rivet_image(
         class_dir.parent,
-        rivet.scan_image_folder(class_dir.parent)
+        rivet.vision.scan_image_folder(class_dir.parent)
         .decode_image()
         .crop(2, 1, 8, 7)
         .vertical_flip()
@@ -138,7 +138,7 @@ def test_grayscale_matches_torchvision(tmp_path: Path, channels: int) -> None:
 
     actual = _rivet_image(
         class_dir.parent,
-        rivet.scan_image_folder(class_dir.parent).decode_image().grayscale(channels),
+        rivet.vision.scan_image_folder(class_dir.parent).decode_image().grayscale(channels),
     )
     expected = transforms.Grayscale(num_output_channels=channels)(
         Image.open(image_path).convert("RGB")
@@ -176,7 +176,7 @@ def test_u8_color_operations_match_torchvision(
     class_dir = tmp_path / "class"
     class_dir.mkdir()
     image_path, _ = _write_test_image(class_dir)
-    pipeline = rivet.scan_image_folder(class_dir.parent).decode_image()
+    pipeline = rivet.vision.scan_image_folder(class_dir.parent).decode_image()
     actual = _rivet_image(
         class_dir.parent,
         getattr(pipeline, name)()
@@ -206,7 +206,7 @@ def test_fixed_rotate_matches_torchvision(tmp_path: Path, angle: int) -> None:
 
     actual = _rivet_image(
         class_dir.parent,
-        rivet.scan_image_folder(class_dir.parent).decode_image().rotate(angle),
+        rivet.vision.scan_image_folder(class_dir.parent).decode_image().rotate(angle),
     )
     expected = functional.rotate(
         Image.open(image_path).convert("RGB"),
@@ -226,7 +226,7 @@ def test_dtype_layout_and_asymmetric_padding_match_torchvision(tmp_path: Path) -
 
     padded = _rivet_image(
         class_dir.parent,
-        rivet.scan_image_folder(class_dir.parent)
+        rivet.vision.scan_image_folder(class_dir.parent)
         .decode_image()
         .pad_with_sides(1, 2, 3, 4, fill=37),
     )
@@ -237,7 +237,7 @@ def test_dtype_layout_and_asymmetric_padding_match_torchvision(tmp_path: Path) -
 
     converted = _rivet_image(
         class_dir.parent,
-        rivet.scan_image_folder(class_dir.parent)
+        rivet.vision.scan_image_folder(class_dir.parent)
         .decode_image()
         .convert_image_dtype("float32")
         .hwc_to_chw(),
@@ -259,7 +259,7 @@ def test_configurable_random_ops_have_torchvision_comparable_degenerate_cases(
 
     resized = _rivet_image(
         class_dir.parent,
-        rivet.scan_image_folder(class_dir.parent)
+        rivet.vision.scan_image_folder(class_dir.parent)
         .decode_image()
         .random_resized_crop_with_options(
             17, 15, scale=[1.0, 1.0], ratio=[ratio, ratio]
@@ -279,7 +279,7 @@ def test_configurable_random_ops_have_torchvision_comparable_degenerate_cases(
 
     erased = _rivet_image(
         class_dir.parent,
-        rivet.scan_image_folder(class_dir.parent)
+        rivet.vision.scan_image_folder(class_dir.parent)
         .decode_image()
         .random_erasing(
             probability=1.0,
@@ -317,7 +317,7 @@ def test_identity_parameterizations_match_torchvision_identity(
     class_dir = tmp_path / "class"
     class_dir.mkdir()
     _, pixels = _write_test_image(class_dir)
-    pipeline = rivet.scan_image_folder(class_dir.parent).decode_image()
+    pipeline = rivet.vision.scan_image_folder(class_dir.parent).decode_image()
     actual = _rivet_image(class_dir.parent, build(pipeline))  # type: ignore[operator]
 
     np.testing.assert_array_equal(actual, pixels)
@@ -331,7 +331,7 @@ def test_center_crop_half_pixel_rounding_matches_torchvision(tmp_path, size):
     height, width = size
     actual = _rivet_image(
         tmp_path,
-        rivet.scan_image_folder(tmp_path).decode_image().center_crop(width, height),
+        rivet.vision.scan_image_folder(tmp_path).decode_image().center_crop(width, height),
     )
     expected = functional.center_crop(Image.open(path).convert("RGB"), size)
     np.testing.assert_array_equal(actual, np.asarray(expected))
@@ -350,7 +350,7 @@ def test_equalize_histograms_match_torchvision(tmp_path, shape, kind):
     image = Image.fromarray(pixels)
     image.save(class_dir / "sample.png")
     actual = _rivet_image(
-        tmp_path, rivet.scan_image_folder(tmp_path).decode_image().equalize()
+        tmp_path, rivet.vision.scan_image_folder(tmp_path).decode_image().equalize()
     )
     np.testing.assert_array_equal(actual, np.asarray(functional.equalize(image)))
 
@@ -370,7 +370,7 @@ def test_resize_exact_over_scales(tmp_path, shape, mode):
     }[mode]
     actual = _rivet_image(
         tmp_path,
-        rivet.scan_image_folder(tmp_path).decode_image().resize(width, height, mode),
+        rivet.vision.scan_image_folder(tmp_path).decode_image().resize(width, height, mode),
     )
     expected = functional.resize(
         Image.open(path).convert("RGB"), [height, width], expected_mode
@@ -390,7 +390,7 @@ def test_resize_scalar_size_and_max_size_matches_torchvision(tmp_path):
     Image.fromarray(pixels, mode="RGB").save(path)
     actual = _rivet_image(
         tmp_path,
-        rivet.scan_image_folder(tmp_path).decode_image().resize(8, max_size=9),
+        rivet.vision.scan_image_folder(tmp_path).decode_image().resize(8, max_size=9),
     )
     expected = functional.resize(Image.open(path).convert("RGB"), 8, max_size=9)
     assert actual.shape[:2] == (9, 7)
@@ -403,7 +403,7 @@ def test_random_crop_padding_options_accept_torchvision_forms(tmp_path):
     _write_test_image(class_dir)
     actual = _rivet_image(
         tmp_path,
-        rivet.scan_image_folder(tmp_path)
+        rivet.vision.scan_image_folder(tmp_path)
         .decode_image()
         .random_crop(
             19,
@@ -444,7 +444,7 @@ def test_color_factors_match_pillow(tmp_path, name, factor):
     class_dir = tmp_path / "class"
     class_dir.mkdir()
     path, _ = _write_test_image(class_dir)
-    pipeline = rivet.scan_image_folder(tmp_path).decode_image()
+    pipeline = rivet.vision.scan_image_folder(tmp_path).decode_image()
     actual = _rivet_image(tmp_path, getattr(pipeline, name)(factor))
     expected = getattr(functional, "adjust_" + name)(
         Image.open(path).convert("RGB"), factor
@@ -459,7 +459,7 @@ def test_center_crop_zero_padding_matches_pillow(tmp_path, width, height):
     path, _ = _write_test_image(class_dir)
     actual = _rivet_image(
         tmp_path,
-        rivet.scan_image_folder(tmp_path).decode_image().center_crop(width, height),
+        rivet.vision.scan_image_folder(tmp_path).decode_image().center_crop(width, height),
     )
     expected = functional.center_crop(Image.open(path).convert("RGB"), [height, width])
     np.testing.assert_array_equal(actual, np.asarray(expected))
@@ -474,7 +474,7 @@ def test_arbitrary_rotate_matches_pillow(tmp_path, angle, expand, mode):
     path, _ = _write_test_image(class_dir)
     actual = _rivet_image(
         tmp_path,
-        rivet.scan_image_folder(tmp_path)
+        rivet.vision.scan_image_folder(tmp_path)
         .decode_image()
         .arbitrary_rotate(angle, expand=expand, interpolation=mode, fill=37),
     )
@@ -498,14 +498,14 @@ def test_channel_fill_and_custom_center_work_on_pipeline_and_compose(tmp_path):
     expected_pad = functional.pad(image, [2, 1, 1, 2], fill=fill)
     direct = _rivet_image(
         tmp_path,
-        rivet.scan_image_folder(tmp_path)
+        rivet.vision.scan_image_folder(tmp_path)
         .decode_image()
         .pad_with_sides(2, 1, 1, 2, fill=fill),
     )
     composed = _rivet_image(
         tmp_path,
-        rivet.scan_image_folder(tmp_path).compose(
-            rivet.Transform().decode_image().pad_with_sides(2, 1, 1, 2, fill=fill)
+        rivet.vision.scan_image_folder(tmp_path).compose(
+            rivet.vision.Transform().decode_image().pad_with_sides(2, 1, 1, 2, fill=fill)
         ),
     )
     np.testing.assert_array_equal(direct, np.asarray(expected_pad))
@@ -516,15 +516,15 @@ def test_channel_fill_and_custom_center_work_on_pipeline_and_compose(tmp_path):
     )
     rotated = _rivet_image(
         tmp_path,
-        rivet.scan_image_folder(tmp_path)
+        rivet.vision.scan_image_folder(tmp_path)
         .decode_image()
         .arbitrary_rotate(27.0, expand=True, center=[2.0, 8.0], fill=fill),
     )
     np.testing.assert_array_equal(rotated, np.asarray(expected_rotate))
     random_rotated = _rivet_image(
         tmp_path,
-        rivet.scan_image_folder(tmp_path).compose(
-            rivet.Transform()
+        rivet.vision.scan_image_folder(tmp_path).compose(
+            rivet.vision.Transform()
             .decode_image()
             .random_rotation([27.0, 27.0], expand=True, center=[2.0, 8.0], fill=fill)
         ),
@@ -537,7 +537,7 @@ def test_random_affine_explicit_intervals_and_channel_fill_are_accepted(tmp_path
     class_dir.mkdir()
     _write_test_image(class_dir)
     pipeline = (
-        rivet.scan_image_folder(tmp_path)
+        rivet.vision.scan_image_folder(tmp_path)
         .decode_image()
         .random_affine(
             (-4.0, 9.0),
@@ -549,15 +549,15 @@ def test_random_affine_explicit_intervals_and_channel_fill_are_accepted(tmp_path
     actual = _rivet_image(tmp_path, pipeline)
     assert actual.shape == (11, 13, 3)
     with pytest.raises(ValueError, match="either shear or shear_ranges"):
-        rivet.scan_image_folder(tmp_path).decode_image().random_affine(
+        rivet.vision.scan_image_folder(tmp_path).decode_image().random_affine(
             5.0, shear=[2.0, 3.0], shear_ranges=[-5.0, 7.0]
         )
     assert _rivet_image(
         tmp_path,
-        rivet.scan_image_folder(tmp_path).decode_image().random_affine(0.0, shear=4.0),
+        rivet.vision.scan_image_folder(tmp_path).decode_image().random_affine(0.0, shear=4.0),
     ).shape == (11, 13, 3)
     with pytest.raises(ValueError, match="shear must be non-negative"):
-        rivet.scan_image_folder(tmp_path).decode_image().random_affine(0.0, shear=-1.0)
+        rivet.vision.scan_image_folder(tmp_path).decode_image().random_affine(0.0, shear=-1.0)
 
 
 @pytest.mark.parametrize("mode", ["nearest", "bilinear", "bicubic"])
@@ -569,7 +569,7 @@ def test_perspective_nonidentity_matches_pillow(tmp_path, mode):
     end = [(1, 1), (10, 2), (11, 9), (2, 8)]
     actual = _rivet_image(
         tmp_path,
-        rivet.scan_image_folder(tmp_path)
+        rivet.vision.scan_image_folder(tmp_path)
         .decode_image()
         .perspective(start, end, interpolation=mode, fill=37),
     )
@@ -590,7 +590,7 @@ def test_gaussian_blur_matches_torchvision(tmp_path, sigma, kernel):
     path, _ = _write_test_image(class_dir)
     actual = _rivet_image(
         tmp_path,
-        rivet.scan_image_folder(tmp_path)
+        rivet.vision.scan_image_folder(tmp_path)
         .decode_image()
         .gaussian_blur(sigma, kernel_size=kernel),
     )
@@ -606,7 +606,7 @@ def test_blur_pipeline_accepts_scalar_and_rectangular_parameters(tmp_path):
     path, _ = _write_test_image(class_dir)
     actual = _rivet_image(
         tmp_path,
-        rivet.scan_image_folder(tmp_path)
+        rivet.vision.scan_image_folder(tmp_path)
         .decode_image()
         .gaussian_blur(iter([0.45, 1.2]), kernel_size=iter([3, 5])),
     )
@@ -618,7 +618,7 @@ def test_blur_pipeline_accepts_scalar_and_rectangular_parameters(tmp_path):
     )
     random_actual = _rivet_image(
         tmp_path,
-        rivet.scan_image_folder(tmp_path)
+        rivet.vision.scan_image_folder(tmp_path)
         .decode_image()
         .random_gaussian_blur(iter([3, 5]), sigma=0.45),
     )
@@ -640,7 +640,7 @@ def test_pipeline_random_erasing_accepts_channel_values(tmp_path):
     values = iter([12.0, 100.0, 225.0])
     actual = _rivet_image(
         tmp_path,
-        rivet.scan_image_folder(tmp_path)
+        rivet.vision.scan_image_folder(tmp_path)
         .decode_image()
         .random_erasing(
             probability=1.0,
@@ -661,7 +661,7 @@ def test_padding_modes_match_torchvision(tmp_path, mode, padding):
     path, _ = _write_test_image(class_dir)
     actual = _rivet_image(
         tmp_path,
-        rivet.scan_image_folder(tmp_path)
+        rivet.vision.scan_image_folder(tmp_path)
         .decode_image()
         .pad_with_sides(*padding, fill=37, padding_mode=mode),
     )
@@ -676,7 +676,7 @@ def test_crop_beyond_image_zero_pads(tmp_path):
     class_dir.mkdir()
     path, _ = _write_test_image(class_dir)
     actual = _rivet_image(
-        tmp_path, rivet.scan_image_folder(tmp_path).decode_image().crop(10, 9, 8, 7)
+        tmp_path, rivet.vision.scan_image_folder(tmp_path).decode_image().crop(10, 9, 8, 7)
     )
     expected = functional.crop(Image.open(path).convert("RGB"), 9, 10, 7, 8)
     np.testing.assert_array_equal(actual, np.asarray(expected))
@@ -689,7 +689,7 @@ def test_fixed_scale_affine_matches_torchvision(tmp_path, mode):
     path, _ = _write_test_image(class_dir)
     actual = _rivet_image(
         tmp_path,
-        rivet.scan_image_folder(tmp_path)
+        rivet.vision.scan_image_folder(tmp_path)
         .decode_image()
         .random_affine(0.0, scale=[0.75, 0.75], interpolation=mode, fill=37),
     )
@@ -711,7 +711,7 @@ def test_float_to_u8_conversion_matches_torchvision(tmp_path):
     _, pixels = _write_test_image(class_dir)
     actual = _rivet_image(
         tmp_path,
-        rivet.scan_image_folder(tmp_path)
+        rivet.vision.scan_image_folder(tmp_path)
         .decode_image()
         .normalize([0.0] * 3, [2.0] * 3)
         .convert_image_dtype("uint8"),
@@ -727,7 +727,7 @@ def test_random_grayscale_default_preserves_rgb_channels(tmp_path):
     class_dir.mkdir()
     path, _ = _write_test_image(class_dir)
     actual = _rivet_image(
-        tmp_path, rivet.scan_image_folder(tmp_path).decode_image().random_grayscale(1.0)
+        tmp_path, rivet.vision.scan_image_folder(tmp_path).decode_image().random_grayscale(1.0)
     )
     expected = transforms.RandomGrayscale(p=1.0)(Image.open(path).convert("RGB"))
     np.testing.assert_array_equal(actual, np.asarray(expected))
@@ -750,7 +750,7 @@ def test_resize_random_pixels_and_degenerate_axes(
     image.save(class_dir / "sample.png")
     actual = _rivet_image(
         tmp_path,
-        rivet.scan_image_folder(tmp_path)
+        rivet.vision.scan_image_folder(tmp_path)
         .decode_image()
         .resize(target_size[1], target_size[0], mode),
     )
@@ -771,7 +771,7 @@ def test_hue_random_rgb_matches_pillow(tmp_path, factor):
     image = Image.fromarray(pixels)
     image.save(class_dir / "sample.png")
     actual = _rivet_image(
-        tmp_path, rivet.scan_image_folder(tmp_path).decode_image().hue(factor)
+        tmp_path, rivet.vision.scan_image_folder(tmp_path).decode_image().hue(factor)
     )
     np.testing.assert_array_equal(
         actual, np.asarray(functional.adjust_hue(image, factor))

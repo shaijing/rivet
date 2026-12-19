@@ -1,4 +1,4 @@
-use crate::errors::{RivetResult, invalid_argument};
+use crate::errors::{VisionResult, invalid_argument};
 use crate::transforms::{InterpolationMode, PadConfig, PaddingMode};
 use rivet_core::Generator;
 
@@ -41,7 +41,7 @@ impl CropAndPadConfig {
         h: usize,
         w: usize,
         rng: &mut Generator,
-    ) -> RivetResult<([u32; 4], PadConfig)> {
+    ) -> VisionResult<([u32; 4], PadConfig)> {
         if h == 0 || w == 0 || h > u32::MAX as usize || w > u32::MAX as usize {
             return Err(invalid_argument(
                 "CropAndPad requires nonempty spatial dimensions that fit u32",

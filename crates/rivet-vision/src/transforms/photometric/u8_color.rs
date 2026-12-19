@@ -1,4 +1,4 @@
-use crate::errors::{RivetResult, invalid_argument, invalid_shape};
+use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageSample};
 use crate::transforms::{contiguous_values, logical_offset};
 use rivet_core::{DType, Tensor};
@@ -15,7 +15,7 @@ impl InvertConfig {
         &self,
         sample: ImageSample,
         axis_order: ImageAxisOrder,
-    ) -> RivetResult<ImageSample> {
+    ) -> VisionResult<ImageSample> {
         map_u8(sample, axis_order, "invert", |value| 255 - value)
     }
 }
@@ -30,7 +30,7 @@ impl PosterizeConfig {
         Self { bits }
     }
 
-    pub fn validate(&self) -> RivetResult<()> {
+    pub fn validate(&self) -> VisionResult<()> {
         if (0..=8).contains(&self.bits) {
             Ok(())
         } else {
@@ -42,7 +42,7 @@ impl PosterizeConfig {
         &self,
         sample: ImageSample,
         axis_order: ImageAxisOrder,
-    ) -> RivetResult<ImageSample> {
+    ) -> VisionResult<ImageSample> {
         self.validate()?;
         let mask = if self.bits == 0 {
             0
@@ -67,7 +67,7 @@ impl SolarizeConfig {
         &self,
         sample: ImageSample,
         axis_order: ImageAxisOrder,
-    ) -> RivetResult<ImageSample> {
+    ) -> VisionResult<ImageSample> {
         map_u8(sample, axis_order, "solarize", |value| {
             if value >= self.threshold {
                 255 - value
@@ -90,7 +90,7 @@ impl AutocontrastConfig {
         &self,
         sample: ImageSample,
         axis_order: ImageAxisOrder,
-    ) -> RivetResult<ImageSample> {
+    ) -> VisionResult<ImageSample> {
         let sample = require_u8_image(sample, "autocontrast")?;
         let input = &sample.image;
         let dims = input.dims().to_vec();
@@ -179,7 +179,7 @@ impl EqualizeConfig {
         &self,
         sample: ImageSample,
         axis_order: ImageAxisOrder,
-    ) -> RivetResult<ImageSample> {
+    ) -> VisionResult<ImageSample> {
         let sample = require_u8_image(sample, "equalize")?;
         let input = &sample.image;
         let dims = input.dims().to_vec();
@@ -251,7 +251,7 @@ impl SharpnessConfig {
         Self { amount }
     }
 
-    pub fn validate(&self) -> RivetResult<()> {
+    pub fn validate(&self) -> VisionResult<()> {
         if self.amount.is_finite() && self.amount >= 0.0 {
             Ok(())
         } else {
@@ -265,7 +265,7 @@ impl SharpnessConfig {
         &self,
         sample: ImageSample,
         axis_order: ImageAxisOrder,
-    ) -> RivetResult<ImageSample> {
+    ) -> VisionResult<ImageSample> {
         self.validate()?;
         let sample = require_u8_image(sample, "sharpness")?;
         let input = &sample.image;
@@ -418,7 +418,7 @@ fn sharpness_rgb(
     })
 }
 
-fn require_u8_image(sample: ImageSample, op_name: &str) -> RivetResult<DecodedSample> {
+fn require_u8_image(sample: ImageSample, op_name: &str) -> VisionResult<DecodedSample> {
     let sample = sample.into_decoded()?;
     if sample.image.dtype() != DType::U8 || sample.image.rank() != 3 {
         return Err(invalid_argument(format!(
@@ -430,7 +430,7 @@ fn require_u8_image(sample: ImageSample, op_name: &str) -> RivetResult<DecodedSa
     Ok(sample)
 }
 
-fn image_dims(dims: &[usize], axis_order: ImageAxisOrder) -> RivetResult<(usize, usize, usize)> {
+fn image_dims(dims: &[usize], axis_order: ImageAxisOrder) -> VisionResult<(usize, usize, usize)> {
     if dims.len() != 3 {
         return Err(invalid_shape(format!(
             "U8 color kernel requires a rank-3 image, got shape {dims:?}"
@@ -486,7 +486,7 @@ fn map_u8<F>(
     _axis_order: ImageAxisOrder,
     op_name: &str,
     mut map: F,
-) -> RivetResult<ImageSample>
+) -> VisionResult<ImageSample>
 where
     F: FnMut(u8) -> u8,
 {

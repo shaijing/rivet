@@ -124,48 +124,6 @@ impl PlacementPlan {
     pub fn is_valid_for(&self, plan: &ImageGraph) -> bool {
         self.revision == Some(plan.revision())
     }
-
-    pub fn explain(
-        &self,
-        plan: &ImageGraph,
-        annotations: &PropertyAnnotations,
-    ) -> Result<String, PlacementError> {
-        if !self.is_valid_for(plan) || !annotations.is_valid_for(plan) {
-            return Err(PlacementError::StaleAnalysis);
-        }
-        let mut out = String::from("PlacementPlan\n");
-        for selected in &self.candidates {
-            let node = plan.node(selected.node)?;
-            let props = annotations.get(selected.node);
-            out.push_str(&format!(
-                "  %{} {:?} kernel={} device={:?} location={:?} parallelism={} cost={:.6}s host={}B(r{} w{}) device={}B(r{} w{}) transfer={}B({:.6}s) temp={}B alloc={} launch={} sync={} compute={:.6}s alignment={} contiguity={:?} fusion={:?} candidates={:?} shape={:?} dtype={:?} layout={:?}\n",
-                selected.node.index(), node.kind(), selected.kernel, selected.device, selected.location,
-                selected.parallelism, selected.cost.total_score, selected.cost.host_bytes,
-                selected.cost.host_bytes_read, selected.cost.host_bytes_written,
-                selected.cost.device_bytes, selected.cost.device_bytes_read,
-                selected.cost.device_bytes_written, selected.cost.transfer_bytes,
-                selected.cost.transfer_score,
-                selected.cost.temporary_bytes,
-                selected.cost.allocation_count, selected.cost.launch_count,
-                selected.cost.synchronization_count, selected.cost.compute_score,
-                selected.alignment_bytes, selected.contiguity, selected.fusion_tags, selected.alternatives,
-                props.and_then(|p| p.shape.as_ref()), props.and_then(|p| p.dtype.as_ref()),
-                props.and_then(|p| p.axis_order.as_ref()),
-            ));
-        }
-        for boundary in &self.transfer_boundaries {
-            out.push_str(&format!(
-                "  transfer before %{}: {:?} {:?} -> {:?} {}B estimated={:.6}s\n",
-                boundary.before.index(),
-                boundary.kind,
-                boundary.from,
-                boundary.to,
-                boundary.bytes,
-                boundary.estimated_seconds,
-            ));
-        }
-        Ok(out)
-    }
 }
 
 #[derive(Debug, Error)]
@@ -1042,7 +1000,7 @@ mod tests {
     }
 
     #[test]
-    fn unregistered_kernel_is_not_selected_and_explain_has_costs() {
+    fn unregistered_kernel_is_not_selected() {
         let mut plan = ImageGraph::new();
         let source = plan.add_node(ImageNode::new(
             NodeKind::Source,
@@ -1082,12 +1040,7 @@ mod tests {
         });
         props.certify_preserved(&plan);
         let placement = place(&plan, &props, &caps, &MachineProfile::default()).unwrap();
-        assert!(
-            placement
-                .explain(&plan, &props)
-                .unwrap()
-                .contains("compute=")
-        );
+        assert!(placement.is_valid_for(&plan));
     }
     #[test]
     fn greedy_dag_placement_can_duplicate_shared_transfers() {

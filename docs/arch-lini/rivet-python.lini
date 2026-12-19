@@ -33,7 +33,7 @@
 }
 
 |group#public| "Python namespace" { cell: 1 2; } [
-  |box#root| "rivet.__init__\nbackwards-compatible root namespace" .public
+  |box#root| "rivet.__init__\ntensor API and domain modules" .public
   |box#vision| "rivet.vision\ncanonical image namespace" .public
   |box#helpers| "HF / Arrow helpers\nscan, load and batch functions" .public
 

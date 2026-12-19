@@ -1,4 +1,4 @@
-use crate::errors::{RivetResult, invalid_argument};
+use crate::errors::{VisionResult, invalid_argument};
 use crate::sample::image::ImageAxisOrder;
 use rivet_core::{DType, Generator, Tensor, TensorElement};
 
@@ -9,7 +9,7 @@ pub(crate) fn apply(
     width: usize,
     fills: [f32; 2],
     mut replacement: impl FnMut(usize, usize) -> Option<bool>,
-) -> RivetResult<Tensor> {
+) -> VisionResult<Tensor> {
     if !matches!(input.dtype(), DType::U8 | DType::F32) {
         return Err(invalid_argument(
             "pixel masks require uint8 or float32 input",
@@ -103,7 +103,7 @@ pub(in crate::transforms) fn salt_and_pepper(
     amount: f64,
     salt_ratio: f64,
     rng: &mut Generator,
-) -> RivetResult<Tensor> {
+) -> VisionResult<Tensor> {
     let white = if input.dtype() == DType::U8 {
         255.0
     } else {
@@ -124,7 +124,7 @@ pub(in crate::transforms) fn grid_dropout(
     ratio: f64,
     fill: f32,
     rng: &mut Generator,
-) -> RivetResult<Tensor> {
+) -> VisionResult<Tensor> {
     let (rows, cols) = sample_grid_dropout(size, unit_size, ratio, rng)?;
     apply(input, axis, size.0, size.1, [fill; 2], |y, x| {
         (rows[y] && cols[x]).then_some(false)
@@ -136,7 +136,7 @@ pub(crate) fn sample_grid_dropout(
     unit_size: usize,
     ratio: f64,
     rng: &mut Generator,
-) -> RivetResult<(Vec<bool>, Vec<bool>)> {
+) -> VisionResult<(Vec<bool>, Vec<bool>)> {
     let hole = ((unit_size as f64 * ratio).floor() as usize).clamp(1, unit_size - 1);
     let offsets = 0..unit_size - hole + 1;
     let y_offset = rng.gen_range_usize(offsets.clone())?;
@@ -160,7 +160,7 @@ pub(in crate::transforms) fn coarse_dropout(
     hole_width: (u32, u32),
     fill: f32,
     rng: &mut Generator,
-) -> RivetResult<Tensor> {
+) -> VisionResult<Tensor> {
     let rectangles = sample_coarse_dropout(size, holes, hole_height, hole_width, rng)?;
     if rectangles.is_empty() {
         return Ok(input.clone());
@@ -181,7 +181,7 @@ pub(crate) fn sample_coarse_dropout(
     hole_height: (u32, u32),
     hole_width: (u32, u32),
     rng: &mut Generator,
-) -> RivetResult<Vec<DropoutRectangle>> {
+) -> VisionResult<Vec<DropoutRectangle>> {
     let (height, width) = size;
     if height == 0 || width == 0 {
         return Err(invalid_argument("CoarseDropout requires a nonempty image"));
@@ -276,7 +276,7 @@ impl PixelDropoutConfig {
         axis: ImageAxisOrder,
         rng: &mut Generator,
         record: Option<&mut Vec<bool>>,
-    ) -> RivetResult<Tensor> {
+    ) -> VisionResult<Tensor> {
         if input.rank() != 3 || !matches!(input.dtype(), DType::U8 | DType::F32) {
             return Err(invalid_argument(
                 "PixelDropout requires rank-3 uint8 or float32 input",
@@ -409,7 +409,7 @@ impl ChannelDropoutConfig {
         input: &Tensor,
         axis: ImageAxisOrder,
         rng: &mut Generator,
-    ) -> RivetResult<Tensor> {
+    ) -> VisionResult<Tensor> {
         if input.rank() != 3 || !matches!(input.dtype(), DType::U8 | DType::F32) {
             return Err(invalid_argument(
                 "ChannelDropout requires rank-3 uint8 or float32 input",
@@ -563,9 +563,14 @@ impl XyMaskingConfig {
             && self.fill.is_finite()
     }
 
-    pub(crate) fn sample(&self, h: usize, w: usize, rng: &mut Generator) -> RivetResult<StripMask> {
+    pub(crate) fn sample(
+        &self,
+        h: usize,
+        w: usize,
+        rng: &mut Generator,
+    ) -> VisionResult<StripMask> {
         let mut axis =
-            |length: usize, (lo, hi): (u32, u32), size: StripLength| -> RivetResult<Vec<bool>> {
+            |length: usize, (lo, hi): (u32, u32), size: StripLength| -> VisionResult<Vec<bool>> {
                 let mut mask = vec![false; length];
                 let count = rng.gen_range_usize(lo as usize..hi as usize + 1)?;
                 let (lo, hi) = size.bounds(length);
@@ -589,7 +594,7 @@ impl XyMaskingConfig {
         input: &Tensor,
         axis: ImageAxisOrder,
         mask: &StripMask,
-    ) -> RivetResult<Tensor> {
+    ) -> VisionResult<Tensor> {
         if !matches!(input.dtype(), DType::U8 | DType::F32) {
             return Err(invalid_argument(
                 "XYMasking requires uint8 or float32 input",

@@ -1,6 +1,6 @@
 //! Augment precomputed real spectrograms in FT or CFT layout.
-use crate::Generator;
-use crate::errors::{RivetResult, invalid_argument, invalid_shape};
+use crate::errors::{VisionResult, invalid_argument, invalid_shape};
+use rivet_core::Generator;
 use rivet_core::{DType, Tensor};
 
 #[derive(Clone, Copy, Debug)]
@@ -16,7 +16,7 @@ pub struct SpectrogramSample {
 }
 
 impl SpectrogramSample {
-    pub fn validate(&self) -> RivetResult<()> {
+    pub fn validate(&self) -> VisionResult<()> {
         if !matches!(self.spectrogram.dims(), [_, _] | [_, _, _])
             || self.spectrogram.dims().contains(&0)
         {
@@ -39,7 +39,7 @@ impl SpectrogramSample {
         axis: SpectrogramAxis,
         max_length: usize,
         rng: &mut Generator,
-    ) -> RivetResult<Self> {
+    ) -> VisionResult<Self> {
         self.validate()?;
         if max_length == 0 {
             return Err(invalid_argument("spectrogram mask length must be positive"));
@@ -67,7 +67,7 @@ impl SpectrogramSample {
         Ok(self)
     }
 
-    pub fn time_reverse(mut self) -> RivetResult<Self> {
+    pub fn time_reverse(mut self) -> VisionResult<Self> {
         self.validate()?;
         self.spectrogram = self.spectrogram.flip(&[self.spectrogram.rank() - 1])?;
         Ok(self)

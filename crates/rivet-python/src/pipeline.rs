@@ -2,11 +2,13 @@ use crate::error::to_py_err;
 use crate::loader::PyDataLoader;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
+use rivet_core::DType;
 use rivet_vision::api::{
-    DType, ElasticTransformConfig, ImagePipeline, InterpolationMode, LetterBoxConfig,
-    PerspectiveConfig, Point2, RandomAffineConfig, RandomPerspectiveConfig, RotationAngle,
-    TransformSequence, V2Config,
+    ElasticTransformConfig, ImagePipeline, InterpolationMode, LetterBoxConfig, PerspectiveConfig,
+    Point2, RandomAffineConfig, RandomPerspectiveConfig, RotationAngle, TransformSequence,
+    V2Config,
 };
+use rivet_vision::pipeline::ImageOptimizationOptions;
 
 pub(crate) fn lambda_config(
     callbacks: [(&'static str, Option<Py<PyAny>>); 5],
@@ -2899,6 +2901,53 @@ impl PyTransform {
     }
 }
 
+/// Controls image graph rewrites for previews and execution.
+#[pyclass(name = "ImageOptimizationOptions", module = "rivet.vision", frozen)]
+pub(crate) struct PyImageOptimizationOptions(ImageOptimizationOptions);
+
+#[pymethods]
+impl PyImageOptimizationOptions {
+    #[new]
+    #[pyo3(signature=(*,common_subplan_elimination=None,canonicalize_selections=None,canonicalize_layouts=None,allow_float_reassociation=None))]
+    fn new(
+        common_subplan_elimination: Option<bool>,
+        canonicalize_selections: Option<bool>,
+        canonicalize_layouts: Option<bool>,
+        allow_float_reassociation: Option<bool>,
+    ) -> Self {
+        let defaults = ImageOptimizationOptions::default();
+        Self(ImageOptimizationOptions {
+            common_subplan_elimination: common_subplan_elimination
+                .unwrap_or(defaults.common_subplan_elimination),
+            canonicalize_selections: canonicalize_selections
+                .unwrap_or(defaults.canonicalize_selections),
+            canonicalize_layouts: canonicalize_layouts.unwrap_or(defaults.canonicalize_layouts),
+            allow_float_reassociation: allow_float_reassociation
+                .unwrap_or(defaults.allow_float_reassociation),
+        })
+    }
+    #[getter]
+    fn common_subplan_elimination(&self) -> bool {
+        self.0.common_subplan_elimination
+    }
+    #[getter]
+    fn canonicalize_selections(&self) -> bool {
+        self.0.canonicalize_selections
+    }
+    #[getter]
+    fn canonicalize_layouts(&self) -> bool {
+        self.0.canonicalize_layouts
+    }
+    #[getter]
+    fn allow_float_reassociation(&self) -> bool {
+        self.0.allow_float_reassociation
+    }
+}
+
+fn image_options(options: Option<&PyImageOptimizationOptions>) -> ImageOptimizationOptions {
+    options.map(|v| v.0).unwrap_or_default()
+}
+
 #[pyclass(name = "_ImagePipeline")]
 pub(crate) struct PyImagePipeline {
     pub(crate) inner: ImagePipeline,
@@ -5649,28 +5698,32 @@ impl PyImagePipeline {
     }
 
     /// Bound decode and batch tensor allocations managed by the DAG executor.
+    fn stage_queue_max_bytes(&self, bytes: usize) -> Self {
+        Self {
+            inner: self.inner.clone().stage_queue_max_bytes(bytes),
+        }
+    }
+
+    fn dag_max_value_logical_bytes(&self, bytes: usize) -> Self {
+        Self {
+            inner: self.inner.clone().dag_max_value_logical_bytes(bytes),
+        }
+    }
+
     fn dag_managed_budget_bytes(&self, bytes: usize) -> Self {
         Self {
             inner: self.inner.clone().dag_managed_budget_bytes(bytes),
         }
     }
 
-    fn profiling(&self, enabled: bool) -> Self {
-        Self {
-            inner: self.inner.clone().profiling(enabled),
-        }
-    }
-
-    fn execute(&self) -> PyResult<PyDataLoader> {
+    #[pyo3(signature=(options=None))]
+    fn execute(&self, options: Option<&PyImageOptimizationOptions>) -> PyResult<PyDataLoader> {
         Ok(PyDataLoader::from_inner(
-            self.inner.clone().compile().map_err(to_py_err)?,
+            self.inner
+                .clone()
+                .compile_with_options(image_options(options))
+                .map_err(to_py_err)?,
         ))
-    }
-
-    fn explain(&self) -> PyResult<String> {
-        self.inner
-            .optimization_explain(Default::default())
-            .map_err(to_py_err)
     }
 }
 

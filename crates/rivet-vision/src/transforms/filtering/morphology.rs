@@ -1,4 +1,4 @@
-use crate::errors::{RivetResult, invalid_argument};
+use crate::errors::{VisionResult, invalid_argument};
 use crate::sample::image::ImageAxisOrder;
 use rivet_core::{Tensor, TensorElement};
 
@@ -20,7 +20,7 @@ impl MorphologicalConfig {
         (1..=127).contains(&self.scale.0) && (1..=127).contains(&self.scale.1)
     }
 
-    pub(crate) fn apply(&self, input: &Tensor, axis: ImageAxisOrder) -> RivetResult<Tensor> {
+    pub(crate) fn apply(&self, input: &Tensor, axis: ImageAxisOrder) -> VisionResult<Tensor> {
         let ([height, width, channels], [ay, ax, ac]) = match (input.dims(), axis) {
             (&[h, w], _) => ([h, w, 1], [0, 1, 2]),
             (&[h, w, c], ImageAxisOrder::Hwc) => ([h, w, c], [0, 1, 2]),

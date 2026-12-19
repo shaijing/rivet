@@ -1,5 +1,5 @@
 use super::StructuredSample;
-use crate::errors::{RivetResult, invalid_argument};
+use crate::errors::{VisionResult, invalid_argument};
 use crate::transforms::{
     V2Config, replace_spatial_pixels, sample_coarse_dropout, sample_grid_dropout,
 };
@@ -33,7 +33,7 @@ impl StructuredDropoutConfig {
             SpatialDropout::Grid { .. } => "GridDropout",
         }
     }
-    pub fn validate(&self) -> RivetResult<()> {
+    pub fn validate(&self) -> VisionResult<()> {
         if !(0.0..=1.0).contains(&self.min_visibility) {
             return Err(invalid_argument("dropout min_visibility must be in [0, 1]"));
         }
@@ -63,7 +63,7 @@ impl StructuredSample {
         self,
         config: &StructuredDropoutConfig,
         rng: &mut Generator,
-    ) -> RivetResult<Self> {
+    ) -> VisionResult<Self> {
         config.validate()?;
         let (h, w) = self.size()?;
         match config.pattern {
@@ -96,7 +96,7 @@ fn apply(
     h: usize,
     w: usize,
     covers: impl Fn(usize, usize) -> bool,
-) -> RivetResult<StructuredSample> {
+) -> VisionResult<StructuredSample> {
     sample.image = replace_spatial_pixels(
         &sample.image,
         sample.axis_order,

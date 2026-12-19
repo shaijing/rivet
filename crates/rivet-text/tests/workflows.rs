@@ -657,8 +657,6 @@ fn text_pipeline_reports_batch_shape_and_dtype() {
         })
         .batch(2, true);
     assert_eq!(pipeline.output_shape().unwrap(), [Some(2), Some(4)]);
-    assert!(pipeline.explain().unwrap().contains("I64"));
-    assert!(pipeline.explain().unwrap().contains("Tokenize"));
 }
 
 #[test]
@@ -737,30 +735,13 @@ fn empty_batches_and_empty_sequences_remain_well_defined() {
     assert_eq!(batch.labels.unwrap().dims(), [2, 0]);
 }
 #[test]
-fn text_pipelines_keep_resource_identity_sampling_options_and_labels() {
+fn text_pipelines_keep_sampling_options_and_labels() {
     let tokenizer = tokenizer();
-    assert_eq!(tokenizer.identity(), tokenizer.clone().identity());
     let pipeline = TextPipeline::from_samples(vec![sample("hello")], tokenizer.clone())
         .indices(vec![0, 0])
         .shuffle(11)
         .epoch(7)
         .labels(LabelMode::None);
-    let description = pipeline.explain().unwrap();
-    assert_eq!(description, pipeline.clone().explain().unwrap());
-    for field in [
-        "indices=Some(2)",
-        "shuffle=Some(11)",
-        "epoch=7",
-        "labels=None",
-    ] {
-        assert!(description.contains(field));
-    }
-    let other = TextPipeline::from_samples(vec![sample("world")], tokenizer)
-        .indices(vec![0, 0])
-        .shuffle(11)
-        .epoch(7)
-        .labels(LabelMode::None);
-    assert_ne!(description, other.explain().unwrap());
     assert_eq!(
         pipeline
             .compile()
@@ -856,8 +837,6 @@ fn text_pipeline_applies_noise_before_tokenization_and_keys_it_by_source_index()
     ];
     let pipeline = TextPipeline::from_samples(source, tokenizer())
         .noise(TextNoise::new(TextNoiseKind::WordSwap, 0.1).unwrap(), 42);
-    let plan = pipeline.explain().unwrap();
-    assert!(plan.find("TextNoise").unwrap() < plan.find("Tokenize").unwrap());
     let batch = pipeline
         .clone()
         .indices(vec![1, 0, 1])

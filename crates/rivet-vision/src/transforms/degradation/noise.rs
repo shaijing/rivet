@@ -1,8 +1,8 @@
-use crate::errors::{RivetResult, invalid_argument};
+use crate::errors::{VisionResult, invalid_argument};
 use crate::transforms::contiguous_values;
 use rivet_core::{DType, Generator, LayoutRef, Tensor, TensorElement};
 
-pub(in crate::transforms) fn validate_gaussian_noise(mean: f64, sigma: f64) -> RivetResult<()> {
+pub(in crate::transforms) fn validate_gaussian_noise(mean: f64, sigma: f64) -> VisionResult<()> {
     if !mean.is_finite() || !sigma.is_finite() || sigma < 0.0 {
         return Err(invalid_argument("invalid GaussianNoise parameters"));
     }
@@ -63,7 +63,7 @@ pub fn gaussian_noise(
     sigma: f64,
     clip: bool,
     rng: &mut Generator,
-) -> RivetResult<Tensor> {
+) -> VisionResult<Tensor> {
     validate_gaussian_noise(mean, sigma)?;
     if !matches!(input.dtype(), DType::U8 | DType::F32) {
         return Err(invalid_argument(
@@ -107,7 +107,7 @@ pub fn gaussian_noise(
     })?)
 }
 
-pub(in crate::transforms) fn validate_shot_noise(intensity: f32) -> RivetResult<()> {
+pub(in crate::transforms) fn validate_shot_noise(intensity: f32) -> VisionResult<()> {
     if !intensity.is_finite() || intensity < 0.0 {
         return Err(invalid_argument(
             "ShotNoise intensity must be finite and nonnegative",
@@ -121,7 +121,7 @@ pub(in crate::transforms) fn validate_shot_noise(intensity: f32) -> RivetResult<
 /// Each element receives independent standard normal noise scaled by
 /// `intensity * sqrt(max(pixel, 0) + 0.5)`. Results are clipped to [0, 1].
 /// Shape is preserved for strided views and tensors with batch or frame dimensions.
-pub fn shot_noise(input: &Tensor, intensity: f32, rng: &mut Generator) -> RivetResult<Tensor> {
+pub fn shot_noise(input: &Tensor, intensity: f32, rng: &mut Generator) -> VisionResult<Tensor> {
     validate_shot_noise(intensity)?;
     if input.dtype() != DType::F32 {
         return Err(invalid_argument("ShotNoise requires float32 input"));
@@ -215,7 +215,7 @@ pub(in crate::transforms) fn iso_noise(
     color_shift: f64,
     intensity: f64,
     rng: &mut Generator,
-) -> RivetResult<Tensor> {
+) -> VisionResult<Tensor> {
     if !matches!(input.dims(), [h, w, 3] if *h > 0 && *w > 0)
         || !matches!(input.dtype(), DType::U8 | DType::F32)
     {
@@ -280,7 +280,7 @@ pub(in crate::transforms) fn film_grain(
     size: usize,
     per_channel: bool,
     rng: &mut Generator,
-) -> RivetResult<Tensor> {
+) -> VisionResult<Tensor> {
     let [h, w, channels] = *input.dims() else {
         return Err(invalid_argument("FilmGrain expects rank-3 HWC input"));
     };
@@ -376,7 +376,7 @@ pub(in crate::transforms) fn multiplicative_noise(
     per_channel: bool,
     elementwise: bool,
     rng: &mut Generator,
-) -> RivetResult<Tensor> {
+) -> VisionResult<Tensor> {
     let (low, high) = multiplier;
     apply_sampled_noise(
         input,
@@ -399,7 +399,7 @@ fn apply_sampled_noise(
     active: impl Fn(usize, usize) -> bool,
     mut sample: impl FnMut(usize) -> f64,
     combine: impl Fn(f64, f64) -> f64,
-) -> RivetResult<Tensor> {
+) -> VisionResult<Tensor> {
     let [h, w, channels] = *input.dims() else {
         return Err(invalid_argument(format!("{name} expects rank-3 HWC input")));
     };
@@ -590,7 +590,7 @@ pub(in crate::transforms) fn additive_noise(
     distribution: &AdditiveDistribution,
     sharing: NoiseSharing,
     rng: &mut Generator,
-) -> RivetResult<Tensor> {
+) -> VisionResult<Tensor> {
     if let AdditiveDistribution::Uniform(ranges) = distribution
         && ranges.len() != 1
         && input.dims().get(2) != Some(&ranges.len())
@@ -673,7 +673,7 @@ pub(in crate::transforms) fn rgb_shift(
     input: &Tensor,
     ranges: &[(f64, f64); 3],
     rng: &mut Generator,
-) -> RivetResult<Tensor> {
+) -> VisionResult<Tensor> {
     if !matches!(input.dims(), [_, _, 3]) {
         return Err(invalid_argument("RGBShift requires HWC RGB input"));
     }
@@ -692,7 +692,7 @@ pub(in crate::transforms) fn rgb_shift(
     )
 }
 
-pub(crate) fn validate_rician_std([low, high]: [f64; 2]) -> RivetResult<()> {
+pub(crate) fn validate_rician_std([low, high]: [f64; 2]) -> VisionResult<()> {
     if !(0.0..=1.0).contains(&low) || !(low..=1.0).contains(&high) {
         return Err(invalid_argument(
             "RicianNoise requires an ordered std range in [0, 1]",
@@ -707,7 +707,7 @@ pub(crate) fn rician_noise(
     std_range: [f64; 2],
     per_channel: bool,
     rng: &mut Generator,
-) -> RivetResult<Tensor> {
+) -> VisionResult<Tensor> {
     validate_rician_std(std_range)?;
     if !matches!(input.dtype(), DType::U8 | DType::F32) || channels == 0 {
         return Err(invalid_argument(

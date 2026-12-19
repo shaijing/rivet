@@ -41,7 +41,10 @@ impl PyDataLoader {
 
     fn pull(&mut self) -> rivet_vision::api::VisionResult<Option<ImageBatch>> {
         match &mut self.prefetched {
-            Some(loader) => loader.get_mut().unwrap().next_batch(),
+            Some(loader) => loader
+                .get_mut()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .next_batch(),
             None => self.inner.as_mut().expect("live data loader").next_batch(),
         }
     }

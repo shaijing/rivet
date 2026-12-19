@@ -1,5 +1,5 @@
 use super::StructuredSample;
-use crate::errors::{RivetResult, invalid_argument, invalid_shape};
+use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use rivet_core::{Generator, Tensor};
 use std::collections::BTreeSet;
 
@@ -11,7 +11,7 @@ pub struct MaskDropoutConfig {
 }
 
 impl MaskDropoutConfig {
-    pub fn validate(&self) -> RivetResult<()> {
+    pub fn validate(&self) -> VisionResult<()> {
         let (lo, hi) = self.max_objects_range;
         if lo > hi || !self.fill.is_finite() {
             return Err(invalid_argument("invalid MaskDropout configuration"));
@@ -25,7 +25,7 @@ impl StructuredSample {
         mut self,
         config: &MaskDropoutConfig,
         rng: &mut Generator,
-    ) -> RivetResult<Self> {
+    ) -> VisionResult<Self> {
         config.validate()?;
         let Some(mask) = &self.masks else {
             return Ok(self);
@@ -76,7 +76,7 @@ pub(super) fn object_pixels(
     mask: &Tensor,
     h: usize,
     w: usize,
-) -> RivetResult<(Vec<i64>, Vec<i64>)> {
+) -> VisionResult<(Vec<i64>, Vec<i64>)> {
     let pixels = mask
         .with_host_storage(|storage, layout| {
             let mut pixels = Vec::with_capacity(layout.checked_elem_count()?);

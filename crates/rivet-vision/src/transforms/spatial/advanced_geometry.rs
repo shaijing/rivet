@@ -1,6 +1,6 @@
 use super::elastic_map::ElasticMap;
 use super::resize::InterpolationMode;
-use crate::errors::{RivetResult, invalid_argument, invalid_shape};
+use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageSample};
 use crate::transforms::logical_offset;
 use rivet_core::{DType, Generator, Tensor};
@@ -64,7 +64,7 @@ impl ArbitraryRotateConfig {
         self
     }
 
-    pub fn validate(&self) -> RivetResult<()> {
+    pub fn validate(&self) -> VisionResult<()> {
         if !self.angle.is_finite() {
             return Err(invalid_argument("arbitrary rotation angle must be finite"));
         }
@@ -81,7 +81,7 @@ impl ArbitraryRotateConfig {
         &self,
         sample: ImageSample,
         axis_order: ImageAxisOrder,
-    ) -> RivetResult<ImageSample> {
+    ) -> VisionResult<ImageSample> {
         self.validate()?;
         let sample = require_u8_image(sample, "arbitrary rotation")?;
         let dims = sample.image.dims();
@@ -141,7 +141,7 @@ impl AffineConfig {
         self.center = Some(center);
         self
     }
-    pub fn validate(&self) -> RivetResult<()> {
+    pub fn validate(&self) -> VisionResult<()> {
         if !self.angle.is_finite()
             || !self.scale.is_finite()
             || self.scale <= 0.0
@@ -160,7 +160,7 @@ impl AffineConfig {
         }
         validate_interpolation(self.interpolation, "affine")
     }
-    pub fn apply(&self, sample: ImageSample, axis: ImageAxisOrder) -> RivetResult<ImageSample> {
+    pub fn apply(&self, sample: ImageSample, axis: ImageAxisOrder) -> VisionResult<ImageSample> {
         self.validate()?;
         self.apply_backend::<false>(sample, axis)
     }
@@ -168,7 +168,7 @@ impl AffineConfig {
         &self,
         sample: ImageSample,
         axis: ImageAxisOrder,
-    ) -> RivetResult<ImageSample> {
+    ) -> VisionResult<ImageSample> {
         let sample = require_u8_image(sample, "affine")?;
         let (height, width, _) = image_dims(sample.image.dims(), axis)?;
         let angle = f64::from(self.angle).to_radians();
@@ -290,7 +290,7 @@ impl RandomAffineConfig {
         self
     }
 
-    pub fn validate(&self) -> RivetResult<()> {
+    pub fn validate(&self) -> VisionResult<()> {
         let degrees = self.degree_range.unwrap_or([-self.degrees, self.degrees]);
         if degrees.iter().any(|v| !v.is_finite()) || degrees[0] > degrees[1] {
             return Err(invalid_argument(
@@ -335,7 +335,7 @@ impl RandomAffineConfig {
         sample: ImageSample,
         rng: &mut Generator,
         axis_order: ImageAxisOrder,
-    ) -> RivetResult<ImageSample> {
+    ) -> VisionResult<ImageSample> {
         self.validate()?;
         let sample = require_u8_image(sample, "random affine")?;
         let dims = sample.image.dims();
@@ -415,7 +415,7 @@ impl PerspectiveConfig {
         self
     }
 
-    pub fn validate(&self) -> RivetResult<()> {
+    pub fn validate(&self) -> VisionResult<()> {
         if self
             .start_points
             .iter()
@@ -433,7 +433,7 @@ impl PerspectiveConfig {
         &self,
         sample: ImageSample,
         axis_order: ImageAxisOrder,
-    ) -> RivetResult<ImageSample> {
+    ) -> VisionResult<ImageSample> {
         self.validate()?;
         let sample = require_u8_image(sample, "perspective")?;
         warp_perspective(
@@ -481,7 +481,7 @@ impl RandomPerspectiveConfig {
         self
     }
 
-    pub fn validate(&self) -> RivetResult<()> {
+    pub fn validate(&self) -> VisionResult<()> {
         if !self.distortion_scale.is_finite() || !(0.0..=1.0).contains(&self.distortion_scale) {
             return Err(invalid_argument(
                 "random perspective distortion_scale must be finite and in [0, 1]",
@@ -500,7 +500,7 @@ impl RandomPerspectiveConfig {
         sample: ImageSample,
         rng: &mut Generator,
         axis_order: ImageAxisOrder,
-    ) -> RivetResult<ImageSample> {
+    ) -> VisionResult<ImageSample> {
         self.validate()?;
         let sample = sample.into_decoded()?;
         if !rng.gen_bool(self.probability)? {
@@ -584,7 +584,7 @@ impl ElasticTransformConfig {
         self
     }
 
-    pub fn validate(&self) -> RivetResult<()> {
+    pub fn validate(&self) -> VisionResult<()> {
         if !self.alpha.is_finite() || self.alpha < 0.0 {
             return Err(invalid_argument(
                 "elastic transform alpha must be finite and non-negative",
@@ -611,7 +611,7 @@ impl ElasticTransformConfig {
         sample: ImageSample,
         rng: &mut Generator,
         axis_order: ImageAxisOrder,
-    ) -> RivetResult<ImageSample> {
+    ) -> VisionResult<ImageSample> {
         self.validate()?;
         let sample = require_u8_image(sample, "elastic transform")?;
         let dims = sample.image.dims();
@@ -625,7 +625,7 @@ impl ElasticTransformConfig {
         height: usize,
         width: usize,
         rng: &mut Generator,
-    ) -> RivetResult<ElasticMap> {
+    ) -> VisionResult<ElasticMap> {
         let count = height
             .checked_mul(width)
             .ok_or_else(|| invalid_shape("elastic transform image is too large"))?;
@@ -659,7 +659,7 @@ impl ElasticTransformConfig {
         sample: DecodedSample,
         axis_order: ImageAxisOrder,
         map: &ElasticMap,
-    ) -> RivetResult<ImageSample> {
+    ) -> VisionResult<ImageSample> {
         use super::remap::SpatialRemap;
         warp_decoded::<true, _>(
             sample,
@@ -684,7 +684,7 @@ pub(crate) fn policy_warp<const TENSOR: bool>(
     magnitude: f64,
     interpolation: InterpolationMode,
     fill: u8,
-) -> RivetResult<ImageSample> {
+) -> VisionResult<ImageSample> {
     let sample = require_u8_image(sample, "policy geometry")?;
     let (h, w, _) = image_dims(sample.image.dims(), ImageAxisOrder::Hwc)?;
     let mut m = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
@@ -826,7 +826,7 @@ pub(crate) fn pillow_affine_map(
     }
 }
 
-fn validate_interpolation(mode: InterpolationMode, op_name: &str) -> RivetResult<()> {
+fn validate_interpolation(mode: InterpolationMode, op_name: &str) -> VisionResult<()> {
     match mode {
         InterpolationMode::Nearest | InterpolationMode::Bilinear | InterpolationMode::Bicubic => {
             Ok(())
@@ -839,7 +839,7 @@ fn validate_interpolation(mode: InterpolationMode, op_name: &str) -> RivetResult
     }
 }
 
-fn require_u8_image(sample: ImageSample, op_name: &str) -> RivetResult<DecodedSample> {
+fn require_u8_image(sample: ImageSample, op_name: &str) -> VisionResult<DecodedSample> {
     let sample = sample.into_decoded()?;
     if sample.image.dtype() != DType::U8 || sample.image.rank() != 3 {
         return Err(invalid_argument(format!(
@@ -851,7 +851,7 @@ fn require_u8_image(sample: ImageSample, op_name: &str) -> RivetResult<DecodedSa
     Ok(sample)
 }
 
-fn image_dims(dims: &[usize], axis_order: ImageAxisOrder) -> RivetResult<(usize, usize, usize)> {
+fn image_dims(dims: &[usize], axis_order: ImageAxisOrder) -> VisionResult<(usize, usize, usize)> {
     if dims.len() != 3 {
         return Err(invalid_shape(format!(
             "advanced geometry requires a rank-3 image, got shape {dims:?}"
@@ -878,7 +878,7 @@ fn warp_perspective(
     fill: u8,
     fill_channels: Option<[u8; 3]>,
     op_name: &str,
-) -> RivetResult<DecodedSample> {
+) -> VisionResult<DecodedSample> {
     let inverse = homography(end_points, start_points)
         .ok_or_else(|| invalid_argument(format!("{op_name} points define a singular transform")))?;
     let dims = sample.image.dims();
@@ -909,7 +909,7 @@ pub(in crate::transforms) fn warp_decoded<const TENSOR: bool, F>(
     fill_channels: Option<[u8; 3]>,
     op_name: &str,
     mut map: F,
-) -> RivetResult<DecodedSample>
+) -> VisionResult<DecodedSample>
 where
     F: FnMut(usize, usize) -> [f64; 2],
 {
@@ -1283,7 +1283,7 @@ pub(in crate::transforms) fn chromatic_aberration(
     red: f64,
     blue: f64,
     interpolation: InterpolationMode,
-) -> RivetResult<Tensor> {
+) -> VisionResult<Tensor> {
     crate::transforms::with_rgb_pixels(input, "ChromaticAberration", |pixels, width, height| {
         let cx = (width as f64 - 1.0) * 0.5;
         let cy = (height as f64 - 1.0) * 0.5;
@@ -1573,7 +1573,7 @@ pub struct SafeRotateConfig {
 }
 
 impl SafeRotateConfig {
-    pub(in crate::transforms) fn validate(&self) -> RivetResult<()> {
+    pub(in crate::transforms) fn validate(&self) -> VisionResult<()> {
         let (lo, hi) = self.angle_range;
         if !lo.is_finite() || !hi.is_finite() || lo > hi {
             return Err(invalid_argument(
@@ -1600,7 +1600,7 @@ impl SafeRotateConfig {
         sample: ImageSample,
         axis: ImageAxisOrder,
         matrix: [f64; 6],
-    ) -> RivetResult<ImageSample> {
+    ) -> VisionResult<ImageSample> {
         let sample = require_u8_image(sample, "SafeRotate")?;
         let (h, w, _) = image_dims(sample.image.dims(), axis)?;
         if matrix == [1.0, 0.0, 0.0, 0.0, 1.0, 0.0] {

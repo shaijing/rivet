@@ -1,4 +1,4 @@
-use crate::errors::{RivetResult, invalid_argument};
+use crate::errors::{VisionResult, invalid_argument};
 use crate::transforms::InterpolationMode;
 use rivet_core::Generator;
 
@@ -31,7 +31,7 @@ impl LongestMaxSizeConfig {
         matches!(&self.limit, LongestSizeLimit::Longest(sizes) if sizes.len() > 1)
     }
 
-    pub(crate) fn dimensions(&self, w: usize, h: usize, choice: usize) -> RivetResult<(u32, u32)> {
+    pub(crate) fn dimensions(&self, w: usize, h: usize, choice: usize) -> VisionResult<(u32, u32)> {
         let (w, h) = (w as u64, h as u64);
         if w == 0 || h == 0 || w > u64::from(u32::MAX) || h > u64::from(u32::MAX) {
             return Err(invalid_argument(
@@ -76,7 +76,7 @@ impl LongestMaxSizeConfig {
         w: usize,
         h: usize,
         rng: &mut Generator,
-    ) -> RivetResult<(u32, u32)> {
+    ) -> VisionResult<(u32, u32)> {
         let choice = if let LongestSizeLimit::Longest(sizes) = &self.limit
             && sizes.len() > 1
         {
@@ -94,7 +94,7 @@ pub(crate) fn sample_scale(
     x: (f64, f64),
     y: Option<(f64, f64)>,
     rng: &mut Generator,
-) -> RivetResult<(u32, u32)> {
+) -> VisionResult<(u32, u32)> {
     let mut sample = |(lo, hi)| (1.0 + lo) + rng.next_f64() * (hi - lo);
     let sx = sample(x);
     let sy = y.map_or(sx, sample);

@@ -1,4 +1,4 @@
-use crate::errors::RivetResult;
+use crate::errors::VisionResult;
 use crate::transforms::{InterpolationMode, spatial::remap::SpatialRemap};
 use rivet_core::Generator;
 
@@ -32,7 +32,7 @@ impl WaterRefractionConfig {
             )
     }
 
-    pub(crate) fn sample(&self, h: usize, w: usize, rng: &mut Generator) -> RivetResult<WaterMap> {
+    pub(crate) fn sample(&self, h: usize, w: usize, rng: &mut Generator) -> VisionResult<WaterMap> {
         let (min, max) = self.num_waves_range;
         let count = rng.gen_range_usize(min as usize..max as usize + 1)?;
         let tau = std::f64::consts::TAU;

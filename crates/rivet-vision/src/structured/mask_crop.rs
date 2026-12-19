@@ -1,5 +1,5 @@
 use super::StructuredSample;
-use crate::errors::{RivetResult, invalid_argument, invalid_shape};
+use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use rivet_core::{Generator, Tensor};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -11,7 +11,7 @@ pub struct CropNonEmptyMaskConfig {
 }
 
 impl CropNonEmptyMaskConfig {
-    pub fn validate(&self) -> RivetResult<()> {
+    pub fn validate(&self) -> VisionResult<()> {
         if self.width == 0 || self.height == 0 {
             return Err(invalid_argument(
                 "CropNonEmptyMaskIfExists requires positive dimensions",
@@ -26,7 +26,7 @@ impl StructuredSample {
         self,
         config: &CropNonEmptyMaskConfig,
         rng: &mut Generator,
-    ) -> RivetResult<Self> {
+    ) -> VisionResult<Self> {
         config.validate()?;
         let (height, width) = self.size()?;
         let (crop_w, crop_h) = (config.width as usize, config.height as usize);
@@ -71,7 +71,7 @@ fn mask_point(
     mask: &Tensor,
     config: &CropNonEmptyMaskConfig,
     rng: &mut Generator,
-) -> RivetResult<Option<(usize, usize)>> {
+) -> VisionResult<Option<(usize, usize)>> {
     let mask = if mask.rank() == 2 {
         mask.unsqueeze(0)?
     } else {

@@ -1,4 +1,4 @@
-use crate::errors::{RivetResult, invalid_argument};
+use crate::errors::{VisionResult, invalid_argument};
 use crate::transforms::{ReferenceImages, contiguous_values};
 use rivet_core::{Generator, Tensor, TensorElement};
 use std::sync::Arc;
@@ -31,12 +31,12 @@ impl PixelDistributionAdaptationConfig {
         references: ReferenceImages,
         mode: DistributionMode,
         blend_range: (f64, f64),
-    ) -> RivetResult<Self> {
+    ) -> VisionResult<Self> {
         let stats = references
             .images()
             .iter()
             .map(statistics)
-            .collect::<RivetResult<_>>()?;
+            .collect::<VisionResult<_>>()?;
         let config = Self {
             references: Arc::new(stats),
             mode,
@@ -61,7 +61,7 @@ impl PixelDistributionAdaptationConfig {
         &self,
         input: &Tensor,
         rng: &mut Generator,
-    ) -> RivetResult<Tensor> {
+    ) -> VisionResult<Tensor> {
         let channels = channels(input)?;
         if input.rank() != 3 || channels != self.channels() {
             return Err(invalid_argument(
@@ -107,7 +107,7 @@ impl PixelDistributionAdaptationConfig {
     }
 }
 
-fn channels(input: &Tensor) -> RivetResult<usize> {
+fn channels(input: &Tensor) -> VisionResult<usize> {
     match input.dims() {
         &[h, w] | &[h, w, 1] if h > 0 && w > 0 => Ok(1),
         &[h, w, 3] if h > 0 && w > 0 => Ok(3),
@@ -117,7 +117,7 @@ fn channels(input: &Tensor) -> RivetResult<usize> {
     }
 }
 
-fn statistics(input: &Tensor) -> RivetResult<Statistics> {
+fn statistics(input: &Tensor) -> VisionResult<Statistics> {
     let channels = channels(input)?;
     let input = input.contiguous()?;
     Ok(

@@ -1,4 +1,4 @@
-use crate::errors::{RivetResult, invalid_argument, invalid_shape};
+use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageBatch};
 use rivet_core::{DType, Device, Tensor};
 
@@ -32,7 +32,7 @@ impl ImageBatchBuilder {
         }
     }
 
-    pub fn push(&mut self, sample: DecodedSample) -> RivetResult<()> {
+    pub fn push(&mut self, sample: DecodedSample) -> VisionResult<()> {
         let shape = sample.image.dims();
         if let Some(expected) = &self.expected_shape {
             if expected.as_slice() != shape {
@@ -62,12 +62,12 @@ impl ImageBatchBuilder {
         Ok(())
     }
 
-    pub fn finish(self) -> RivetResult<ImageBatch> {
+    pub fn finish(self) -> VisionResult<ImageBatch> {
         let labels = Tensor::from_vec(self.labels, [self.images.len()], &Device::Host)?;
         Self::finish_images(self.images, labels)
     }
 
-    pub(crate) fn finish_reusing_labels(self, staging: &mut Vec<i64>) -> RivetResult<ImageBatch> {
+    pub(crate) fn finish_reusing_labels(self, staging: &mut Vec<i64>) -> VisionResult<ImageBatch> {
         // Tensor construction copies into independent aligned storage. The
         // staging vector remains reusable even while prior batches are live.
         let labels = Tensor::from_slice(&self.labels, [self.images.len()], &Device::Host);
@@ -76,7 +76,7 @@ impl ImageBatchBuilder {
         Self::finish_images(self.images, labels?)
     }
 
-    fn finish_images(samples: Vec<Tensor>, labels: Tensor) -> RivetResult<ImageBatch> {
+    fn finish_images(samples: Vec<Tensor>, labels: Tensor) -> VisionResult<ImageBatch> {
         let images = if samples.is_empty() {
             Tensor::from_vec(Vec::<u8>::new(), [0usize], &Device::Host)?
         } else {

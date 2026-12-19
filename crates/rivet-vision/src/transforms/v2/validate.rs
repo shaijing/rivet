@@ -1,10 +1,10 @@
 use super::V2Config;
-use crate::errors::{RivetResult, invalid_argument};
+use crate::errors::{VisionResult, invalid_argument};
 use crate::transforms::{AdvancedBlurConfig, InterpolationMode, degradation};
 use rivet_core::DType;
 
 impl V2Config {
-    pub fn validate(&self) -> RivetResult<()> {
+    pub fn validate(&self) -> VisionResult<()> {
         let valid = match self {
             Self::AnnotationArtifacts(config) => config.valid(),
             Self::Fda(config) => config.valid(),

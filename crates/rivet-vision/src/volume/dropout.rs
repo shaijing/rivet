@@ -1,6 +1,6 @@
 use super::VolumeSample;
 use super::crop_pad::crop_offset;
-use crate::errors::{RivetResult, invalid_argument};
+use crate::errors::{VisionResult, invalid_argument};
 use rivet_core::{DType, Tensor};
 
 #[derive(Clone, Debug)]
@@ -23,7 +23,7 @@ impl VolumeSample {
         mut self,
         config: &CoarseDropout3DConfig,
         rng: &mut rivet_core::Generator,
-    ) -> RivetResult<Self> {
+    ) -> VisionResult<Self> {
         self.validate()?;
         let shape = self.spatial_shape()?;
         let channels = self.volume.dims().get(3).copied().unwrap_or(1);
@@ -116,7 +116,7 @@ fn erase_volume(
     holes: &[VolumeHole],
     fill: &[f32],
     mask_fill: Option<i64>,
-) -> RivetResult<Tensor> {
+) -> VisionResult<Tensor> {
     let input = input.contiguous()?;
     let channels = input.dims().get(3).copied().unwrap_or(1);
     let mut intervals = Vec::with_capacity(holes.len());

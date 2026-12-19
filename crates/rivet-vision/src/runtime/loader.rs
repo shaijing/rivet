@@ -1,13 +1,13 @@
 use crate::batch::ImageBatchBuilder;
-use crate::errors::{RivetError, RivetResult};
+use crate::errors::{VisionError, VisionResult};
 use crate::pipeline::{ImageExecutionGraph, ImageGraphInfo};
-use crate::sample::image::{DecodedSample, ImageBatch, ImageSample};
-use crate::sampler::IndexSampler;
-use rivet_exec::physical::{KernelStage, PhysicalNodeKind, PhysicalProfiler};
-use rivet_exec::runtime::{
+use crate::runtime::schedule::{KernelStage, PhysicalNodeKind};
+use crate::runtime::{
     DagMemoryAdmission, DagPipelineExecutor, PhysicalPipelineAdapter, PhysicalPipelineExecutor,
     PipelineError,
 };
+use crate::sample::image::{DecodedSample, ImageBatch, ImageSample};
+use rivet_data::sampler::IndexSampler;
 use std::sync::Arc;
 
 struct ImagePipelineAdapter {
@@ -20,7 +20,7 @@ impl PhysicalPipelineAdapter for ImagePipelineAdapter {
     type Output = DecodedSample;
     type Batch = ImageBatch;
     type BatchBuilder = ImageBatchBuilder;
-    type Error = RivetError;
+    type Error = VisionError;
 
     fn batch_size(&self) -> usize {
         self.graph.batch.size
@@ -49,7 +49,7 @@ impl PhysicalPipelineAdapter for ImagePipelineAdapter {
         lightweight_dense_path.then_some(16)
     }
 
-    fn fetch_samples(&self, indices: &[usize]) -> Result<Vec<ImageSample>, RivetError> {
+    fn fetch_samples(&self, indices: &[usize]) -> Result<Vec<ImageSample>, VisionError> {
         self.graph.source.get_many(indices)
     }
 
@@ -57,7 +57,7 @@ impl PhysicalPipelineAdapter for ImagePipelineAdapter {
         &self,
         sample: ImageSample,
         sample_index: usize,
-    ) -> Result<ImageSample, RivetError> {
+    ) -> Result<ImageSample, VisionError> {
         self.graph.decode_sample(sample, sample_index)
     }
 
@@ -65,7 +65,7 @@ impl PhysicalPipelineAdapter for ImagePipelineAdapter {
         &self,
         sample: ImageSample,
         sample_index: usize,
-    ) -> Result<DecodedSample, RivetError> {
+    ) -> Result<DecodedSample, VisionError> {
         if self.decode_stage {
             self.graph.apply_sample_transforms(sample, sample_index)
         } else {
@@ -73,8 +73,8 @@ impl PhysicalPipelineAdapter for ImagePipelineAdapter {
         }
     }
 
-    fn worker_panic_error(&self, worker_id: usize, sample_index: usize) -> RivetError {
-        RivetError::Worker(format!(
+    fn worker_panic_error(&self, worker_id: usize, sample_index: usize) -> VisionError {
+        VisionError::Worker(format!(
             "worker {worker_id} panicked while processing sample {sample_index}"
         ))
     }
@@ -86,10 +86,6 @@ impl PhysicalPipelineAdapter for ImagePipelineAdapter {
         }
     }
 
-    fn output_bytes(&self, output: &DecodedSample) -> usize {
-        output.image.logical_bytes()
-    }
-
     fn batch_bytes(&self, batch: &ImageBatch) -> usize {
         batch
             .images
@@ -97,7 +93,7 @@ impl PhysicalPipelineAdapter for ImagePipelineAdapter {
             .saturating_add(batch.labels.logical_bytes())
     }
 
-    fn fetch_batch(&self, indices: &[usize]) -> Result<Option<ImageBatch>, RivetError> {
+    fn fetch_batch(&self, indices: &[usize]) -> Result<Option<ImageBatch>, VisionError> {
         self.graph.source.get_batch(indices).transpose()
     }
 
@@ -109,22 +105,22 @@ impl PhysicalPipelineAdapter for ImagePipelineAdapter {
         &self,
         builder: &mut ImageBatchBuilder,
         sample: DecodedSample,
-    ) -> Result<(), RivetError> {
+    ) -> Result<(), VisionError> {
         builder.push(sample)
     }
 
-    fn finish_batch(&self, builder: ImageBatchBuilder) -> Result<ImageBatch, RivetError> {
+    fn finish_batch(&self, builder: ImageBatchBuilder) -> Result<ImageBatch, VisionError> {
         builder.finish()
     }
 
-    fn apply_batch(&self, batch: ImageBatch) -> Result<ImageBatch, RivetError> {
+    fn apply_batch(&self, batch: ImageBatch) -> Result<ImageBatch, VisionError> {
         self.graph.apply_batch_ops(batch)
     }
 }
 
 enum ImageExecutor {
     Linear(Box<PhysicalPipelineExecutor<ImagePipelineAdapter>>),
-    Dag(DagPipelineExecutor),
+    Dag(Box<DagPipelineExecutor>),
 }
 
 pub struct ImageDataLoader {
@@ -140,20 +136,26 @@ pub struct ImageDataLoader {
 
 /// Ordered image batches submitted to a device by a background thread.
 pub struct PrefetchedImageLoader {
-    receiver: Option<std::sync::mpsc::Receiver<RivetResult<ImageBatch>>>,
+    receiver: Option<std::sync::mpsc::Receiver<VisionResult<ImageBatch>>>,
     worker: Option<std::thread::JoinHandle<()>>,
 }
 
 impl PrefetchedImageLoader {
     /// Returns device tensors without waiting for their PJRT completion fences.
-    pub fn next_batch(&mut self) -> RivetResult<Option<ImageBatch>> {
+    pub fn next_batch(&mut self) -> VisionResult<Option<ImageBatch>> {
         if let Some(rx) = &self.receiver {
             if let Ok(batch) = rx.recv() {
                 return batch.map(Some);
             }
             self.receiver.take();
-            if self.worker.take().unwrap().join().is_err() {
-                return Err(RivetError::Worker("device prefetch thread panicked".into()));
+            if self
+                .worker
+                .take()
+                .is_some_and(|handle| handle.join().is_err())
+            {
+                return Err(VisionError::Worker(
+                    "device prefetch thread panicked".into(),
+                ));
             }
         }
         Ok(None)
@@ -161,7 +163,7 @@ impl PrefetchedImageLoader {
 }
 
 impl Iterator for PrefetchedImageLoader {
-    type Item = RivetResult<ImageBatch>;
+    type Item = VisionResult<ImageBatch>;
 
     fn next(&mut self) -> Option<Self::Item> {
         self.next_batch().transpose()
@@ -190,7 +192,7 @@ impl ImageDataLoader {
         mut self,
         device: rivet_core::Device,
         depth: usize,
-    ) -> RivetResult<PrefetchedImageLoader> {
+    ) -> VisionResult<PrefetchedImageLoader> {
         if depth == 0 {
             return Err(crate::errors::invalid_argument(
                 "device prefetch depth must be positive",
@@ -214,7 +216,7 @@ impl ImageDataLoader {
                     }
                 }
             })
-            .map_err(|error| RivetError::Worker(error.to_string()))?;
+            .map_err(|error| VisionError::Worker(error.to_string()))?;
         Ok(PrefetchedImageLoader {
             receiver: Some(receiver),
             worker: Some(worker),
@@ -225,7 +227,7 @@ impl ImageDataLoader {
         graph: Arc<ImageExecutionGraph>,
         sampler: IndexSampler,
         config: super::RuntimeConfig,
-    ) -> RivetResult<Self> {
+    ) -> VisionResult<Self> {
         let executor = if graph.linear {
             let physical = graph.executable.as_ref();
             let decode_stage = physical
@@ -243,15 +245,14 @@ impl ImageDataLoader {
                     config.prefetch_batches,
                     config.stage_queue_max_bytes,
                     physical,
-                    config.profiling_enabled,
                 )
-                .map_err(|error| RivetError::Worker(error.to_string()))?,
+                .map_err(|error| VisionError::Worker(error.to_string()))?,
             ))
         } else {
             let admission = config
                 .dag_managed_budget_bytes
                 .map(|bytes| DagMemoryAdmission {
-                    budget: rivet_exec::memory::ManagedMemoryBudget::new(bytes),
+                    budget: crate::runtime::memory::ManagedMemoryBudget::new(bytes),
                     bytes_per_morsel: graph.managed_bytes_per_morsel.unwrap_or(bytes).min(bytes),
                 });
             let mut executor = DagPipelineExecutor::with_managed_admission(
@@ -260,25 +261,23 @@ impl ImageDataLoader {
                 graph.batch.drop_last,
                 config.num_workers,
                 config.prefetch_batches,
-                rivet_exec::memory::GraphMemoryLimits {
+                crate::runtime::memory::GraphMemoryLimits {
                     max_value_logical_bytes: config
                         .dag_max_value_logical_bytes
                         .unwrap_or(config.stage_queue_max_bytes),
                     ..Default::default()
                 },
-                config.profiling_enabled,
                 admission,
             )
-            .map_err(|error| RivetError::Worker(error.to_string()))?;
+            .map_err(|error| VisionError::Worker(error.to_string()))?;
             if let Some(preflight) = graph.managed_preflight {
                 let source = graph.source.clone();
                 let max_encoded_bytes = config.stage_queue_max_bytes;
-                let profiler = executor.profiler();
                 executor = executor.with_preflight(max_encoded_bytes, move |morsel| {
-                    preflight.prepare(&source, morsel, max_encoded_bytes, &profiler)
+                    preflight.prepare(&source, morsel, max_encoded_bytes)
                 });
             }
-            ImageExecutor::Dag(executor)
+            ImageExecutor::Dag(Box::new(executor))
         };
         Ok(Self {
             info: graph.info.clone(),
@@ -302,7 +301,7 @@ impl ImageDataLoader {
         self
     }
 
-    pub fn next_batch(&mut self) -> RivetResult<Option<ImageBatch>> {
+    pub fn next_batch(&mut self) -> VisionResult<Option<ImageBatch>> {
         if self.mix_failed {
             return Ok(None);
         }
@@ -311,14 +310,14 @@ impl ImageDataLoader {
                 executor
                     .next_batch(&mut self.sampler)
                     .map_err(|error| match error {
-                        PipelineError::Runtime(error) => RivetError::Worker(error.to_string()),
+                        PipelineError::Runtime(error) => VisionError::Worker(error.to_string()),
                         PipelineError::Domain(error) => error,
                     })
             }
             ImageExecutor::Dag(executor) => {
                 let result = executor
                     .next_morsel(&mut self.sampler)
-                    .map_err(|error| RivetError::Worker(error.to_string()))?
+                    .map_err(|error| VisionError::Worker(error.to_string()))?
                     .map(ImageExecutionGraph::output_batch)
                     .transpose();
                 if result.is_err() {
@@ -351,37 +350,19 @@ impl ImageDataLoader {
     }
 
     /// The graph and operator mapping used by this loader.
-    pub fn physical_explanation(&self) -> RivetResult<rivet_exec::physical::PhysicalExplanation> {
+    #[cfg(test)]
+    pub(crate) fn schedule_info(&self) -> VisionResult<crate::runtime::schedule::ScheduleInfo> {
         self.graph
             .executable
-            .explanation()
-            .map_err(|error| RivetError::Worker(error.to_string()))
+            .schedule_info()
+            .map_err(|error| VisionError::Worker(error.to_string()))
     }
 
-    pub fn physical_explain(&mut self) -> RivetResult<String> {
-        match &mut self.executor {
-            ImageExecutor::Linear(executor) => executor
-                .physical_explain()
-                .map_err(|error| RivetError::Worker(error.to_string())),
-            ImageExecutor::Dag(executor) => Ok(format!(
-                "{}Runtime path: DAG morsel executor\n{}",
-                self.graph.explanation,
-                executor.memory_explain()
-            )),
-        }
-    }
-
-    pub fn managed_memory_snapshot(&self) -> Option<rivet_exec::memory::ManagedMemorySnapshot> {
+    #[cfg(test)]
+    pub(crate) fn managed_memory_snapshot(&self) -> Option<super::memory::ManagedMemorySnapshot> {
         match &self.executor {
             ImageExecutor::Linear(_) => None,
             ImageExecutor::Dag(executor) => executor.managed_memory_snapshot(),
-        }
-    }
-
-    pub fn profiler(&self) -> PhysicalProfiler {
-        match &self.executor {
-            ImageExecutor::Linear(executor) => executor.profiler(),
-            ImageExecutor::Dag(executor) => executor.profiler(),
         }
     }
 
@@ -396,7 +377,7 @@ impl ImageDataLoader {
 
 /// Fallible iterator over an [`ImageDataLoader`]'s batches.
 ///
-/// Item is `RivetResult<ImageBatch>` so errors are reported once and then
+/// Item is `VisionResult<ImageBatch>` so errors are reported once and then
 /// the iterator terminates: after EOF or a single error, every further
 /// `next()` returns `None`. This matches the loader's terminal failed-state
 /// model instead of yielding endless error items.
@@ -406,7 +387,7 @@ pub struct ImageDataLoaderIter<'a> {
 }
 
 impl Iterator for ImageDataLoaderIter<'_> {
-    type Item = RivetResult<ImageBatch>;
+    type Item = VisionResult<ImageBatch>;
 
     fn next(&mut self) -> Option<Self::Item> {
         if self.done {
@@ -428,7 +409,7 @@ impl Iterator for ImageDataLoaderIter<'_> {
 }
 
 impl<'a> IntoIterator for &'a mut ImageDataLoader {
-    type Item = RivetResult<ImageBatch>;
+    type Item = VisionResult<ImageBatch>;
     type IntoIter = ImageDataLoaderIter<'a>;
 
     fn into_iter(self) -> Self::IntoIter {
@@ -547,12 +528,7 @@ mod tests {
                 };
                 let mut loader = pipeline.batch(2, false).compile().unwrap();
                 assert_eq!(loader.info.views_per_sample, views);
-                assert!(
-                    loader
-                        .physical_explain()
-                        .unwrap()
-                        .contains("DAG morsel executor")
-                );
+
                 let batches = drain(&mut loader);
                 assert_eq!(calls.load(Ordering::Relaxed), 2);
                 assert_eq!(batches.len(), 2);
@@ -682,34 +658,9 @@ mod tests {
         let mut loader = pipeline(4, 0)
             .normalize(vec![0.0; 3], vec![1.0; 3])
             .batch(2, false)
-            .profiling(true)
             .compile()
             .unwrap();
-        let physical = loader.physical_explain().unwrap();
-        assert!(physical.contains("ExecutableGraph"));
-        assert!(physical.contains("Sampler lane=Cpu"));
-        assert!(physical.contains("Source lane=Io"));
-        assert!(physical.contains("Decode lane=Cpu"));
-        assert!(physical.contains("Batch lane=Cpu"));
-        assert!(physical.contains("BatchKernel lane=Cpu"));
-        assert!(physical.contains("Sink lane=Cpu"));
-        assert!(physical.contains("Runtime path: fused CPU pull executor"));
-        assert!(
-            physical.find("Batch lane=Cpu").unwrap()
-                < physical.find("BatchKernel lane=Cpu").unwrap()
-        );
-        assert!(
-            physical.find("Sampler lane=Cpu").unwrap() < physical.find("Source lane=Io").unwrap()
-        );
-
         assert_eq!(drain(&mut loader).len(), 2);
-        assert!(
-            loader
-                .profiler()
-                .snapshot()
-                .values()
-                .any(|entry| { entry.executions > 0 && entry.elapsed.as_nanos() > 0 })
-        );
     }
 
     #[test]
@@ -740,7 +691,10 @@ mod tests {
     }
 
     fn drain(loader: &mut ImageDataLoader) -> Vec<ImageBatch> {
-        loader.into_iter().collect::<RivetResult<Vec<_>>>().unwrap()
+        loader
+            .into_iter()
+            .collect::<VisionResult<Vec<_>>>()
+            .unwrap()
     }
 
     fn assert_batches_equal(left: &[ImageBatch], right: &[ImageBatch]) {
@@ -1081,7 +1035,7 @@ mod tests {
         assert!(make().prefetch_to_device(device.clone(), 0).is_err());
         for depth in [1, 3] {
             let mut loader = make().prefetch_to_device(device.clone(), depth).unwrap();
-            let actual = loader.by_ref().collect::<RivetResult<Vec<_>>>().unwrap();
+            let actual = loader.by_ref().collect::<VisionResult<Vec<_>>>().unwrap();
             assert_batches_equal(&expected, &actual);
             assert!(loader.next_batch().unwrap().is_none());
             let mut early = make().prefetch_to_device(device.clone(), depth).unwrap();
@@ -1326,7 +1280,7 @@ mod tests {
 
         let batches = (&mut loader)
             .into_iter()
-            .collect::<RivetResult<Vec<_>>>()
+            .collect::<VisionResult<Vec<_>>>()
             .unwrap();
         assert_eq!(batches.len(), 3);
         assert_eq!(labels(&batches[0]), vec![0, 1, 2, 3]);
@@ -1394,11 +1348,11 @@ mod tests {
 
         let via_iter = via_iter_loader
             .iter()
-            .collect::<RivetResult<Vec<_>>>()
+            .collect::<VisionResult<Vec<_>>>()
             .unwrap();
         let via_into = (&mut via_into_loader)
             .into_iter()
-            .collect::<RivetResult<Vec<_>>>()
+            .collect::<VisionResult<Vec<_>>>()
             .unwrap();
         assert_batches_equal(&via_iter, &via_into);
     }
@@ -1498,21 +1452,20 @@ mod tests {
         assert!(matches!(linear.executor, ImageExecutor::Linear(_)));
         let mut dag = build();
         assert_eq!(
-            linear.physical_explanation().unwrap(),
-            dag.physical_explanation().unwrap()
+            linear.schedule_info().unwrap(),
+            dag.schedule_info().unwrap()
         );
-        dag.executor = ImageExecutor::Dag(
-            DagPipelineExecutor::new(
+        dag.executor = ImageExecutor::Dag(Box::new(
+            DagPipelineExecutor::with_memory_limits(
                 Arc::clone(&dag.graph.executable),
                 dag.graph.batch.size,
                 dag.graph.batch.drop_last,
                 3,
                 3,
-                usize::MAX,
-                true,
+                Default::default(),
             )
             .unwrap(),
-        );
+        ));
 
         let linear_batches = drain(&mut linear);
         let dag_batches = drain(&mut dag);
@@ -1545,8 +1498,7 @@ mod tests {
             .take(8)
             .shuffle(19)
             .decode_image()
-            .workers(workers)
-            .profiling(true);
+            .workers(workers);
             let mut logical = builder.to_graph();
             let decoded = logical
                 .nodes()
@@ -1577,11 +1529,7 @@ mod tests {
             let sink = logical.add_node(ImageNode::new(NodeKind::Sink, [batch], None));
             logical.set_root(sink).unwrap();
             let mut loader = ImagePipeline::compile_graph(logical, 0).unwrap();
-            let explanation = loader.physical_explain().unwrap();
-            assert!(
-                explanation.find("Sampler lane=Cpu").unwrap()
-                    < explanation.find("Source lane=Io").unwrap()
-            );
+
             let batches = drain(&mut loader);
             let output_labels = batches.iter().flat_map(labels).collect::<Vec<_>>();
             let mut expected = pipeline(11, 0)

@@ -4,6 +4,7 @@ use pyo3::prelude::*;
 
 mod cuda;
 mod dataset;
+
 mod dlpack;
 mod download;
 mod dtype;
@@ -49,6 +50,7 @@ fn _rivet(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<dataset::PyImageFolderDataset>()?;
     m.add_class::<loader::PyDataLoader>()?;
     m.add_class::<pipeline::PyTransform>()?;
+    m.add_class::<pipeline::PyImageOptimizationOptions>()?;
     m.add_class::<pipeline::PyImagePipeline>()?;
     m.add_class::<structured::PyAnnotatedSample>()?;
     m.add_class::<structured::PyStructuredPipeline>()?;

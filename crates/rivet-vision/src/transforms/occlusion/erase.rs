@@ -1,4 +1,4 @@
-use crate::errors::{RivetResult, invalid_argument, invalid_shape};
+use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use crate::sample::image::{ImageAxisOrder, ImageSample};
 use crate::transforms::logical_offset;
 use rivet_core::{DType, Generator, Tensor};
@@ -28,7 +28,7 @@ impl EraseConfig {
             value,
         }
     }
-    pub fn validate(&self) -> RivetResult<()> {
+    pub fn validate(&self) -> VisionResult<()> {
         if self.value.is_empty() || self.value.iter().any(|v| !v.is_finite()) {
             return Err(invalid_argument(
                 "erase fill must be a nonempty finite scalar or channel list",
@@ -41,7 +41,7 @@ impl EraseConfig {
         }
         Ok(())
     }
-    pub fn apply(&self, sample: ImageSample, axis: ImageAxisOrder) -> RivetResult<ImageSample> {
+    pub fn apply(&self, sample: ImageSample, axis: ImageAxisOrder) -> VisionResult<ImageSample> {
         self.validate()?;
         let sample = sample.into_decoded()?;
         let d = sample.image.dims();
@@ -207,7 +207,7 @@ impl RandomErasingConfig {
         self
     }
 
-    pub fn validate(&self) -> RivetResult<()> {
+    pub fn validate(&self) -> VisionResult<()> {
         if !(0.0..=1.0).contains(&self.probability) {
             return Err(invalid_argument(
                 "random_erasing probability must be in [0.0, 1.0]",
@@ -288,7 +288,7 @@ impl RandomErasingConfig {
         sample: ImageSample,
         rng: &mut Generator,
         axis_order: ImageAxisOrder,
-    ) -> RivetResult<ImageSample> {
+    ) -> VisionResult<ImageSample> {
         self.validate()?;
         let sample = sample.into_decoded()?;
         if sample.image.rank() != 3 {

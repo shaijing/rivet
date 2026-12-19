@@ -1,5 +1,5 @@
 use super::{ExecutionKind, ImageOp, PipelineImageState};
-use crate::errors::{RivetResult, invalid_argument, invalid_pipeline};
+use crate::errors::{VisionResult, invalid_argument, invalid_pipeline};
 use crate::pipeline::op::SampleContext;
 use crate::pipeline::op::choice::{choice_cumulative_weights, choose_branch};
 use crate::sample::image::{ImageAxisOrder, ImageSample};
@@ -12,7 +12,7 @@ impl ImageOp {
         sample: ImageSample,
         ctx: &SampleContext,
         input_layout: ImageAxisOrder,
-    ) -> RivetResult<ImageSample> {
+    ) -> VisionResult<ImageSample> {
         let random_key = self
             .random_key_kind()
             .map(|kind| OpKey::from_parts(kind, 0));
@@ -33,7 +33,7 @@ impl ImageOp {
         ctx: &SampleContext,
         input_state: PipelineImageState,
         random_key: Option<OpKey>,
-    ) -> RivetResult<ImageSample> {
+    ) -> VisionResult<ImageSample> {
         let input_layout = match input_state {
             PipelineImageState::Encoded => ImageAxisOrder::Hwc,
             PipelineImageState::Decoded { axis_order, .. } => axis_order,
@@ -191,7 +191,7 @@ impl ImageOp {
         sample: ImageSample,
         ctx: &SampleContext,
         input_state: PipelineImageState,
-    ) -> RivetResult<ImageSample> {
+    ) -> VisionResult<ImageSample> {
         let random_key = self
             .random_key_kind()
             .map(|kind| OpKey::from_parts(kind, 0));
@@ -204,7 +204,7 @@ impl ImageOp {
         ctx: &SampleContext,
         input_state: PipelineImageState,
         random_key: Option<OpKey>,
-    ) -> RivetResult<ImageSample> {
+    ) -> VisionResult<ImageSample> {
         if self.execution_kind() != ExecutionKind::Sample {
             return Err(invalid_pipeline(format!(
                 "{} is a batch-stage operation",
@@ -225,7 +225,7 @@ impl ImageOp {
         ctx: &SampleContext,
         input_state: PipelineImageState,
         random_key: Option<OpKey>,
-    ) -> RivetResult<ImageSample> {
+    ) -> VisionResult<ImageSample> {
         self.apply_with_state(sample, ctx, input_state, random_key)
     }
 
@@ -233,7 +233,7 @@ impl ImageOp {
         &self,
         batch: rivet_core::Tensor,
         input_layout: ImageAxisOrder,
-    ) -> RivetResult<rivet_core::Tensor> {
+    ) -> VisionResult<rivet_core::Tensor> {
         match self {
             Self::V2(op) => op.apply_batch(batch, input_layout),
             Self::Normalize(op) => op.apply_batch(batch, input_layout),
@@ -253,7 +253,7 @@ fn apply_sequence(
     ctx: &SampleContext,
     mut state: PipelineImageState,
     parent_key: OpKey,
-) -> RivetResult<(ImageSample, PipelineImageState)> {
+) -> VisionResult<(ImageSample, PipelineImageState)> {
     for (index, op) in ops.iter().enumerate() {
         let random_key = nested_random_key(ops, index, parent_key);
         sample = op.apply_sample_with_key(sample, ctx, state, random_key)?;
@@ -269,7 +269,7 @@ fn apply_ordered_sequence(
     ctx: &SampleContext,
     mut state: PipelineImageState,
     parent_key: OpKey,
-) -> RivetResult<(ImageSample, PipelineImageState)> {
+) -> VisionResult<(ImageSample, PipelineImageState)> {
     for &index in order {
         let op = &ops[index];
         let random_key = nested_random_key(ops, index, parent_key);
@@ -292,10 +292,10 @@ fn required_rng(
     ctx: &SampleContext,
     random_key: Option<OpKey>,
     op_name: &str,
-) -> RivetResult<Generator> {
+) -> VisionResult<Generator> {
     Ok(ctx.stream(required_key(random_key, op_name)?))
 }
 
-fn required_key(random_key: Option<OpKey>, op_name: &str) -> RivetResult<OpKey> {
+fn required_key(random_key: Option<OpKey>, op_name: &str) -> VisionResult<OpKey> {
     random_key.ok_or_else(|| invalid_pipeline(format!("{op_name} is missing its random key")))
 }

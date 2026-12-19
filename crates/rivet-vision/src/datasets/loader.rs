@@ -1,5 +1,5 @@
 use crate::datasets::ArrowImageDataset;
-use crate::errors::{RivetResult, invalid_argument as vision_invalid_argument};
+use crate::errors::{VisionResult, invalid_argument as vision_invalid_argument};
 use crate::source::ImageSource;
 use arrow::datatypes::DataType;
 use rivet_data::dataset::source::Dataset;
@@ -80,7 +80,7 @@ impl Default for LoadDatasetOptions {
 pub fn load_dataset<'a>(
     location: impl Into<DatasetLocation<'a>>,
     options: &LoadDatasetOptions,
-) -> RivetResult<DatasetLoadResult<ImageSource>> {
+) -> VisionResult<DatasetLoadResult<ImageSource>> {
     load_dataset_with_torch(location, options, None)
 }
 
@@ -89,7 +89,7 @@ pub fn load_dataset_with_torch<'a>(
     location: impl Into<DatasetLocation<'a>>,
     options: &LoadDatasetOptions,
     torch: Option<&dyn TorchDatasetProvider>,
-) -> RivetResult<DatasetLoadResult<ImageSource>> {
+) -> VisionResult<DatasetLoadResult<ImageSource>> {
     let location = location.into();
     if let Some(byte_limit) = options.memory_limit_bytes {
         let DatasetLocation::Remote(source) = location else {
@@ -213,7 +213,7 @@ pub fn load_dataset_with_torch<'a>(
 fn open_arrow_bundle(
     root: &Path,
     options: &LoadDatasetOptions,
-) -> RivetResult<DatasetLoadResult<ImageSource>> {
+) -> VisionResult<DatasetLoadResult<ImageSource>> {
     let manifest = DatasetManifest::read(root)?;
     let (image_column, label_column, label_dtype) =
         manifest_columns(&manifest, &options.image_column, &options.label_column)?;
@@ -241,7 +241,7 @@ fn open_arrow_bundle(
     )))
 }
 
-fn validate_cached_path(path: &Path, cache_root: Option<&Path>) -> RivetResult<()> {
+fn validate_cached_path(path: &Path, cache_root: Option<&Path>) -> VisionResult<()> {
     if let Some(cache_root) = cache_root
         && !path
             .canonicalize()
@@ -260,7 +260,7 @@ fn manifest_columns(
     manifest: &DatasetManifest,
     fallback_image_column: &str,
     fallback_label_column: &str,
-) -> RivetResult<(String, String, Option<String>)> {
+) -> VisionResult<(String, String, Option<String>)> {
     if manifest.features.is_empty() {
         return Ok((
             fallback_image_column.to_owned(),
@@ -311,7 +311,7 @@ fn validate_label_dtype(
     schema: &arrow::datatypes::Schema,
     column: &str,
     expected: Option<&str>,
-) -> RivetResult<()> {
+) -> VisionResult<()> {
     let Some(expected) = expected else {
         return Ok(());
     };

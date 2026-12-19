@@ -22,7 +22,7 @@ def source(tmp_path):
 
 
 def output(root, build):
-    return next(build(rivet.scan_image_folder(root).decode_image()).batch(1).execute())[
+    return next(build(rivet.vision.scan_image_folder(root).decode_image()).batch(1).execute())[
         "images"
     ][0]
 
@@ -237,7 +237,7 @@ def test_native_random_policies_reproducible_across_workers(source, builder):
 
     def run(workers):
         return next(
-            builder(rivet.scan_image_folder(root).decode_image())
+            builder(rivet.vision.scan_image_folder(root).decode_image())
             .seed(37)
             .workers(workers)
             .batch(1)

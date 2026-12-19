@@ -1,4 +1,4 @@
-use crate::errors::{RivetResult, invalid_argument};
+use crate::errors::{VisionResult, invalid_argument};
 use crate::transforms::contiguous_values;
 use rivet_core::{Generator, Tensor, TensorElement};
 use std::sync::Arc;
@@ -13,7 +13,7 @@ impl PartialEq for ReferenceImages {
 }
 
 impl ReferenceImages {
-    pub fn new(images: Vec<Tensor>) -> RivetResult<Self> {
+    pub fn new(images: Vec<Tensor>) -> VisionResult<Self> {
         if images.is_empty() {
             return Err(invalid_argument("at least one reference image is required"));
         }
@@ -33,7 +33,7 @@ impl ReferenceImages {
     }
 }
 
-fn reference_shape(input: &Tensor) -> RivetResult<usize> {
+fn reference_shape(input: &Tensor) -> VisionResult<usize> {
     match input.dims() {
         &[h, w] if h > 0 && w > 0 => {}
         &[h, w, c] if h > 0 && w > 0 && c > 0 => return Ok(c),
@@ -54,12 +54,12 @@ pub struct HistogramMatchingConfig {
 }
 
 impl HistogramMatchingConfig {
-    pub fn new(references: ReferenceImages, blend_range: (f64, f64)) -> RivetResult<Self> {
+    pub fn new(references: ReferenceImages, blend_range: (f64, f64)) -> VisionResult<Self> {
         let histograms = references
             .images()
             .iter()
             .map(histogram)
-            .collect::<RivetResult<_>>()?;
+            .collect::<VisionResult<_>>()?;
         let config = Self {
             references,
             histograms: Arc::new(histograms),
@@ -84,7 +84,7 @@ impl HistogramMatchingConfig {
         &self,
         input: &Tensor,
         rng: &mut Generator,
-    ) -> RivetResult<Tensor> {
+    ) -> VisionResult<Tensor> {
         let &[h, w, channels] = input.dims() else {
             return Err(invalid_argument("HistogramMatching expects HWC input"));
         };
@@ -137,7 +137,7 @@ fn bin(v: f64, n: usize) -> usize {
     (v.clamp(0.0, 1.0) * (n - 1) as f64).round() as usize
 }
 
-fn histogram(input: &Tensor) -> RivetResult<Vec<Vec<u64>>> {
+fn histogram(input: &Tensor) -> VisionResult<Vec<Vec<u64>>> {
     let channels = reference_shape(input)?;
     let input = input.contiguous()?;
     input

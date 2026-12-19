@@ -22,7 +22,7 @@ def _loader(root: Path, *, channels_first: bool = False) -> tuple[object, np.nda
     ).astype(np.uint8)
     Image.fromarray(pixels, mode="RGB").save(class_dir / "sample.png")
 
-    pipeline = rivet.scan_image_folder(root).decode_image()
+    pipeline = rivet.vision.scan_image_folder(root).decode_image()
     if channels_first:
         pipeline = pipeline.hwc_to_chw()
     return pipeline.batch(1).execute(), pixels

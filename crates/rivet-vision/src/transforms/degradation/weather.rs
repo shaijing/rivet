@@ -1,4 +1,4 @@
-use crate::errors::{RivetResult, invalid_argument};
+use crate::errors::{VisionResult, invalid_argument};
 use crate::transforms::contiguous_values;
 use rivet_core::{DType, Generator, Tensor};
 
@@ -40,7 +40,7 @@ pub(in crate::transforms) fn random_rain(
     input: &Tensor,
     config: &RandomRainConfig,
     rng: &mut Generator,
-) -> RivetResult<Tensor> {
+) -> VisionResult<Tensor> {
     let [height, width, 3] = *input.dims() else {
         return Err(invalid_argument("RandomRain requires HWC RGB input"));
     };
@@ -149,7 +149,7 @@ pub(in crate::transforms) fn random_snow(
     input: &Tensor,
     config: &RandomSnowConfig,
     rng: &mut Generator,
-) -> RivetResult<Tensor> {
+) -> VisionResult<Tensor> {
     let [height, width, 3] = *input.dims() else {
         return Err(invalid_argument("RandomSnow requires HWC RGB input"));
     };
@@ -200,7 +200,7 @@ pub(in crate::transforms) fn random_snow(
 pub(in crate::transforms) fn write_weather_rgb(
     input: &Tensor,
     mut pixel: impl FnMut(usize, usize, [f64; 3]) -> [f64; 3],
-) -> RivetResult<Tensor> {
+) -> VisionResult<Tensor> {
     let width = input.dims()[1];
     let input = input.contiguous()?;
     Ok(input.with_host_storage(|storage, layout| {
@@ -258,7 +258,7 @@ pub(in crate::transforms) fn random_gravel(
     input: &Tensor,
     config: &RandomGravelConfig,
     rng: &mut Generator,
-) -> RivetResult<Tensor> {
+) -> VisionResult<Tensor> {
     let [height, width, 3] = *input.dims() else {
         return Err(invalid_argument("RandomGravel requires HWC RGB input"));
     };
@@ -349,7 +349,7 @@ pub(in crate::transforms) fn spatter(
     input: &Tensor,
     config: &SpatterConfig,
     rng: &mut Generator,
-) -> RivetResult<Tensor> {
+) -> VisionResult<Tensor> {
     let [height, width, 3] = *input.dims() else {
         return Err(invalid_argument("Spatter requires HWC RGB input"));
     };

@@ -22,7 +22,7 @@ def image_folder(tmp_path):
 
 def _base(root, *, workers=0, epoch=0):
     return (
-        rivet.scan_image_folder(root)
+        rivet.vision.scan_image_folder(root)
         .decode_image()
         .seed(0xD15EA5E)
         .epoch(epoch)
@@ -45,7 +45,7 @@ def test_random_erasing_rejects_invalid_fill_channel_lengths(
             )
         else:
             pipeline = _base(image_folder).compose(
-                rivet.Transform().random_erasing(
+                rivet.vision.Transform().random_erasing(
                     probability=1.0,
                     scale=[0.5, 0.5],
                     ratio=[1.0, 1.0],
@@ -66,7 +66,7 @@ def test_random_erasing_rejects_bad_string_and_checks_channels_before_sampling(
     tmp_path,
 ):
     with pytest.raises((ValueError, RuntimeError)):
-        rivet.Transform().random_erasing(value="noise")
+        rivet.vision.Transform().random_erasing(value="noise")
 
     folder = tmp_path / "tiny"
     folder.mkdir()
@@ -158,7 +158,7 @@ def test_random_erasing_random_fill_repeats_across_workers_and_epochs(
         operation = (
             pipeline.random_erasing(**options)
             if entrypoint == "pipeline"
-            else pipeline.compose(rivet.Transform().random_erasing(**options))
+            else pipeline.compose(rivet.vision.Transform().random_erasing(**options))
         )
         return np.concatenate(
             [batch["images"] for batch in operation.batch(2).execute()]

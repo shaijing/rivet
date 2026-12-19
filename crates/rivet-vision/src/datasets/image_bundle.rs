@@ -1,4 +1,4 @@
-use crate::errors::{RivetResult, invalid_argument};
+use crate::errors::{VisionResult, invalid_argument};
 use arrow::datatypes::{DataType, Field, Schema, SchemaRef};
 use std::{collections::BTreeMap, path::Path, sync::Arc};
 
@@ -10,7 +10,7 @@ pub(super) fn native_schema() -> SchemaRef {
     Arc::new(Schema::new(fields))
 }
 
-pub(super) fn validate_split_name(name: &str) -> RivetResult<()> {
+pub(super) fn validate_split_name(name: &str) -> VisionResult<()> {
     let path = Path::new(name);
     if name.is_empty()
         || path.is_absolute()
@@ -29,7 +29,7 @@ pub(super) fn write_image_manifest(
     rows_by_split: &BTreeMap<String, usize>,
     classes: Option<&[String]>,
     extension: &str,
-) -> RivetResult<()> {
+) -> VisionResult<()> {
     let mut features = serde_json::json!({
         "image": {
             "type": "image",

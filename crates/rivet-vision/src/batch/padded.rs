@@ -1,4 +1,4 @@
-use crate::errors::{RivetResult, invalid_argument, invalid_shape};
+use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageBatch};
 use rivet_core::{Device, Error, Tensor, TensorElement};
 
@@ -16,7 +16,7 @@ pub fn pad_image_batch<T: TensorElement>(
     axis_order: ImageAxisOrder,
     multiple: usize,
     fill: T,
-) -> RivetResult<PaddedImageBatch> {
+) -> VisionResult<PaddedImageBatch> {
     let first = samples
         .first()
         .ok_or_else(|| invalid_argument("expected at least one image"))?;

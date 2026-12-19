@@ -1,4 +1,4 @@
-use crate::errors::{RivetResult, invalid_argument, invalid_shape};
+use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageSample};
 use crate::transforms::{from_rgb_image, into_rgb_image, with_rgb_pixels};
 use image::imageops::{flip_horizontal, flip_vertical};
@@ -29,7 +29,7 @@ impl FlipConfig {
     }
 
     /// Apply to the historical HWC representation.
-    pub fn apply(&self, sample: ImageSample) -> RivetResult<ImageSample> {
+    pub fn apply(&self, sample: ImageSample) -> VisionResult<ImageSample> {
         self.apply_with_axis_order(sample, ImageAxisOrder::Hwc)
     }
 
@@ -37,7 +37,7 @@ impl FlipConfig {
         &self,
         sample: ImageSample,
         axis_order: ImageAxisOrder,
-    ) -> RivetResult<ImageSample> {
+    ) -> VisionResult<ImageSample> {
         let sample = sample.into_decoded()?;
         Ok(ImageSample::Decoded(flip_decoded(
             sample,
@@ -61,7 +61,7 @@ impl RandomHorizontalFlipConfig {
     }
 
     /// Apply to the historical HWC representation.
-    pub fn apply(&self, sample: ImageSample, rng: &mut Generator) -> RivetResult<ImageSample> {
+    pub fn apply(&self, sample: ImageSample, rng: &mut Generator) -> VisionResult<ImageSample> {
         self.apply_with_axis_order(sample, rng, ImageAxisOrder::Hwc)
     }
 
@@ -70,7 +70,7 @@ impl RandomHorizontalFlipConfig {
         sample: ImageSample,
         rng: &mut Generator,
         axis_order: ImageAxisOrder,
-    ) -> RivetResult<ImageSample> {
+    ) -> VisionResult<ImageSample> {
         let sample = sample.into_decoded()?;
         if !rng.gen_bool(self.probability)? {
             return Ok(ImageSample::Decoded(sample));
@@ -90,7 +90,7 @@ fn flip_decoded(
     axis_order: ImageAxisOrder,
     direction: FlipDirection,
     op_name: &str,
-) -> RivetResult<DecodedSample> {
+) -> VisionResult<DecodedSample> {
     if sample.image.dtype() != DType::U8 || sample.image.rank() != 3 {
         return Err(invalid_argument(format!(
             "{op_name} requires a rank-3 uint8 image, got dtype {:?} shape {:?}",

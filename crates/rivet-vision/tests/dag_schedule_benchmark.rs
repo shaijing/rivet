@@ -1,10 +1,10 @@
-//! Run with cargo test --release -p rivet-exec --test dag_schedule_benchmark -- --ignored --nocapture.
+//! Run with cargo test --release -p rivet-vision --test dag_schedule_benchmark -- --ignored --nocapture.
 use rivet_data::sampler::{IndexSampler, SamplerPlan};
-use rivet_exec::physical::{
+use rivet_vision::runtime::schedule::{
     ExecutableGraph, ExecutionLane, KernelStage, Morsel, PhysicalNodeKind, PhysicalNodeSpec,
     PhysicalOperator,
 };
-use rivet_exec::runtime::{DagPipelineExecutor, RuntimeResult};
+use rivet_vision::runtime::{DagPipelineExecutor, RuntimeResult};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::sync::Arc;
@@ -80,11 +80,12 @@ fn graph() -> Arc<ExecutableGraph> {
     Arc::new(graph.prepare().unwrap())
 }
 
-fn drain(profiling: bool, rows: usize, count_allocations: bool) -> (f64, f64) {
+fn drain(rows: usize, count_allocations: bool) -> (f64, f64) {
     // Inline worker makes this thread's allocation counter cover the complete
     // lifecycle without taking a timestamp or locking from worker threads.
     let mut executor =
-        DagPipelineExecutor::new(graph(), 1, false, 0, 1, usize::MAX, profiling).unwrap();
+        DagPipelineExecutor::with_memory_limits(graph(), 1, false, 0, 1, Default::default())
+            .unwrap();
     let mut sampler = IndexSampler::new(
         SamplerPlan::Sequential {
             start: 0,
@@ -108,15 +109,13 @@ fn drain(profiling: bool, rows: usize, count_allocations: bool) -> (f64, f64) {
 #[test]
 #[ignore = "release benchmark"]
 fn cheap_dag_schedule() {
-    for profiling in [false, true] {
-        drain(profiling, 5_000, false);
-        let (_, allocations) = drain(profiling, 20_000, true);
-        let mut elapsed = (0..5)
-            .map(|_| drain(profiling, 100_000, false).0)
-            .collect::<Vec<_>>();
+    {
+        drain(5_000, false);
+        let (_, allocations) = drain(20_000, true);
+        let mut elapsed = (0..5).map(|_| drain(100_000, false).0).collect::<Vec<_>>();
         elapsed.sort_by(f64::total_cmp);
         println!(
-            "profiling={profiling} allocations_per_morsel={allocations:.2} median_ns_per_morsel={:.1} samples_ns={elapsed:?}",
+            "allocations_per_morsel={allocations:.2} median_ns_per_morsel={:.1} samples_ns={elapsed:?}",
             elapsed[2]
         );
     }

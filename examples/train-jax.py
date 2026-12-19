@@ -79,7 +79,7 @@ def load_cifar10_split(split: str):
 
     override = os.environ.get("RIVET_CIFAR10_ROOT")
     source = Path(override).expanduser() if override else "torch:CIFAR10"
-    return rivet.load_dataset(source, split=split).cache(level="decoded")
+    return rivet.vision.load_dataset(source, split=split).cache(level="decoded")
 
 
 def build_loader(

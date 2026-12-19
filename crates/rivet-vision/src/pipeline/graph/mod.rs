@@ -1,6 +1,7 @@
 //! Typed image dataflow. Only image sources, sampling, batching and
 //! image transforms can occur in this graph.
-pub use rivet_plan::*;
+mod metadata;
+pub use metadata::*;
 use std::{
     fmt,
     sync::{
@@ -504,41 +505,6 @@ impl ImageGraph {
         Ok(())
     }
 
-    pub fn explain(&self) -> Result<String, PlanError> {
-        self.validate()?;
-        let root = self.root()?;
-        let mut out = format!("ImageGraph(root=%{})\n", root.0);
-        for (id, node) in self.arena.iter() {
-            let label = if let Some(cut) = node.payload_as::<DeviceCut>() {
-                match &cut.target.class {
-                    DeviceClass::Metal => {
-                        format!(" rivet::{}({})", "DeviceCutToMetal", cut.target.ordinal)
-                    }
-                    class => format!(
-                        " rivet::DeviceCut({class:?}, ordinal={})",
-                        cut.target.ordinal
-                    ),
-                }
-            } else {
-                node.payload
-                    .as_ref()
-                    .map(|p| format!(" {}::{}", p.domain(), p.name()))
-                    .unwrap_or_default()
-            };
-            let inputs = node
-                .inputs
-                .iter()
-                .map(|id| format!("%{}", id.0))
-                .collect::<Vec<_>>()
-                .join(", ");
-            out.push_str(&format!(
-                "  %{} {:?}{} <- [{}]\n",
-                id.0, node.kind, label, inputs
-            ));
-        }
-        Ok(out)
-    }
-
     /// Infer and validate value properties in input-before-consumer order.
     pub fn infer_properties(
         &self,
@@ -669,7 +635,7 @@ mod tests {
     use super::*;
     use crate::pipeline::graph::{ImageNode, ImageOp, ImagePayload};
     #[test]
-    fn explain_and_traversal_are_stable() {
+    fn traversal_is_stable() {
         let mut plan = ImageGraph::new();
         let source = plan.add_node(ImageNode::new(NodeKind::Source, [], None));
         let op = plan.add_node(ImageNode::new(
@@ -682,10 +648,6 @@ mod tests {
         assert_eq!(plan.preorder().unwrap(), [sink, op, source]);
         assert_eq!(plan.parents(op).unwrap(), [source]);
         assert_eq!(plan.children(op).unwrap(), [sink]);
-        assert_eq!(
-            plan.explain().unwrap(),
-            "ImageGraph(root=%2)\n  %0 Source <- []\n  %1 Op vision::Invert <- [%0]\n  %2 Sink <- [%1]\n"
-        );
     }
 
     #[test]
@@ -727,8 +689,6 @@ mod tests {
         assert_eq!(plan.clone().preorder().unwrap(), traversal);
         assert_eq!(plan.parents(metal_cut).unwrap(), [source]);
         assert_eq!(plan.children(metal_cut).unwrap(), [sink]);
-        let explanation = plan.explain().unwrap();
-        assert!(explanation.contains("DeviceCutToMetal(3)"), "{explanation}");
 
         let metal = plan
             .node(metal_cut)

@@ -1,4 +1,4 @@
-use crate::errors::{RivetResult, invalid_argument, invalid_shape};
+use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use rivet_core::{DType, Tensor};
 
 #[derive(Clone, Debug)]
@@ -10,7 +10,7 @@ pub struct VolumeSample {
 }
 
 impl VolumeSample {
-    pub fn spatial_shape(&self) -> RivetResult<[usize; 3]> {
+    pub fn spatial_shape(&self) -> VisionResult<[usize; 3]> {
         match self.volume.dims() {
             &[d, h, w] if d > 0 && h > 0 && w > 0 => Ok([d, h, w]),
             &[d, h, w, c] if d > 0 && h > 0 && w > 0 && c > 0 => Ok([d, h, w]),
@@ -18,7 +18,7 @@ impl VolumeSample {
         }
     }
 
-    pub fn validate(&self) -> RivetResult<()> {
+    pub fn validate(&self) -> VisionResult<()> {
         let size = self.spatial_shape()?;
         if !matches!(self.volume.dtype(), DType::U8 | DType::F32) {
             return Err(invalid_argument("volume requires uint8 or float32 pixels"));

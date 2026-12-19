@@ -4,7 +4,7 @@ use super::geometry::{
     inverse, masks_map_fill, pad, pad_with_mask_fill, remap_structured, remap_targets, resize,
     rotate_quarters, targets, transpose, validate_occlusion_fill, warp_targets,
 };
-use crate::errors::{RivetResult, invalid_argument, invalid_shape};
+use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use crate::pipeline::op::{ImageOp, PipelineImageState, SampleContext};
 use crate::sample::image::ImageAxisOrder;
 use crate::transforms::{
@@ -19,7 +19,7 @@ fn apply_sequence(
     ops: &[ImageOp],
     ctx: &SampleContext,
     parent: OpKey,
-) -> RivetResult<StructuredSample> {
+) -> VisionResult<StructuredSample> {
     let mut counts = std::collections::HashMap::<&str, u32>::new();
     for op in ops {
         let count = counts.entry(op.name()).or_default();
@@ -36,7 +36,7 @@ pub(super) fn apply(
     rng: &mut Generator,
     ctx: &SampleContext,
     key: OpKey,
-) -> RivetResult<StructuredSample> {
+) -> VisionResult<StructuredSample> {
     op.validate()?;
     let (h, w) = s.size()?;
     match op {

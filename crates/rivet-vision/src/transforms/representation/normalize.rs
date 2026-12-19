@@ -1,4 +1,4 @@
-use crate::errors::{RivetResult, invalid_argument, invalid_shape};
+use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageSample};
 use rivet_core::{DType, ExactOutput, Tensor};
 
@@ -177,7 +177,7 @@ impl NormalizeConfig {
         Self { mean, std }
     }
 
-    pub fn validate(&self) -> RivetResult<()> {
+    pub fn validate(&self) -> VisionResult<()> {
         if self.mean.is_empty() || self.std.is_empty() {
             return Err(invalid_argument("normalize mean and std must not be empty"));
         }
@@ -196,7 +196,7 @@ impl NormalizeConfig {
     pub(in crate::transforms) fn validate_channel_count(
         &self,
         channel_count: usize,
-    ) -> RivetResult<()> {
+    ) -> VisionResult<()> {
         if self.mean.len() != 1 && self.mean.len() != channel_count {
             return Err(invalid_argument(format!(
                 "normalize mean/std length must be 1 or channel count {channel_count}, got {}",
@@ -206,7 +206,7 @@ impl NormalizeConfig {
         Ok(())
     }
 
-    pub fn apply(&self, sample: ImageSample, layout: ImageAxisOrder) -> RivetResult<ImageSample> {
+    pub fn apply(&self, sample: ImageSample, layout: ImageAxisOrder) -> VisionResult<ImageSample> {
         let sample = sample.into_decoded()?;
         let dims = sample.image.dims();
         if dims.len() != 3 {
@@ -250,7 +250,7 @@ impl NormalizeConfig {
         &self,
         sample: ImageSample,
         layout: ImageAxisOrder,
-    ) -> RivetResult<ImageSample> {
+    ) -> VisionResult<ImageSample> {
         let sample = sample.into_decoded()?;
         debug_assert_eq!(sample.image.rank(), 3);
         let channel_count = match layout {
@@ -286,7 +286,7 @@ impl NormalizeConfig {
 
     // Iterate channels and contiguous logical runs independently of physical
     // strides. Keep the subtraction and division in f32, including for CHW.
-    fn normalize_f32(&self, input: &Tensor, order: ImageAxisOrder) -> RivetResult<Tensor> {
+    fn normalize_f32(&self, input: &Tensor, order: ImageAxisOrder) -> VisionResult<Tensor> {
         let axis = match order {
             ImageAxisOrder::Hwc => input.rank() - 1,
             ImageAxisOrder::Chw => input.rank() - 3,
@@ -316,7 +316,7 @@ impl NormalizeConfig {
     }
 
     /// Apply normalization to a stacked rank-4 image batch.
-    pub fn apply_batch(&self, input: Tensor, layout: ImageAxisOrder) -> RivetResult<Tensor> {
+    pub fn apply_batch(&self, input: Tensor, layout: ImageAxisOrder) -> VisionResult<Tensor> {
         self.validate_batch_input(&input, layout)?;
 
         let values = match input.dtype() {
@@ -341,7 +341,7 @@ impl NormalizeConfig {
         &self,
         input: Tensor,
         layout: ImageAxisOrder,
-    ) -> RivetResult<Tensor> {
+    ) -> VisionResult<Tensor> {
         debug_assert!(!self.mean.is_empty());
         debug_assert_eq!(self.mean.len(), self.std.len());
         debug_assert!(self.std.iter().all(|value| *value != 0.0));
@@ -373,7 +373,7 @@ impl NormalizeConfig {
     /// This is intentionally limited to uint8 HWC input. The compiler only
     /// emits it for that exact adjacent operation pair, so unsupported input
     /// states retain the ordinary normalize/layout path.
-    pub fn apply_batch_to_chw(&self, input: Tensor) -> RivetResult<Tensor> {
+    pub fn apply_batch_to_chw(&self, input: Tensor) -> VisionResult<Tensor> {
         self.validate_batch_input(&input, ImageAxisOrder::Hwc)?;
         if input.dtype() != DType::U8 {
             return Err(invalid_argument(format!(
@@ -386,7 +386,7 @@ impl NormalizeConfig {
     }
 
     /// Apply the fused path after compilation has established U8 NHWC input.
-    pub(crate) fn apply_batch_to_chw_trusted(&self, input: Tensor) -> RivetResult<Tensor> {
+    pub(crate) fn apply_batch_to_chw_trusted(&self, input: Tensor) -> VisionResult<Tensor> {
         debug_assert!(!self.mean.is_empty());
         debug_assert_eq!(self.mean.len(), self.std.len());
         debug_assert!(self.std.iter().all(|value| *value != 0.0));
@@ -396,7 +396,7 @@ impl NormalizeConfig {
         normalize_u8_batch_to_nchw_f32_trusted(&input, &self.mean, &self.std)
     }
 
-    fn validate_batch_input(&self, input: &Tensor, layout: ImageAxisOrder) -> RivetResult<()> {
+    fn validate_batch_input(&self, input: &Tensor, layout: ImageAxisOrder) -> VisionResult<()> {
         if input.rank() != 4 {
             return Err(invalid_shape(format!(
                 "batch normalize requires a rank-4 image batch, got shape {:?}",
@@ -438,7 +438,7 @@ pub fn normalize_u8_batch_to_f32(
     mean: &[f32],
     std: &[f32],
     axis_order: ImageAxisOrder,
-) -> RivetResult<Tensor> {
+) -> VisionResult<Tensor> {
     normalize_u8_batch_to_f32_impl(input, mean, std, axis_order, true)
 }
 
@@ -447,7 +447,7 @@ pub(crate) fn normalize_u8_batch_to_f32_trusted(
     mean: &[f32],
     std: &[f32],
     axis_order: ImageAxisOrder,
-) -> RivetResult<Tensor> {
+) -> VisionResult<Tensor> {
     normalize_u8_batch_to_f32_impl(input, mean, std, axis_order, false)
 }
 
@@ -457,7 +457,7 @@ fn normalize_u8_batch_to_f32_impl(
     std: &[f32],
     axis_order: ImageAxisOrder,
     validate: bool,
-) -> RivetResult<Tensor> {
+) -> VisionResult<Tensor> {
     if validate {
         if input.dtype() != DType::U8 {
             return Err(invalid_argument(format!(
@@ -567,7 +567,7 @@ pub fn normalize_u8_batch_to_nchw_f32(
     input: &Tensor,
     mean: &[f32],
     std: &[f32],
-) -> RivetResult<Tensor> {
+) -> VisionResult<Tensor> {
     normalize_u8_batch_to_nchw_f32_impl(input, mean, std, true)
 }
 
@@ -575,7 +575,7 @@ pub(crate) fn normalize_u8_batch_to_nchw_f32_trusted(
     input: &Tensor,
     mean: &[f32],
     std: &[f32],
-) -> RivetResult<Tensor> {
+) -> VisionResult<Tensor> {
     normalize_u8_batch_to_nchw_f32_impl(input, mean, std, false)
 }
 
@@ -584,7 +584,7 @@ fn normalize_u8_batch_to_nchw_f32_impl(
     mean: &[f32],
     std: &[f32],
     validate: bool,
-) -> RivetResult<Tensor> {
+) -> VisionResult<Tensor> {
     if validate {
         if input.dtype() != DType::U8 {
             return Err(invalid_argument(format!(
@@ -721,7 +721,7 @@ pub fn normalize_u8_to_f32(
     mean: &[f32],
     std: &[f32],
     axis_order: ImageAxisOrder,
-) -> RivetResult<Tensor> {
+) -> VisionResult<Tensor> {
     normalize_u8_to_f32_impl(input, mean, std, axis_order, true)
 }
 
@@ -730,7 +730,7 @@ pub(crate) fn normalize_u8_to_f32_trusted(
     mean: &[f32],
     std: &[f32],
     axis_order: ImageAxisOrder,
-) -> RivetResult<Tensor> {
+) -> VisionResult<Tensor> {
     normalize_u8_to_f32_impl(input, mean, std, axis_order, false)
 }
 
@@ -740,7 +740,7 @@ fn normalize_u8_to_f32_impl(
     std: &[f32],
     axis_order: ImageAxisOrder,
     validate: bool,
-) -> RivetResult<Tensor> {
+) -> VisionResult<Tensor> {
     if validate {
         if input.dtype() != DType::U8 {
             return Err(invalid_argument(format!(

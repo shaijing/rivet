@@ -7,6 +7,7 @@ repository.workspace = true
 description = "Image semantics, transforms, and image dataset adapters for Rivet"
 
 [dependencies]
+crossbeam-channel = "0.5"
 arrow.workspace = true
 arrow-array.workspace = true
 arrow-buffer.workspace = true
@@ -18,8 +19,6 @@ rustfft = "6.4.1"
 mozjpeg = { version = "0.10.13", default-features = false }
 rivet-core.workspace = true
 rivet-data.workspace = true
-rivet-exec = { path = "../rivet-exec" }
-rivet-plan.workspace = true
 rivet-xla = { path = "../rivet-xla" }
 serde_json.workspace = true
 tempfile = "3.27.0"

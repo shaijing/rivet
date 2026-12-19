@@ -25,10 +25,10 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::physical::{ExecutionValue, Morsel};
+use crate::runtime::schedule::{ExecutionValue, Morsel};
 
 /// Separate limits for one physical graph invocation. Default execution keeps
-/// the existing fast path; accounting is collected only for profiling or an
+/// the existing fast path; accounting is collected only for an
 /// explicit observed-live check. No cross-worker managed budget is implied.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GraphMemoryLimits {
@@ -159,26 +159,6 @@ fn add_bytes(a: usize, b: usize, overflowed: &mut bool) -> usize {
     }
 }
 
-/// Maxima across boundary observations of separate graph invocations, NOT a
-/// sum of simultaneous worker memory. Unknown footprints remain explicit.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct GraphMemoryProfile {
-    pub boundary_observations: u64,
-    pub peak_known_backing_bytes_per_invocation: u64,
-    pub peak_unknown_values_per_invocation: u64,
-    pub incomplete_observations: u64,
-    pub value_logical_limit_failures: u64,
-    pub observed_live_limit_failures: u64,
-}
-
 #[cfg(test)]
 #[path = "accounting_tests.rs"]
 mod tests;
-
-impl GraphMemoryProfile {
-    /// False also means that no graph boundary measurements were collected,
-    /// for example on the specialized pipeline path.
-    pub fn has_complete_boundary_observations(&self) -> bool {
-        self.boundary_observations > 0 && self.incomplete_observations == 0
-    }
-}

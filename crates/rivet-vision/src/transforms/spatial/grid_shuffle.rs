@@ -1,4 +1,4 @@
-use crate::errors::{RivetResult, invalid_argument};
+use crate::errors::{VisionResult, invalid_argument};
 use crate::sample::image::ImageAxisOrder;
 use rivet_core::{Generator, Tensor, TensorElement};
 use std::collections::BTreeMap;
@@ -21,7 +21,7 @@ impl RandomGridShuffleConfig {
         h: usize,
         w: usize,
         rng: &mut Generator,
-    ) -> RivetResult<GridShuffleMap> {
+    ) -> VisionResult<GridShuffleMap> {
         if h == 0 || w == 0 {
             return Err(invalid_argument(
                 "RandomGridShuffle requires nonempty spatial axes",
@@ -135,7 +135,7 @@ impl GridShuffleMap {
         (out[0] < out[2] && out[1] < out[3]).then(|| out.map(|x| x as f32))
     }
 
-    pub(crate) fn apply(&self, input: &Tensor, axis: ImageAxisOrder) -> RivetResult<Tensor> {
+    pub(crate) fn apply(&self, input: &Tensor, axis: ImageAxisOrder) -> VisionResult<Tensor> {
         if self.identity {
             return Ok(input.clone());
         }

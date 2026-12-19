@@ -8,7 +8,7 @@ use crate::pipeline::graph::{
 use rivet_core::DType as CoreDType;
 
 use super::logical::FusionGroupPayload;
-use crate::errors::{RivetResult, invalid_pipeline};
+use crate::errors::{VisionResult, invalid_pipeline};
 use crate::pipeline::op::{BatchConfig, ImageOp, IndexOp, PipelineImageState, SourceOp};
 use crate::sample::image::ImageAxisOrder;
 
@@ -163,7 +163,7 @@ fn properties_from_source(source: &SourceOp) -> ValueProperties {
 
 pub(crate) fn state_from_properties(
     properties: &ValueProperties,
-) -> RivetResult<PipelineImageState> {
+) -> VisionResult<PipelineImageState> {
     match properties.representation.as_ref() {
         Some(Representation::EncodedImage) => Ok(PipelineImageState::Encoded),
         Some(Representation::Image) => {
@@ -187,7 +187,7 @@ pub(crate) fn state_from_properties(
 pub(crate) fn infer_image_op(
     op: &ImageOp,
     input: &ValueProperties,
-) -> RivetResult<ValueProperties> {
+) -> VisionResult<ValueProperties> {
     if input.granularity == Some(ValueGranularity::Batch) {
         if op.execution_kind() != crate::pipeline::op::ExecutionKind::Batch {
             return Err(invalid_pipeline(format!(
@@ -435,7 +435,7 @@ pub(crate) fn infer_image_op(
                         ));
                     }
                     let (h, w) = spatial_dims(input)?;
-                    let size = |dim, min, divisor| -> RivetResult<ShapeDim> {
+                    let size = |dim, min, divisor| -> VisionResult<ShapeDim> {
                         match dim {
                             ShapeDim::Known(v) => Ok(ShapeDim::Known(
                                 crate::transforms::PadIfNeededConfig::output_axis(v, min, divisor)?,
@@ -1143,7 +1143,7 @@ pub(crate) fn infer_image_op(
     Ok(attach_vision_properties_with_views(output, views))
 }
 
-fn infer_sequence(ops: &[ImageOp], input: &ValueProperties) -> RivetResult<ValueProperties> {
+fn infer_sequence(ops: &[ImageOp], input: &ValueProperties) -> VisionResult<ValueProperties> {
     let mut properties = input.clone();
     for op in ops {
         if op.output_multiplier() != 1 {
@@ -1162,7 +1162,7 @@ fn infer_sequence(ops: &[ImageOp], input: &ValueProperties) -> RivetResult<Value
     Ok(properties)
 }
 
-fn infer_batch(config: &BatchConfig, input: &ValueProperties) -> RivetResult<ValueProperties> {
+fn infer_batch(config: &BatchConfig, input: &ValueProperties) -> VisionResult<ValueProperties> {
     config.validate()?;
     if input.granularity != Some(ValueGranularity::Sample) {
         return Err(invalid_pipeline(format!(
@@ -1215,7 +1215,7 @@ fn infer_batch(config: &BatchConfig, input: &ValueProperties) -> RivetResult<Val
     Ok(attach_vision_properties(output))
 }
 
-fn require_u8_decoded(input: PipelineImageState, name: &str) -> RivetResult<()> {
+fn require_u8_decoded(input: PipelineImageState, name: &str) -> VisionResult<()> {
     match input {
         PipelineImageState::Encoded => Err(invalid_pipeline(format!(
             "{name} requires a decoded image, current state is encoded"
@@ -1232,7 +1232,7 @@ fn require_u8_decoded(input: PipelineImageState, name: &str) -> RivetResult<()> 
     }
 }
 
-fn require_u8_or_f32_decoded(input: PipelineImageState, name: &str) -> RivetResult<()> {
+fn require_u8_or_f32_decoded(input: PipelineImageState, name: &str) -> VisionResult<()> {
     match input {
         PipelineImageState::Encoded => Err(invalid_pipeline(format!(
             "{name} requires a decoded image, current state is encoded"
@@ -1249,7 +1249,7 @@ fn require_u8_or_f32_decoded(input: PipelineImageState, name: &str) -> RivetResu
     }
 }
 
-fn require_u8_hwc(input: PipelineImageState, name: &str) -> RivetResult<()> {
+fn require_u8_hwc(input: PipelineImageState, name: &str) -> VisionResult<()> {
     match input {
         PipelineImageState::Encoded => Err(invalid_pipeline(format!(
             "{name} requires a decoded image, current state is encoded"
@@ -1266,7 +1266,7 @@ fn require_u8_hwc(input: PipelineImageState, name: &str) -> RivetResult<()> {
     }
 }
 
-fn validate_rank(properties: &ValueProperties, op: &str) -> RivetResult<()> {
+fn validate_rank(properties: &ValueProperties, op: &str) -> VisionResult<()> {
     match &properties.shape {
         Some(shape) if shape.rank() != 3 => Err(crate::errors::invalid_shape(format!(
             "{op} requires a rank-3 image, got rank {}",
@@ -1282,7 +1282,7 @@ fn validate_rank(properties: &ValueProperties, op: &str) -> RivetResult<()> {
 fn validate_random_crop_fit(
     input: &ValueProperties,
     config: &crate::transforms::RandomCropConfig,
-) -> RivetResult<()> {
+) -> VisionResult<()> {
     if config.pad_if_needed {
         return Ok(());
     }
@@ -1319,7 +1319,7 @@ fn validate_random_crop_fit(
     Ok(())
 }
 
-fn spatial_dims(input: &ValueProperties) -> RivetResult<(ShapeDim, ShapeDim)> {
+fn spatial_dims(input: &ValueProperties) -> VisionResult<(ShapeDim, ShapeDim)> {
     let shape = input
         .shape
         .as_ref()
@@ -1406,7 +1406,7 @@ fn core_dtype(dtype: CoreDType) -> DataType {
     }
 }
 
-fn core_dtype_from_property(dtype: DataType) -> RivetResult<CoreDType> {
+fn core_dtype_from_property(dtype: DataType) -> VisionResult<CoreDType> {
     match dtype {
         DataType::U8 => Ok(CoreDType::U8),
         DataType::I16 => Ok(CoreDType::I16),

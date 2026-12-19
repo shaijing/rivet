@@ -41,7 +41,7 @@ def cifar10_root() -> Path:
     if override:
         return Path(override).expanduser()
 
-    from rivet import download_dataset
+    from rivet.vision import download_dataset
 
     return download_dataset("torch:CIFAR10")
 

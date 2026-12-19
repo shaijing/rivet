@@ -1,4 +1,4 @@
-use crate::errors::{RivetResult, invalid_argument, invalid_shape};
+use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageBatch};
 use rivet_core::{DType, Device, Error, Shape, Tensor};
 use rivet_data::dataset::MemoryDataset;
@@ -14,7 +14,7 @@ pub struct DenseImageMemoryDataset {
 }
 
 impl DenseImageMemoryDataset {
-    pub fn new(images: Tensor, labels: Tensor) -> RivetResult<Self> {
+    pub fn new(images: Tensor, labels: Tensor) -> VisionResult<Self> {
         if images.rank() == 0 {
             return Err(invalid_shape(
                 "dense image dataset images must have a leading sample dimension",
@@ -56,7 +56,7 @@ impl DenseImageMemoryDataset {
     /// Consecutive indices stay as views into the backing image/label tensors;
     /// arbitrary order and duplicate indices are gathered into one output
     /// tensor while preserving the request order.
-    pub fn get_batch(&self, indices: &[usize]) -> RivetResult<ImageBatch> {
+    pub fn get_batch(&self, indices: &[usize]) -> VisionResult<ImageBatch> {
         validate_indices(indices, self.len())?;
 
         let images = gather_rows(&self.images, indices)?;
@@ -68,14 +68,14 @@ impl DenseImageMemoryDataset {
         })
     }
 
-    fn get_one(&self, index: usize) -> RivetResult<DecodedSample> {
+    fn get_one(&self, index: usize) -> VisionResult<DecodedSample> {
         let image = self.images.get(index)?;
         let label = self.labels.read_scalar_at::<i64>(index)?;
         Ok(DecodedSample { image, label })
     }
 }
 
-fn gather_rows(input: &Tensor, indices: &[usize]) -> RivetResult<Tensor> {
+fn gather_rows(input: &Tensor, indices: &[usize]) -> VisionResult<Tensor> {
     if indices.is_empty() {
         let mut shape = input.dims().to_vec();
         shape[0] = 0;
@@ -186,7 +186,7 @@ impl PackedImageMemoryDataset {
             )
     }
 
-    fn get_one(&self, index: usize) -> RivetResult<DecodedSample> {
+    fn get_one(&self, index: usize) -> VisionResult<DecodedSample> {
         let entry = self.entries.get(index).ok_or_else(|| {
             invalid_argument(format!("decoded cache index {index} is out of range"))
         })?;
@@ -203,7 +203,7 @@ impl PackedImageMemoryDataset {
         })
     }
 
-    pub fn get_batch(&self, indices: &[usize]) -> RivetResult<ImageBatch> {
+    pub fn get_batch(&self, indices: &[usize]) -> VisionResult<ImageBatch> {
         validate_indices(indices, self.len())?;
         let shape = self.fixed_shape.ok_or_else(|| {
             invalid_shape("packed variable-shape cache cannot produce a direct image batch")
@@ -221,7 +221,7 @@ impl PackedImageMemoryDataset {
             let samples = indices
                 .iter()
                 .map(|&index| self.get_one(index).map(|sample| sample.image))
-                .collect::<RivetResult<Vec<_>>>()?;
+                .collect::<VisionResult<Vec<_>>>()?;
             let refs = samples.iter().collect::<Vec<_>>();
             Tensor::stack(&refs, 0)?
         };
@@ -234,7 +234,7 @@ impl PackedImageMemoryDataset {
 
     // Called only for fixed-shape datasets. Rows are appended in dataset
     // order, so a consecutive range is a view if it stays in one slab.
-    fn consecutive_batch_view(&self, indices: &[usize]) -> RivetResult<Option<Tensor>> {
+    fn consecutive_batch_view(&self, indices: &[usize]) -> VisionResult<Option<Tensor>> {
         let Some((start, len)) = consecutive_range(indices) else {
             return Ok(None);
         };
@@ -296,7 +296,7 @@ impl PackedImageMemoryBuilder {
         }
     }
 
-    pub(crate) fn push_chunk(&mut self, samples: Vec<DecodedSample>) -> RivetResult<()> {
+    pub(crate) fn push_chunk(&mut self, samples: Vec<DecodedSample>) -> VisionResult<()> {
         if samples.is_empty() {
             return Ok(());
         }
@@ -450,7 +450,7 @@ impl DecodedImageMemoryDataset {
         Self::Variable(VariableImageMemoryDataset::new(items))
     }
 
-    pub fn from_samples(items: Vec<DecodedSample>) -> RivetResult<Self> {
+    pub fn from_samples(items: Vec<DecodedSample>) -> VisionResult<Self> {
         let Some(first) = items.first() else {
             return Ok(Self::Variable(VariableImageMemoryDataset::new(items)));
         };

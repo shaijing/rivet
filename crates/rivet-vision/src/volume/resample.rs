@@ -1,5 +1,5 @@
 use super::{VolumeSample, volume_axis_mask};
-use crate::errors::{RivetResult, invalid_argument, invalid_shape};
+use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use rivet_core::{Tensor, TensorElement};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,7 +45,7 @@ fn resample(
     old: [usize; 3],
     new: [usize; 3],
     mode: VolumeInterpolation,
-) -> RivetResult<Tensor> {
+) -> VisionResult<Tensor> {
     let [zd, yd, xd] = std::array::from_fn(|i| axis_samples(old[i], new[i]));
     let axes = [zd.as_slice(), yd.as_slice(), xd.as_slice()];
     let channels = input.dims().get(3).copied().unwrap_or(1);
@@ -141,7 +141,7 @@ fn write<T: TensorElement + IntoVolumeFloat>(
 }
 
 impl VolumeSample {
-    pub fn resize(mut self, config: Resize3DConfig) -> RivetResult<Self> {
+    pub fn resize(mut self, config: Resize3DConfig) -> VisionResult<Self> {
         self.validate()?;
         let old = self.spatial_shape()?;
         let new = config.size;
@@ -208,7 +208,7 @@ impl VolumeSample {
         mut self,
         config: &Anisotropy3DConfig,
         rng: &mut rivet_core::Generator,
-    ) -> RivetResult<Self> {
+    ) -> VisionResult<Self> {
         self.validate()?;
         volume_axis_mask(&config.axes)?;
         let [min, max] = config.num_axes_range;
@@ -248,7 +248,7 @@ impl VolumeSample {
     }
 }
 
-fn area_downsample(input: &Tensor, old: [usize; 3], new: [usize; 3]) -> RivetResult<Tensor> {
+fn area_downsample(input: &Tensor, old: [usize; 3], new: [usize; 3]) -> VisionResult<Tensor> {
     let weights: [Vec<Vec<(usize, f64)>>; 3] = std::array::from_fn(|axis| {
         let ratio = old[axis] as f64 / new[axis] as f64;
         (0..new[axis])

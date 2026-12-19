@@ -22,9 +22,6 @@ pub struct RuntimeConfig {
     /// None retains the legacy stage_queue_max_bytes fallback.
     pub dag_max_value_logical_bytes: Option<usize>,
     pub dag_managed_budget_bytes: Option<usize>,
-    /// Collect per-node timings and byte counts. Disabled by default to keep
-    /// steady-state execution free from profiling overhead.
-    pub profiling_enabled: bool,
 }
 
 impl Default for RuntimeConfig {
@@ -35,7 +32,35 @@ impl Default for RuntimeConfig {
             stage_queue_max_bytes: 512 * 1024 * 1024,
             dag_max_value_logical_bytes: None,
             dag_managed_budget_bytes: None,
-            profiling_enabled: false,
         }
     }
+}
+
+mod dag;
+pub mod memory;
+mod pipeline;
+pub mod schedule;
+pub use dag::{DagMemoryAdmission, DagPipelineExecutor};
+mod pool;
+mod reorder;
+mod stage_queue;
+mod stages;
+mod work;
+
+pub use pipeline::{PhysicalPipelineAdapter, PhysicalPipelineExecutor, PipelineError};
+use pool::WorkerPool;
+pub(crate) use pool::current_worker_count;
+pub use stage_queue::StageQueueLimits;
+use work::WorkItem;
+
+#[derive(Debug, thiserror::Error)]
+pub enum RuntimeError {
+    #[error("runtime error: {0}")]
+    Message(String),
+}
+
+pub type RuntimeResult<T> = Result<T, RuntimeError>;
+
+fn runtime_error(message: impl Into<String>) -> RuntimeError {
+    RuntimeError::Message(message.into())
 }

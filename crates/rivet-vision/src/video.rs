@@ -1,5 +1,5 @@
 //! Videos are decoded rank-4 THWC/TCHW sequences; timestamps follow frames.
-use crate::errors::{RivetResult, invalid_argument, invalid_shape};
+use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use rivet_core::{DType, Tensor};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VideoLayout {
@@ -22,7 +22,7 @@ pub struct VideoSample {
     pub layout: VideoLayout,
 }
 impl VideoSample {
-    pub fn validate(&self) -> RivetResult<()> {
+    pub fn validate(&self) -> VisionResult<()> {
         if self.frames.rank() != 4
             || self.frames.dims().contains(&0)
             || !matches!(self.frames.dtype(), DType::U8 | DType::F32)
@@ -44,7 +44,7 @@ impl VideoSample {
         }
         Ok(())
     }
-    pub fn uniform_temporal_subsample(mut self, num_samples: usize) -> RivetResult<Self> {
+    pub fn uniform_temporal_subsample(mut self, num_samples: usize) -> VisionResult<Self> {
         self.validate()?;
         self.frames = uniform_temporal_subsample(&self.frames, num_samples, 0)?;
         if let Some(t) = self.timestamps {
@@ -59,7 +59,7 @@ pub fn uniform_temporal_subsample(
     input: &Tensor,
     num_samples: usize,
     axis: usize,
-) -> RivetResult<Tensor> {
+) -> VisionResult<Tensor> {
     if num_samples == 0 || axis >= input.rank() || input.dims()[axis] == 0 {
         return Err(invalid_argument(
             "temporal axis must be nonempty and num_samples positive",

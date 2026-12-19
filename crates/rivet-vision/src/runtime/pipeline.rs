@@ -1,13 +1,12 @@
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
-use std::time::Instant;
 
 use rivet_data::sampler::IndexSampler;
 
-use crate::physical::{
-    ExecutableGraph, ExecutionLane, KernelStage, PhysNodeId, PhysicalNodeKind, PhysicalNodeSpec,
-    PhysicalProfiler, TransferKind,
+use super::schedule::StageId;
+use crate::runtime::schedule::{
+    ExecutableGraph, ExecutionLane, KernelStage, PhysicalNodeKind, PhysicalNodeSpec, TransferKind,
 };
 
 use super::reorder::PrefetchCoordinator;
@@ -49,14 +48,8 @@ pub trait PhysicalPipelineAdapter: Send + Sync + 'static {
     ) -> Result<Self::Output, Self::Error>;
     fn worker_panic_error(&self, worker_id: usize, sample_index: usize) -> Self::Error;
 
-    /// Legacy reported logical payload weight. Default zero means unreported,
-    /// not proof of a zero-byte allocation. These weights feed queue counters.
+    /// Logical payload weight for stage queue admission. Zero means unreported.
     fn sample_bytes(&self, _sample: &Self::Sample) -> usize {
-        0
-    }
-
-    /// Reported logical payload weight; default zero is unreported.
-    fn output_bytes(&self, _output: &Self::Output) -> usize {
         0
     }
 
@@ -152,13 +145,9 @@ impl<E: std::error::Error + 'static> std::error::Error for PipelineError<E> {}
 pub struct PhysicalPipelineExecutor<P: PhysicalPipelineAdapter> {
     adapter: Arc<P>,
     max_in_flight_batches: usize,
-    explanation: crate::physical::PhysicalExplanation,
-    sampler_node: Option<PhysNodeId>,
     stages: Option<PersistentStageGraph<P>>,
     cpu_only: Option<CpuOnlyPipeline<P>>,
     stage_queue_limits: StageQueueLimits,
-    profiler: PhysicalProfiler,
-    num_workers: usize,
     next_sequence_id: u64,
     next_output_sequence_id: u64,
     in_flight_batches: usize,
@@ -204,25 +193,7 @@ impl<P: PhysicalPipelineAdapter> PhysicalPipelineExecutor<P> {
         num_workers: usize,
         prefetch_batches: usize,
         stage_queue_max_bytes: usize,
-        graph: ExecutableGraph<()>,
-    ) -> RuntimeResult<Self> {
-        Self::with_graph_limits_and_profiling(
-            adapter,
-            num_workers,
-            prefetch_batches,
-            stage_queue_max_bytes,
-            graph,
-            false,
-        )
-    }
-
-    pub fn with_graph_limits_and_profiling(
-        adapter: Arc<P>,
-        num_workers: usize,
-        prefetch_batches: usize,
-        stage_queue_max_bytes: usize,
         mut graph: ExecutableGraph<()>,
-        profiling_enabled: bool,
     ) -> RuntimeResult<Self> {
         let order = graph.validate_order().map_err(graph_runtime_error)?;
         Self::from_stages(
@@ -232,7 +203,6 @@ impl<P: PhysicalPipelineAdapter> PhysicalPipelineExecutor<P> {
             stage_queue_max_bytes,
             &graph,
             order,
-            profiling_enabled,
         )
     }
 
@@ -243,7 +213,6 @@ impl<P: PhysicalPipelineAdapter> PhysicalPipelineExecutor<P> {
         prefetch_batches: usize,
         stage_queue_max_bytes: usize,
         graph: &ExecutableGraph,
-        profiling_enabled: bool,
     ) -> RuntimeResult<Self> {
         Self::from_stages(
             adapter,
@@ -252,7 +221,6 @@ impl<P: PhysicalPipelineAdapter> PhysicalPipelineExecutor<P> {
             stage_queue_max_bytes,
             graph,
             graph.scheduled_ids().collect(),
-            profiling_enabled,
         )
     }
 
@@ -262,8 +230,7 @@ impl<P: PhysicalPipelineAdapter> PhysicalPipelineExecutor<P> {
         prefetch_batches: usize,
         stage_queue_max_bytes: usize,
         graph: &ExecutableGraph<S>,
-        order: Vec<PhysNodeId>,
-        profiling_enabled: bool,
+        order: Vec<StageId>,
     ) -> RuntimeResult<Self> {
         let batch_size = adapter.batch_size();
         if batch_size == 0 {
@@ -272,11 +239,9 @@ impl<P: PhysicalPipelineAdapter> PhysicalPipelineExecutor<P> {
             ));
         }
 
-        let explanation = graph.explain_order(&order).map_err(graph_runtime_error)?;
         let mut positions = vec![0usize; graph.nodes().len()];
         let mut previous = None;
         let mut stage = 0;
-        let mut sampler_node = None;
         let mut source_node = None;
         let mut decode_node = None;
         let mut sample_node = None;
@@ -294,10 +259,7 @@ impl<P: PhysicalPipelineAdapter> PhysicalPipelineExecutor<P> {
             positions[id.index()] = position;
             previous = Some(id);
             let next_stage = match node.kind {
-                PhysicalNodeKind::Sampler => {
-                    sampler_node.get_or_insert(id);
-                    0
-                }
+                PhysicalNodeKind::Sampler => 0,
                 PhysicalNodeKind::Source => {
                     if source_node.replace(id).is_some() {
                         return Err(runtime_error("typed pipeline requires one source"));
@@ -420,18 +382,9 @@ impl<P: PhysicalPipelineAdapter> PhysicalPipelineExecutor<P> {
         let nodes = StageNodes {
             source: source_node,
             decode: decode_node,
-            sample: sample_node,
-            batch: batch_node,
-            batch_kernel: batch_kernel_node,
-            sink: root,
             device_batch_kernel,
             device_target,
             transfer_nodes,
-        };
-        let profiler = if profiling_enabled {
-            PhysicalProfiler::enabled(graph.nodes().len())
-        } else {
-            PhysicalProfiler::default()
         };
         // CPU-only graphs need cross-batch worker prefetch, but no persistent
         // source/decode/transfer/device stage threads.
@@ -455,23 +408,12 @@ impl<P: PhysicalPipelineAdapter> PhysicalPipelineExecutor<P> {
         };
         let (stages, cpu_only) = if cpu_only_path {
             let workers = if num_workers > 0 && !adapter.is_batch_native() {
-                if profiler.is_enabled() {
-                    Some(make_cpu_worker_pool::<true, P>(
-                        Arc::clone(&adapter),
-                        nodes.clone(),
-                        profiler.clone(),
-                        num_workers,
-                        worker_capacity,
-                    )?)
-                } else {
-                    Some(make_cpu_worker_pool::<false, P>(
-                        Arc::clone(&adapter),
-                        nodes.clone(),
-                        profiler.clone(),
-                        num_workers,
-                        worker_capacity,
-                    )?)
-                }
+                Some(make_cpu_worker_pool::<P>(
+                    Arc::clone(&adapter),
+                    nodes.clone(),
+                    num_workers,
+                    worker_capacity,
+                )?)
             } else {
                 None
             };
@@ -481,7 +423,7 @@ impl<P: PhysicalPipelineAdapter> PhysicalPipelineExecutor<P> {
                     nodes,
                     chunk_size,
                     workers,
-                    pending: PrefetchCoordinator::new(max_in_flight_batches),
+                    pending: PrefetchCoordinator::new(),
                 }),
             )
         } else {
@@ -496,7 +438,6 @@ impl<P: PhysicalPipelineAdapter> PhysicalPipelineExecutor<P> {
                 batch_size,
                 queue_limits,
                 nodes,
-                profiler.clone(),
             )?;
             (Some(stages), None)
         };
@@ -504,39 +445,15 @@ impl<P: PhysicalPipelineAdapter> PhysicalPipelineExecutor<P> {
         Ok(Self {
             adapter,
             max_in_flight_batches,
-            explanation,
-            sampler_node,
             stages,
             cpu_only,
             stage_queue_limits: queue_limits,
-            profiler,
-            num_workers,
             next_sequence_id: 0,
             next_output_sequence_id: 0,
             in_flight_batches: 0,
             source_exhausted: false,
             failed: false,
         })
-    }
-
-    pub fn physical_explain(&mut self) -> Result<String, RuntimeError> {
-        let mut explanation = self.explanation.to_string();
-        explanation.push_str(&format!(
-            "Runtime parallelism: inter_sample_workers={} intra_op=backend_managed\n",
-            self.num_workers
-        ));
-        if let Some(stages) = &self.stages {
-            explanation.push_str(&stages.queue_explain());
-        } else {
-            explanation.push_str(
-                "Runtime path: fused CPU pull executor (source, sample, and batch; optional decode)\nMemory limits: stage_queue_bytes=not_applicable managed_executor_budget=unavailable; profiling_bytes=reported_logical_payload\n",
-            );
-        }
-        Ok(explanation)
-    }
-
-    pub fn profiler(&self) -> PhysicalProfiler {
-        self.profiler.clone()
     }
 
     pub fn next_batch(
@@ -554,7 +471,6 @@ impl<P: PhysicalPipelineAdapter> PhysicalPipelineExecutor<P> {
         }
 
         while self.in_flight_batches < self.max_in_flight_batches && !self.source_exhausted {
-            let started = self.profiler.is_enabled().then(Instant::now);
             let Some(indices) = sampler.next_indices(self.adapter.batch_size()) else {
                 self.source_exhausted = true;
                 self.stages
@@ -572,17 +488,13 @@ impl<P: PhysicalPipelineAdapter> PhysicalPipelineExecutor<P> {
                 break;
             }
             let sequence_id = self.next_sequence_id;
-            if let (Some(node), Some(started)) = (self.sampler_node, started) {
-                let bytes = indices.len().saturating_mul(std::mem::size_of::<usize>());
-                self.profiler.record(node, started.elapsed(), 0, bytes);
-            }
-            let waited = match self
+            match self
                 .stages
                 .as_ref()
                 .expect("non-CPU path has a persistent stage graph")
                 .submit(sequence_id, indices)
             {
-                Ok(waited) => waited,
+                Ok(()) => (),
                 Err(error) => {
                     self.failed = true;
                     self.stages
@@ -592,9 +504,6 @@ impl<P: PhysicalPipelineAdapter> PhysicalPipelineExecutor<P> {
                     return Err(PipelineError::Runtime(error));
                 }
             };
-            if let Some(node) = self.sampler_node {
-                self.profiler.record_wait(node, waited);
-            }
             self.next_sequence_id = self.next_sequence_id.checked_add(1).ok_or_else(|| {
                 self.failed = true;
                 PipelineError::Runtime(runtime_error("stage sequence id overflow"))
@@ -606,13 +515,12 @@ impl<P: PhysicalPipelineAdapter> PhysicalPipelineExecutor<P> {
             return Ok(None);
         }
 
-        let (message, waited) = self
+        let message = self
             .stages
             .as_ref()
             .expect("non-CPU path has a persistent stage graph")
             .recv_output()
             .map_err(PipelineError::Runtime)?;
-        self.profiler.record_wait(self.explanation.root, waited);
         let Some(message) = message else {
             self.failed = true;
             self.stages
@@ -679,31 +587,15 @@ impl<P: PhysicalPipelineAdapter> PhysicalPipelineExecutor<P> {
             .cpu_only
             .as_mut()
             .expect("CPU-only path has a pull executor");
-        let result = if self.profiler.is_enabled() {
-            catch_unwind(AssertUnwindSafe(|| {
-                next_cpu_batch::<true, P>(
-                    &self.adapter,
-                    cpu_only,
-                    sampler,
-                    self.max_in_flight_batches,
-                    &mut self.source_exhausted,
-                    self.sampler_node,
-                    &self.profiler,
-                )
-            }))
-        } else {
-            catch_unwind(AssertUnwindSafe(|| {
-                next_cpu_batch::<false, P>(
-                    &self.adapter,
-                    cpu_only,
-                    sampler,
-                    self.max_in_flight_batches,
-                    &mut self.source_exhausted,
-                    self.sampler_node,
-                    &self.profiler,
-                )
-            }))
-        }
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            next_cpu_batch::<P>(
+                &self.adapter,
+                cpu_only,
+                sampler,
+                self.max_in_flight_batches,
+                &mut self.source_exhausted,
+            )
+        }))
         .unwrap_or_else(|_| {
             Err(PipelineError::Runtime(runtime_error(
                 "CPU fused pipeline batch panicked",
@@ -727,10 +619,9 @@ impl<P: PhysicalPipelineAdapter> PhysicalPipelineExecutor<P> {
     }
 }
 
-fn make_cpu_worker_pool<const PROFILE: bool, P: PhysicalPipelineAdapter>(
+fn make_cpu_worker_pool<P: PhysicalPipelineAdapter>(
     adapter: Arc<P>,
     nodes: StageNodes,
-    profiler: PhysicalProfiler,
     workers: usize,
     capacity: usize,
 ) -> RuntimeResult<WorkerPool<Vec<(usize, P::Sample)>, Vec<P::Output>, P::Error>> {
@@ -741,12 +632,11 @@ fn make_cpu_worker_pool<const PROFILE: bool, P: PhysicalPipelineAdapter>(
         move |samples: Vec<(usize, P::Sample)>, _chunk_start| {
             let mut outputs = Vec::with_capacity(samples.len());
             for (sample_index, sample) in samples {
-                outputs.push(process_cpu_sample::<PROFILE, P>(
+                outputs.push(process_cpu_sample::<P>(
                     &adapter,
                     sample,
                     sample_index,
                     &nodes,
-                    &profiler,
                 )?);
             }
             Ok(outputs)
@@ -755,30 +645,22 @@ fn make_cpu_worker_pool<const PROFILE: bool, P: PhysicalPipelineAdapter>(
     )
 }
 
-fn next_cpu_batch<const PROFILE: bool, P: PhysicalPipelineAdapter>(
+fn next_cpu_batch<P: PhysicalPipelineAdapter>(
     adapter: &Arc<P>,
     cpu_only: &mut CpuOnlyPipeline<P>,
     sampler: &mut IndexSampler,
     max_in_flight_batches: usize,
     source_exhausted: &mut bool,
-    sampler_node: Option<PhysNodeId>,
-    profiler: &PhysicalProfiler,
 ) -> Result<Option<P::Batch>, PipelineError<P::Error>> {
     if let Some(pool) = cpu_only.workers.as_ref() {
         loop {
             while cpu_only.pending.in_flight < max_in_flight_batches && !cpu_only.pending.closed {
-                let Some(indices) = take_cpu_indices::<PROFILE, P>(
-                    adapter.as_ref(),
-                    sampler,
-                    sampler_node,
-                    profiler,
-                ) else {
+                let Some(indices) = take_cpu_indices::<P>(adapter.as_ref(), sampler) else {
                     *source_exhausted = true;
                     cpu_only.pending.closed = true;
                     break;
                 };
-                let samples =
-                    fetch_cpu_samples::<PROFILE, P>(adapter, &indices, &cpu_only.nodes, profiler)?;
+                let samples = fetch_cpu_samples::<P>(adapter, &indices)?;
                 cpu_only
                     .pending
                     .submit_chunked(indices, samples, cpu_only.chunk_size, pool)
@@ -791,12 +673,10 @@ fn next_cpu_batch<const PROFILE: bool, P: PhysicalPipelineAdapter>(
                 .map_err(PipelineError::Runtime)?
             {
                 let (indices, outputs) = pending.into_parts();
-                return finish_cpu_batch::<PROFILE, P>(
+                return finish_cpu_batch::<P>(
                     adapter,
                     outputs.map(|output| output.map_err(PipelineError::Runtime)),
                     &indices,
-                    &cpu_only.nodes,
-                    profiler,
                 )
                 .map(Some);
             }
@@ -816,88 +696,49 @@ fn next_cpu_batch<const PROFILE: bool, P: PhysicalPipelineAdapter>(
         }
     }
 
-    let Some(indices) =
-        take_cpu_indices::<PROFILE, P>(adapter.as_ref(), sampler, sampler_node, profiler)
-    else {
+    let Some(indices) = take_cpu_indices::<P>(adapter.as_ref(), sampler) else {
         *source_exhausted = true;
         return Ok(None);
     };
 
     if adapter.is_batch_native() {
-        let started = PROFILE.then(Instant::now);
         let batch = adapter
             .fetch_batch(&indices)
             .map_err(PipelineError::Domain)?
             .ok_or_else(|| {
                 PipelineError::Runtime(runtime_error("batch-native source capability disappeared"))
             })?;
-        if PROFILE {
-            let source_bytes = adapter
-                .batch_bytes(&batch)
-                .saturating_add(indices.len().saturating_mul(std::mem::size_of::<usize>()));
-            profiler.record(
-                cpu_only.nodes.source,
-                started.expect("profiling start set").elapsed(),
-                0,
-                source_bytes,
-            );
-        }
-        return apply_cpu_batch::<PROFILE, P>(adapter, batch, &indices, &cpu_only.nodes, profiler)
-            .map(Some);
+
+        return apply_cpu_batch::<P>(adapter, batch, &indices).map(Some);
     }
 
-    let samples = fetch_cpu_samples::<PROFILE, P>(adapter, &indices, &cpu_only.nodes, profiler)?;
+    let samples = fetch_cpu_samples::<P>(adapter, &indices)?;
     let mut outputs = Vec::with_capacity(samples.len());
     for (sample_index, sample) in indices.iter().copied().zip(samples) {
         outputs.push(
-            process_cpu_sample::<PROFILE, P>(
-                adapter,
-                sample,
-                sample_index,
-                &cpu_only.nodes,
-                profiler,
-            )
-            .map_err(PipelineError::Domain),
+            process_cpu_sample::<P>(adapter, sample, sample_index, &cpu_only.nodes)
+                .map_err(PipelineError::Domain),
         );
     }
-    finish_cpu_batch::<PROFILE, P>(adapter, outputs, &indices, &cpu_only.nodes, profiler).map(Some)
+    finish_cpu_batch::<P>(adapter, outputs, &indices).map(Some)
 }
 
-fn take_cpu_indices<const PROFILE: bool, P: PhysicalPipelineAdapter>(
+fn take_cpu_indices<P: PhysicalPipelineAdapter>(
     adapter: &P,
     sampler: &mut IndexSampler,
-    sampler_node: Option<PhysNodeId>,
-    profiler: &PhysicalProfiler,
 ) -> Option<Vec<usize>> {
-    let started = PROFILE.then(Instant::now);
     let indices = sampler.next_indices(adapter.batch_size())?;
-    let indices = if adapter.drop_last() && indices.len() < adapter.batch_size() {
+    if adapter.drop_last() && indices.len() < adapter.batch_size() {
         None
     } else {
         Some(indices)
-    };
-    if PROFILE && let Some(node) = sampler_node {
-        let bytes = indices
-            .as_ref()
-            .map(|indices| indices.len().saturating_mul(std::mem::size_of::<usize>()))
-            .unwrap_or(0);
-        profiler.record(
-            node,
-            started.expect("profiling start set").elapsed(),
-            0,
-            bytes,
-        );
     }
-    indices
 }
 
-fn fetch_cpu_samples<const PROFILE: bool, P: PhysicalPipelineAdapter>(
+fn fetch_cpu_samples<P: PhysicalPipelineAdapter>(
     adapter: &Arc<P>,
     indices: &[usize],
-    nodes: &StageNodes,
-    profiler: &PhysicalProfiler,
 ) -> Result<Vec<P::Sample>, PipelineError<P::Error>> {
-    let started = PROFILE.then(Instant::now);
     let samples = adapter
         .fetch_samples(indices)
         .map_err(PipelineError::Domain)?;
@@ -908,82 +749,30 @@ fn fetch_cpu_samples<const PROFILE: bool, P: PhysicalPipelineAdapter>(
             indices.len()
         ))));
     }
-    if PROFILE {
-        let sample_bytes = samples.iter().fold(0usize, |total, sample| {
-            total.saturating_add(adapter.sample_bytes(sample))
-        });
-        profiler.record(
-            nodes.source,
-            started.expect("profiling start set").elapsed(),
-            0,
-            sample_bytes,
-        );
-    }
+
     Ok(samples)
 }
 
-fn process_cpu_sample<const PROFILE: bool, P: PhysicalPipelineAdapter>(
+fn process_cpu_sample<P: PhysicalPipelineAdapter>(
     adapter: &Arc<P>,
     sample: P::Sample,
     sample_index: usize,
     nodes: &StageNodes,
-    profiler: &PhysicalProfiler,
 ) -> Result<P::Output, P::Error> {
     let sample = if nodes.decode != nodes.source {
-        let started = PROFILE.then(Instant::now);
-        let input_bytes = if PROFILE {
-            adapter.sample_bytes(&sample)
-        } else {
-            0
-        };
-        let result = adapter.decode_sample(sample, sample_index);
-        if PROFILE {
-            let output_bytes = result
-                .as_ref()
-                .map(|sample| adapter.sample_bytes(sample))
-                .unwrap_or(0);
-            profiler.record(
-                nodes.decode,
-                started.expect("profiling start set").elapsed(),
-                input_bytes,
-                output_bytes,
-            );
-        }
-        result?
+        adapter.decode_sample(sample, sample_index)?
     } else {
         sample
     };
 
-    let started = PROFILE.then(Instant::now);
-    let input_bytes = if PROFILE {
-        adapter.sample_bytes(&sample)
-    } else {
-        0
-    };
-    let result = adapter.process_sample(sample, sample_index);
-    if PROFILE {
-        let output_bytes = result
-            .as_ref()
-            .map(|output| adapter.output_bytes(output))
-            .unwrap_or(0);
-        profiler.record(
-            nodes.sample.unwrap_or(nodes.decode),
-            started.expect("profiling start set").elapsed(),
-            input_bytes,
-            output_bytes,
-        );
-    }
-    result
+    adapter.process_sample(sample, sample_index)
 }
 
-fn finish_cpu_batch<const PROFILE: bool, P: PhysicalPipelineAdapter>(
+fn finish_cpu_batch<P: PhysicalPipelineAdapter>(
     adapter: &Arc<P>,
     outputs: impl IntoIterator<Item = Result<P::Output, PipelineError<P::Error>>>,
     indices: &[usize],
-    nodes: &StageNodes,
-    profiler: &PhysicalProfiler,
 ) -> Result<P::Batch, PipelineError<P::Error>> {
-    let started = PROFILE.then(Instant::now);
     let capacity = indices.len();
     let mut builder = adapter.batch_builder(capacity);
     for output in outputs {
@@ -994,42 +783,18 @@ fn finish_cpu_batch<const PROFILE: bool, P: PhysicalPipelineAdapter>(
     let batch = adapter
         .finish_batch(builder)
         .map_err(PipelineError::Domain)?;
-    if PROFILE {
-        profiler.record(
-            nodes.batch,
-            started.expect("profiling start set").elapsed(),
-            0,
-            adapter.batch_bytes(&batch),
-        );
-    }
-    apply_cpu_batch::<PROFILE, P>(adapter, batch, indices, nodes, profiler)
+
+    apply_cpu_batch::<P>(adapter, batch, indices)
 }
 
-fn apply_cpu_batch<const PROFILE: bool, P: PhysicalPipelineAdapter>(
+fn apply_cpu_batch<P: PhysicalPipelineAdapter>(
     adapter: &Arc<P>,
     batch: P::Batch,
     indices: &[usize],
-    nodes: &StageNodes,
-    profiler: &PhysicalProfiler,
 ) -> Result<P::Batch, PipelineError<P::Error>> {
-    let started = PROFILE.then(Instant::now);
-    let input_bytes = if PROFILE {
-        adapter.batch_bytes(&batch)
-    } else {
-        0
-    };
-    let batch = adapter
+    adapter
         .apply_batch_with_indices(batch, indices)
-        .map_err(PipelineError::Domain)?;
-    if PROFILE {
-        profiler.record(
-            nodes.batch_kernel,
-            started.expect("profiling start set").elapsed(),
-            input_bytes,
-            adapter.batch_bytes(&batch),
-        );
-    }
-    Ok(batch)
+        .map_err(PipelineError::Domain)
 }
 
 fn graph_runtime_error(error: impl fmt::Display) -> RuntimeError {
@@ -1038,7 +803,7 @@ fn graph_runtime_error(error: impl fmt::Display) -> RuntimeError {
 
 fn default_graph(
     batch_native: bool,
-) -> Result<ExecutableGraph<()>, crate::physical::ScheduleError> {
+) -> Result<ExecutableGraph<()>, crate::runtime::schedule::ScheduleError> {
     let mut graph = ExecutableGraph::new();
     let sampler = graph.add_node(
         None,
@@ -1096,9 +861,9 @@ fn default_graph(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::physical::TransferKind;
+    use crate::pipeline::graph::DeviceClass;
+    use crate::runtime::schedule::TransferKind;
     use rivet_data::sampler::SamplerPlan;
-    use rivet_plan::DeviceClass;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::thread;
     use std::time::Duration;
@@ -1164,9 +929,7 @@ mod tests {
         fn sample_bytes(&self, _sample: &usize) -> usize {
             std::mem::size_of::<usize>()
         }
-        fn output_bytes(&self, _output: &usize) -> usize {
-            std::mem::size_of::<usize>()
-        }
+
         fn apply_batch(&self, batch: Vec<usize>) -> Result<Vec<usize>, String> {
             Ok(batch)
         }
@@ -1196,7 +959,7 @@ mod tests {
         }
     }
 
-    fn h2d_graph() -> (ExecutableGraph<()>, PhysNodeId) {
+    fn h2d_graph() -> (ExecutableGraph<()>, StageId) {
         let mut graph = ExecutableGraph::new();
         let sampler = graph.add_node(
             None,
@@ -1277,12 +1040,6 @@ mod tests {
                 batches.push(batch);
             }
             assert_eq!(batches, vec![vec![4, 0, 2], vec![8, 6]]);
-            assert!(
-                executor
-                    .physical_explain()
-                    .unwrap()
-                    .contains("SampleKernel")
-            );
         }
     }
 
@@ -1328,17 +1085,10 @@ mod tests {
             fail_transfer: false,
             overlap_probe: Some(Arc::clone(&probe)),
         });
-        let (graph, transfer) = h2d_graph();
-        let sink = graph.root().unwrap();
-        let mut executor = PhysicalPipelineExecutor::with_graph_limits_and_profiling(
-            adapter,
-            3,
-            2,
-            512 * 1024 * 1024,
-            graph,
-            true,
-        )
-        .unwrap();
+        let (graph, _) = h2d_graph();
+        let mut executor =
+            PhysicalPipelineExecutor::with_graph_limits(adapter, 3, 2, 512 * 1024 * 1024, graph)
+                .unwrap();
         assert_eq!(executor.stage_queue_limits().max_items, 3);
         assert!(executor.stage_queue_limits().max_bytes > 0);
 
@@ -1349,20 +1099,6 @@ mod tests {
         }
         assert_eq!(batches, [vec![0, 2, 4], vec![6, 8, 10], vec![12, 14, 16]]);
         assert!(probe.source_during_device.load(Ordering::Relaxed) > 0);
-
-        let profile = executor.profiler().snapshot();
-        assert!(profile[&transfer].elapsed >= Duration::from_millis(120));
-        assert!(profile[&sink].wait_elapsed > Duration::ZERO);
-        assert!(profile[&sink].wait_events > 0);
-        assert!(profile.values().any(|node| node.executions > 0));
-        let explanation = executor.physical_explain().unwrap();
-        assert!(explanation.contains("Runtime stage queues:"));
-        assert!(explanation.contains("inter_sample_workers=3"));
-        assert!(explanation.contains("Sampler->Source: max_items=3"));
-        assert!(explanation.contains("CPU->Transfer: max_items=3"));
-        assert!(explanation.contains("Transfer->Sink: max_items=3"));
-        assert!(explanation.contains("max_items=3"));
-        assert!(explanation.contains("max_bytes="));
     }
 
     #[test]
@@ -1397,38 +1133,27 @@ mod tests {
     }
 
     #[test]
-    fn physical_runtime_executes_and_profiles_explicit_transfer() {
+    fn physical_runtime_executes_explicit_transfer() {
         let adapter = Arc::new(Adapter {
             calls: AtomicUsize::new(0),
             transfers: AtomicUsize::new(0),
             fail_transfer: false,
             overlap_probe: None,
         });
-        let (graph, transfer) = h2d_graph();
+        let (graph, _) = h2d_graph();
 
-        let mut executor = PhysicalPipelineExecutor::with_graph_limits_and_profiling(
+        let mut executor = PhysicalPipelineExecutor::with_graph_limits(
             adapter.clone(),
             0,
             0,
             512 * 1024 * 1024,
             graph,
-            true,
         )
         .unwrap();
         let mut sampler = IndexSampler::new(SamplerPlan::Sequential { start: 0, end: 2 }, 0);
         let output = executor.next_batch(&mut sampler).unwrap().unwrap();
         assert_eq!(output, [0, 2]);
         assert_eq!(adapter.transfers.load(Ordering::Relaxed), 1);
-        let profile = executor.profiler().snapshot();
-        assert_eq!(profile[&transfer].executions, 1);
-        assert_eq!(
-            profile[&transfer].input_bytes,
-            2 * std::mem::size_of::<usize>() as u64
-        );
-        assert_eq!(
-            profile[&transfer].output_bytes,
-            profile[&transfer].input_bytes
-        );
     }
 
     #[test]

@@ -32,7 +32,7 @@ impl PiecewiseAffineConfig {
         h: usize,
         w: usize,
         rng: &mut Generator,
-    ) -> crate::errors::RivetResult<TriangleGrid> {
+    ) -> crate::errors::VisionResult<TriangleGrid> {
         let (lo, hi) = self.scale_range;
         let sigma = lo + rng.next_f64() * (hi - lo);
         let mut count = |(lo, hi): (u32, u32)| rng.gen_range_usize(lo as usize..hi as usize + 1);

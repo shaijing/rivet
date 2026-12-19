@@ -1,12 +1,12 @@
 use super::VolumeSample;
-use crate::errors::RivetResult;
+use crate::errors::VisionResult;
 
 impl VolumeSample {
     pub fn apply_callback(
         mut self,
         config: &crate::api::CallbackConfig,
-        rng: &mut crate::Generator,
-    ) -> RivetResult<Self> {
+        rng: &mut rivet_core::Generator,
+    ) -> VisionResult<Self> {
         self.validate()?;
         if let Some(seed) = config.sample(rng)? {
             self.volume = config.apply("volume", &self.volume, seed)?;

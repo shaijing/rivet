@@ -1,4 +1,4 @@
-use crate::errors::{RivetResult, invalid_argument};
+use crate::errors::{VisionResult, invalid_argument};
 use crate::transforms::InterpolationMode;
 use rivet_core::Generator;
 
@@ -27,7 +27,7 @@ impl RandomSizedCropConfig {
         height: usize,
         width: usize,
         rng: &mut Generator,
-    ) -> RivetResult<[u32; 4]> {
+    ) -> VisionResult<[u32; 4]> {
         if height == 0 || width == 0 || height > u32::MAX as usize || width > u32::MAX as usize {
             return Err(invalid_argument(
                 "RandomSizedCrop requires nonempty axes that fit u32",

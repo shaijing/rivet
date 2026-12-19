@@ -20,10 +20,10 @@ def source(tmp_path):
 
 
 def output(root, build, *, transform=False, workers=0, epoch=0, seed=712):
-    pipeline = rivet.scan_image_folder(root).decode_image().seed(seed).epoch(epoch)
+    pipeline = rivet.vision.scan_image_folder(root).decode_image().seed(seed).epoch(epoch)
     pipeline = pipeline.workers(workers)
     pipeline = (
-        pipeline.compose(build(rivet.Transform())) if transform else build(pipeline)
+        pipeline.compose(build(rivet.vision.Transform())) if transform else build(pipeline)
     )
     return [batch["images"][0] for batch in pipeline.batch(1).execute()]
 
@@ -286,7 +286,7 @@ def test_rgb_from_grayscale(source, transform, chw):
 @pytest.mark.parametrize("chw", [False, True])
 def test_to_dtype_after_batch(source, scale, chw):
     root, pixels = source
-    pipeline = rivet.scan_image_folder(root).decode_image()
+    pipeline = rivet.vision.scan_image_folder(root).decode_image()
     if chw:
         pipeline = pipeline.pil_to_tensor()
     actual = next(pipeline.batch(2).to_dtype("float32", scale=scale).execute())[
@@ -390,7 +390,7 @@ def test_to_dtype_unscaled_wrap_matches_torchvision(source, mean, batched, chw):
     F = pytest.importorskip("torchvision.transforms.v2.functional")
     root, pixels = source
     pipeline = (
-        rivet.scan_image_folder(root)
+        rivet.vision.scan_image_folder(root)
         .decode_image()
         .to_dtype("float32", scale=False)
         .gaussian_noise(mean=mean, sigma=0, clip=False)
@@ -526,23 +526,23 @@ def test_grid_dropout_is_regular_and_worker_independent(source):
 )
 def test_new_augmentations_reject_invalid_parameters(build):
     with pytest.raises(ValueError):
-        build(rivet.Transform())
+        build(rivet.vision.Transform())
 
 
 @pytest.mark.parametrize(
     "transform",
     [
-        rivet.Transform().downscale((0.5, 0.5)),
-        rivet.Transform().salt_and_pepper(1),
-        rivet.Transform().grid_dropout(4),
-        rivet.Transform().random_tone_curve(0.25),
-        rivet.Transform().clahe(grid=(2, 2)),
-        rivet.Transform().chromatic_aberration((0.3, 0.3), (-0.3, -0.3)),
+        rivet.vision.Transform().downscale((0.5, 0.5)),
+        rivet.vision.Transform().salt_and_pepper(1),
+        rivet.vision.Transform().grid_dropout(4),
+        rivet.vision.Transform().random_tone_curve(0.25),
+        rivet.vision.Transform().clahe(grid=(2, 2)),
+        rivet.vision.Transform().chromatic_aberration((0.3, 0.3), (-0.3, -0.3)),
     ],
 )
 def test_degradations_preserve_structured_targets(source, transform):
     _, pixels = source
-    sample = rivet.AnnotatedSample(
+    sample = rivet.vision.AnnotatedSample(
         pixels,
         boxes=[[1, 1, 6, 6]],
         labels=[2],
@@ -606,7 +606,7 @@ def test_unsharp_mask_matches_thresholded_gaussian_residual(source, transform):
 )
 def test_new_filters_validate_parameters(build):
     with pytest.raises(ValueError):
-        build(rivet.Transform())
+        build(rivet.vision.Transform())
 
 
 @pytest.mark.parametrize("transform", [False, True])
@@ -776,7 +776,7 @@ def test_chromatic_aberration_samples_channels_independently(
 )
 def test_new_color_operators_validate_parameters(build):
     with pytest.raises(ValueError):
-        build(rivet.Transform())
+        build(rivet.vision.Transform())
 
 
 @pytest.mark.parametrize("shape", [(5, 7, 3), (1, 5, 3), (1, 1, 3)])
@@ -854,7 +854,7 @@ def test_planckian_jitter_seed_and_validation(source):
     assert not np.array_equal(serial, output(root, augment, epoch=1))
     for interval in [(2999, 6500), (6500, 15001), (6500, 3000), (float("nan"), 6500)]:
         with pytest.raises(ValueError):
-            rivet.Transform().planckian_jitter(interval)
+            rivet.vision.Transform().planckian_jitter(interval)
     with pytest.raises(ValueError, match="PlanckianJitter"):
         output(root, lambda p: p.grayscale().planckian_jitter())
     with pytest.raises(ValueError, match="PlanckianJitter"):
@@ -928,7 +928,7 @@ def test_box_blur_seed_and_validation(source):
     assert not np.array_equal(serial, output(root, lambda p: p.blur(), epoch=1))
     for bounds in [(2, 5), (3, 4), (7, 3), (3, 129)]:
         with pytest.raises(ValueError):
-            rivet.Transform().blur(bounds)
+            rivet.vision.Transform().blur(bounds)
     with pytest.raises(ValueError, match="Blur"):
         output(root, lambda p: p.hwc_to_chw().blur())
 
@@ -973,7 +973,7 @@ def test_advanced_blur_seed_and_validation(source):
         {"noise_range": (-1, 1)},
     ]:
         with pytest.raises(ValueError):
-            rivet.Transform().advanced_blur(**params)
+            rivet.vision.Transform().advanced_blur(**params)
     with pytest.raises(ValueError, match="AdvancedBlur"):
         output(root, lambda p: p.hwc_to_chw().advanced_blur())
 
@@ -1025,7 +1025,7 @@ def test_stochastic_convolution_seed_and_padding(source):
         assert not np.array_equal(serial, alternate)
     for bounds in [(-0.1, 1), (1, 0), (0, float("inf"))]:
         with pytest.raises(ValueError):
-            rivet.Transform().stochastic_convolution(strength_range=bounds)
+            rivet.vision.Transform().stochastic_convolution(strength_range=bounds)
     with pytest.raises(ValueError, match="StochasticConvolution"):
         output(root, lambda p: augment(p.hwc_to_chw()))
 
@@ -1068,7 +1068,7 @@ def test_zoom_blur_identity_seed_and_validation(source):
     assert not np.array_equal(serial, output(root, lambda p: p.zoom_blur(), epoch=1))
     for max_factor, step in [((0.9, 1), (0.1, 0.2)), ((1, 2), (0, 0.1)), ((1, 3), (0.001, 0.01))]:
         with pytest.raises(ValueError):
-            rivet.Transform().zoom_blur(max_factor, step)
+            rivet.vision.Transform().zoom_blur(max_factor, step)
     with pytest.raises(ValueError, match="ZoomBlur"):
         output(root, lambda p: p.hwc_to_chw().zoom_blur())
 
@@ -1110,7 +1110,7 @@ def test_glass_blur_validation(source):
     root, _ = source
     for kwargs in [{"sigma": -0.1}, {"sigma": float("nan")}, {"max_delta": 0}, {"iterations": 0}]:
         with pytest.raises(ValueError):
-            rivet.Transform().glass_blur(**kwargs)
+            rivet.vision.Transform().glass_blur(**kwargs)
     with pytest.raises(ValueError, match="GlassBlur"):
         output(root, lambda p: p.hwc_to_chw().glass_blur())
 
@@ -1154,7 +1154,7 @@ def test_iso_noise_seed_and_validation(source):
     assert 0 <= np.min(noisy) <= np.max(noisy) <= 1
     for kwargs in [{"color_shift_range": (-1, 0)}, {"intensity_range": (0, 2)}]:
         with pytest.raises(ValueError):
-            rivet.Transform().iso_noise(**kwargs)
+            rivet.vision.Transform().iso_noise(**kwargs)
     with pytest.raises(ValueError, match="ISONoise"):
         output(root, lambda p: p.grayscale().iso_noise())
     with pytest.raises(ValueError, match="ISONoise"):
@@ -1202,7 +1202,7 @@ def test_film_grain_seed_and_validation(source):
     assert not np.array_equal(serial, output(root, lambda p: p.film_grain(), epoch=1))
     for options in [{"intensity_range": (0, 2)}, {"grain_size_range": (0, 1)}]:
         with pytest.raises(ValueError):
-            rivet.Transform().film_grain(**options)
+            rivet.vision.Transform().film_grain(**options)
     with pytest.raises(ValueError, match="FilmGrain"):
         output(root, lambda p: p.hwc_to_chw().film_grain())
 
@@ -1245,7 +1245,7 @@ def test_multiplicative_noise_identity_clipping_and_validation(source):
     )
     for bounds in [(-1, 1), (2, 1), (0, float("inf"))]:
         with pytest.raises(ValueError):
-            rivet.Transform().multiplicative_noise(bounds)
+            rivet.vision.Transform().multiplicative_noise(bounds)
     with pytest.raises(ValueError, match="MultiplicativeNoise"):
         output(root, lambda p: p.hwc_to_chw().multiplicative_noise())
 
@@ -1283,9 +1283,9 @@ def test_additive_noise_constant_channel_offsets_and_validation(source):
     np.testing.assert_allclose(actual, expected.clip(0, 255), atol=1)
     assert actual.dtype == np.uint8
     with pytest.raises(ValueError):
-        rivet.Transform().additive_noise("beta", alpha_range=(0, 1))
+        rivet.vision.Transform().additive_noise("beta", alpha_range=(0, 1))
     with pytest.raises(ValueError):
-        rivet.Transform().additive_noise("uniform", "shared", ranges=[(0, 0), (0, 0)])
+        rivet.vision.Transform().additive_noise("uniform", "shared", ranges=[(0, 0), (0, 0)])
     with pytest.raises(ValueError, match="AdditiveNoise"):
         output(root, lambda p: p.additive_noise(ranges=[(0, 0), (0, 0)]))
     with pytest.raises(ValueError, match="AdditiveNoise"):
@@ -1312,7 +1312,7 @@ def test_additive_noise_patch_union_and_seed(source):
     assert np.ptp(ys) == 2 and np.ptp(xs) == 4
     np.testing.assert_array_equal(serial[0][changed], 255)
     with pytest.raises(ValueError):
-        rivet.Transform().additive_noise(spatial_mode="patch", patch_height_range=(0, 1))
+        rivet.vision.Transform().additive_noise(spatial_mode="patch", patch_height_range=(0, 1))
 
 
 @pytest.mark.parametrize("mode", ["linear", "corner", "gaussian"])
@@ -1396,7 +1396,7 @@ def test_random_shadow_roi_transmission_and_seed(tmp_path):
     assert gray.shape == (31, 32, 1) and gray.dtype == np.float32
     np.testing.assert_allclose(gray[..., 0] * 255, image[..., 0], atol=1e-5)
     with pytest.raises(ValueError):
-        rivet.Transform().random_shadow(shadow_roi=(0, 1, 1, 0))
+        rivet.vision.Transform().random_shadow(shadow_roi=(0, 1, 1, 0))
 
 
 def test_random_sun_flare_source_color_and_radius(tmp_path):
@@ -1460,7 +1460,7 @@ def test_random_rain_seed_and_rgb_blend(tmp_path):
     with pytest.raises(ValueError, match="RandomRain"):
         output(tmp_path, lambda p: p.grayscale().random_rain())
     with pytest.raises(ValueError):
-        rivet.Transform().random_rain(blur_value=2)
+        rivet.vision.Transform().random_rain(blur_value=2)
 
 
 def test_random_rain_single_pixel(tmp_path):
@@ -1538,7 +1538,7 @@ def test_random_gravel_roi_seed_and_dtype(tmp_path):
     with pytest.raises(ValueError, match="RandomGravel"):
         output(tmp_path, lambda p: p.grayscale().random_gravel())
     with pytest.raises(ValueError):
-        rivet.Transform().random_gravel((0, 1, 1, 0))
+        rivet.vision.Transform().random_gravel((0, 1, 1, 0))
 
 
 @pytest.mark.parametrize("mode", ["rain", "mud"])
@@ -1645,7 +1645,7 @@ def test_random_gamma_percent_units_and_seed(source):
     with pytest.raises(ValueError, match="RandomGamma"):
         output(root, lambda p: p.hwc_to_chw().random_gamma())
     with pytest.raises(ValueError):
-        rivet.Transform().random_gamma((0, 100))
+        rivet.vision.Transform().random_gamma((0, 100))
 
 
 def test_rgb_shift_units_clipping_and_seed(source):
@@ -1670,7 +1670,7 @@ def test_rgb_shift_units_clipping_and_seed(source):
     with pytest.raises(ValueError, match="RGBShift"):
         output(root, lambda p: p.grayscale().rgb_shift())
     with pytest.raises(ValueError):
-        rivet.Transform().rgb_shift((0, 256))
+        rivet.vision.Transform().rgb_shift((0, 256))
 
 
 def test_random_brightness_contrast_order_seed_and_safe_output(source):
@@ -1744,7 +1744,7 @@ def test_hue_saturation_value_seed_and_validation(source):
     with pytest.raises(ValueError, match="HueSaturationValue"):
         output(root, lambda p: p.hwc_to_chw().hue_saturation_value())
     with pytest.raises(ValueError):
-        rivet.Transform().hue_saturation_value(hue_shift_range=(-181, 0))
+        rivet.vision.Transform().hue_saturation_value(hue_shift_range=(-181, 0))
 
 
 @pytest.mark.parametrize("alpha", [0.0, 0.4, 1.0])
@@ -1771,7 +1771,7 @@ def test_to_sepia_matrix_and_blending(source, alpha):
 def test_to_sepia_validation(source):
     root, _ = source
     with pytest.raises(ValueError):
-        rivet.Transform().to_sepia(1.1)
+        rivet.vision.Transform().to_sepia(1.1)
     with pytest.raises(ValueError, match="ToSepia"):
         output(root, lambda p: p.hwc_to_chw().to_sepia())
 
@@ -1812,7 +1812,7 @@ def test_colorize_seed_and_validation(source):
     with pytest.raises(ValueError, match="Colorize"):
         output(root, lambda p: p.colorize())
     with pytest.raises(ValueError):
-        rivet.Transform().colorize(mid_range=((0, 0, 0), (1, 1, 1)), mid_value_range=(0, 127))
+        rivet.vision.Transform().colorize(mid_range=((0, 0, 0), (1, 1, 1)), mid_value_range=(0, 127))
 
 
 def test_fancy_pca_rank_one_and_dtype(tmp_path):
@@ -1851,7 +1851,7 @@ def test_fancy_pca_seed_identity_and_validation(source):
     with pytest.raises(ValueError, match="FancyPCA"):
         output(root, lambda p: p.hwc_to_chw().fancy_pca())
     with pytest.raises(ValueError):
-        rivet.Transform().fancy_pca(-1)
+        rivet.vision.Transform().fancy_pca(-1)
 
 
 def test_exposure_matching_per_image_mean_and_gain_bounds(tmp_path):
@@ -1868,7 +1868,7 @@ def test_exposure_matching_per_image_mean_and_gain_bounds(tmp_path):
     assert serial[0].dtype == np.uint8 and serial[0].shape == (7, 9, 3)
     for image, expected in zip(serial, [0, 128, 128, 128]):
         np.testing.assert_allclose(image, expected, atol=1)
-    pipeline = rivet.scan_image_folder(tmp_path).decode_image().seed(712).exposure_matching((0.5, 0.5))
+    pipeline = rivet.vision.scan_image_folder(tmp_path).decode_image().seed(712).exposure_matching((0.5, 0.5))
     batch = next(iter(pipeline.batch(4).execute()))["images"]
     np.testing.assert_array_equal(batch, serial)
     bounds = output(tmp_path, lambda p: p.exposure_matching((0.5, 0.5), (0.75, 2)))
@@ -1894,7 +1894,7 @@ def test_exposure_matching_seed_and_clipping(source):
     with pytest.raises(ValueError, match="ExposureMatching"):
         output(root, lambda p: p.hwc_to_chw().exposure_matching())
     with pytest.raises(ValueError):
-        rivet.Transform().exposure_matching(gain_range=(2, 1))
+        rivet.vision.Transform().exposure_matching(gain_range=(2, 1))
 
 
 def test_emboss_reflected_filter_reference_and_seed(source):
@@ -1984,7 +1984,7 @@ def test_ringing_overshoot_radial_sinc_reference_and_seed(source):
     with pytest.raises(ValueError, match="RingingOvershoot"):
         output(root, lambda p: p.hwc_to_chw().ringing_overshoot())
     with pytest.raises(ValueError):
-        rivet.Transform().ringing_overshoot((4, 7))
+        rivet.vision.Transform().ringing_overshoot((4, 7))
 
 
 def test_ringing_overshoot_preserves_single_pixel(tmp_path):
@@ -2047,7 +2047,7 @@ def test_dithering_random_seed_and_validation(source):
     assert not np.array_equal(serial, output(root, augment, epoch=1))
     assert set(np.unique(serial)) <= {0, 85, 170, 255}
     with pytest.raises(ValueError):
-        rivet.Transform().dithering("ordered", bayer_matrix_size=3)
+        rivet.vision.Transform().dithering("ordered", bayer_matrix_size=3)
     with pytest.raises(ValueError, match="Dithering"):
         output(root, lambda p: p.hwc_to_chw().dithering())
 
@@ -2084,7 +2084,7 @@ def test_halftone_seed_and_identity(source):
     with pytest.raises(ValueError, match="Halftone"):
         output(root, lambda p: p.hwc_to_chw().halftone())
     with pytest.raises(ValueError):
-        rivet.Transform().halftone(dot_size_range=(1, 2))
+        rivet.vision.Transform().halftone(dot_size_range=(1, 2))
 
 
 def test_pixel_dropout_fills_layout_and_seeding(source):
@@ -2106,7 +2106,7 @@ def test_pixel_dropout_fills_layout_and_seeding(source):
     assert floats.dtype == np.float32 and 0 <= floats.min() <= floats.max() <= 1
     np.testing.assert_array_equal(floats, np.broadcast_to(floats[0, 0], floats.shape))
     with pytest.raises(ValueError):
-        rivet.Transform().pixel_dropout(per_channel=True, mask_drop_value=0)
+        rivet.vision.Transform().pixel_dropout(per_channel=True, mask_drop_value=0)
 
 
 def test_channel_dropout_selection_mean_layout_and_seed(source):
@@ -2136,7 +2136,7 @@ def test_channel_dropout_selection_mean_layout_and_seed(source):
     assert sum(np.array_equal(max_drop[..., c], pixels[..., c]) for c in range(3)) == 1
 
     with pytest.raises(ValueError):
-        rivet.Transform().channel_dropout([0, 0])
+        rivet.vision.Transform().channel_dropout([0, 0])
     with pytest.raises(ValueError, match="ChannelDropout"):
         output(root, lambda p: p.channel_dropout([3]))
 
@@ -2204,7 +2204,7 @@ def test_longest_max_size_bounds_and_worker_seed(source):
         np.testing.assert_array_equal(a, b)
     for options in [{"max_size": []}, {"max_size_hw": (None, None)}, {"max_size": 0}]:
         with pytest.raises(ValueError):
-            rivet.Transform().longest_max_size(**options)
+            rivet.vision.Transform().longest_max_size(**options)
 
 
 def test_random_scale_shared_and_independent_axes(source):
@@ -2220,9 +2220,9 @@ def test_random_scale_shared_and_independent_axes(source):
         np.testing.assert_array_equal(image, other)
         assert image.dtype == np.uint8
     with pytest.raises(ValueError):
-        rivet.Transform().random_scale((-1, 0))
+        rivet.vision.Transform().random_scale((-1, 0))
     with pytest.raises(ValueError):
-        rivet.Transform().random_scale({"x": (0, 0)})
+        rivet.vision.Transform().random_scale({"x": (0, 0)})
 def test_pad_if_needed_minimum_divisors_layout_and_seed(source):
     root, pixels = source
 
@@ -2249,7 +2249,7 @@ def test_pad_if_needed_minimum_divisors_layout_and_seed(source):
     np.testing.assert_array_equal(serial, output(root, random, transform=True, workers=3))
     assert not np.array_equal(serial, output(root, random, epoch=1))
     with pytest.raises(ValueError):
-        rivet.Transform().pad_if_needed(pad_height_divisor=0)
+        rivet.vision.Transform().pad_if_needed(pad_height_divisor=0)
 
 
 def test_grid_mask_rotation_layout_and_seed(tmp_path):
@@ -2306,7 +2306,7 @@ def test_random_crop_from_borders_layout_seed_and_bounds(source):
     for image, base in zip(output(root, lambda p: p.random_crop_from_borders(0, 0, 0, 0)), original):
         np.testing.assert_array_equal(image, base)
     with pytest.raises(ValueError):
-        rivet.Transform().random_crop_from_borders(1.1)
+        rivet.vision.Transform().random_crop_from_borders(1.1)
 
 
 def test_random_sized_crop_samples_fitting_windows(source):
@@ -2346,7 +2346,7 @@ def test_crop_and_pad_mixed_sides_layout_and_seed(source):
     one = output(root, lambda p: p.crop_and_pad(percent=-1, keep_size=False))[0]
     np.testing.assert_array_equal(one, pixels[-1:, -1:])
     with pytest.raises(ValueError):
-        rivet.Transform().crop_and_pad(px=1, percent=0.1)
+        rivet.vision.Transform().crop_and_pad(px=1, percent=0.1)
 
 
 def test_transpose_rectangular_layout_and_composition(source):
@@ -2386,7 +2386,7 @@ def test_square_symmetry_sampling_and_dtype(source):
     hwc = output(root, lambda p: p.square_symmetry("hvt"))
     np.testing.assert_allclose(planar[0], hwc[0].transpose(2, 0, 1) / 255, atol=1e-7)
     with pytest.raises(ValueError):
-        rivet.Transform().d4("invalid")
+        rivet.vision.Transform().d4("invalid")
 
 
 def test_safe_rotate_keeps_extent_and_layout(source):
@@ -2456,7 +2456,7 @@ def test_optical_distortion_identity_layout_and_worker_seed(source):
     np.testing.assert_array_equal(chw, serial[0].transpose(2, 0, 1))
     assert not np.array_equal(serial[0], pixels)
     with pytest.raises(ValueError):
-        rivet.Transform().optical_distortion((-0.5, 0.1))
+        rivet.vision.Transform().optical_distortion((-0.5, 0.1))
 
 
 def test_grid_distortion_normalized_edges_seed_and_layout(source):
@@ -2471,7 +2471,7 @@ def test_grid_distortion_normalized_edges_seed_and_layout(source):
     chw=output(root,lambda p:p.hwc_to_chw().grid_distortion())[0]
     np.testing.assert_array_equal(chw,serial[0].transpose(2,0,1))
     with pytest.raises(ValueError):
-        rivet.Transform().grid_distortion(distort_range=(-1,0))
+        rivet.vision.Transform().grid_distortion(distort_range=(-1,0))
 
 
 def test_piecewise_affine_seed_identity_and_layout(source):
@@ -2503,7 +2503,7 @@ def test_grid_elastic_deform_identity_edges_and_seed(source):
     np.testing.assert_array_equal(serial[0][[0, -1]], pixels[[0, -1]])
     np.testing.assert_array_equal(serial[0][:, [0, -1]], pixels[:, [0, -1]])
     with pytest.raises(ValueError):
-        rivet.Transform().grid_elastic_deform((1, 3), 1)
+        rivet.vision.Transform().grid_elastic_deform((1, 3), 1)
 
 
 def test_thin_plate_spline_identity_and_seed(source):
@@ -2516,7 +2516,7 @@ def test_thin_plate_spline_identity_and_seed(source):
     assert not np.array_equal(serial[0], pixels)
     assert serial[0].shape == pixels.shape and serial[0].dtype == np.uint8
     with pytest.raises(ValueError):
-        rivet.Transform().thin_plate_spline(num_control_points=1)
+        rivet.vision.Transform().thin_plate_spline(num_control_points=1)
 
 
 def test_pixel_spread_seed_layout_and_identity(source):
@@ -2558,7 +2558,7 @@ def test_water_refraction_seed_layout_and_zero_amplitude(source):
     chw = output(root, lambda p: augment(p.hwc_to_chw()))[0]
     np.testing.assert_array_equal(chw, serial[0].transpose(2, 0, 1))
     with pytest.raises(ValueError):
-        rivet.Transform().water_refraction(wavelength_range=(0, 0.1))
+        rivet.vision.Transform().water_refraction(wavelength_range=(0, 0.1))
 
 
 def test_histogram_matching_maps_empirical_quantiles(tmp_path):
@@ -2594,7 +2594,7 @@ def test_histogram_matching_seeded_reference_selection(source):
     with pytest.raises(ValueError, match="channel"):
         output(root, lambda p: p.histogram_matching([np.zeros((1, 1), np.uint8)]))
     with pytest.raises(ValueError):
-        rivet.Transform().histogram_matching([])
+        rivet.vision.Transform().histogram_matching([])
 
 
 @pytest.mark.parametrize("mode", ["pca", "standard", "minmax"])
@@ -2630,7 +2630,7 @@ def test_pixel_distribution_adaptation_reference_seed_and_identity(source):
     identity = output(root, lambda p: p.pixel_distribution_adaptation(references, (0, 0)))[0]
     np.testing.assert_array_equal(identity, pixels)
     with pytest.raises(ValueError):
-        rivet.Transform().pixel_distribution_adaptation(references, transform_type="bad")
+        rivet.vision.Transform().pixel_distribution_adaptation(references, transform_type="bad")
 
 
 def test_fda_matches_numpy_low_frequency_amplitude_replacement(tmp_path):
@@ -2668,7 +2668,7 @@ def test_fda_reference_seed_resize_and_identity(source):
     assert serial[0].shape == pixels.shape
     np.testing.assert_array_equal(output(root, lambda p: p.fda(refs, (0, 0)))[0], pixels)
     with pytest.raises(ValueError):
-        rivet.Transform().fda(refs, (0, 0.6))
+        rivet.vision.Transform().fda(refs, (0, 0.6))
 
 
 @pytest.mark.parametrize("transform", [False, True])
@@ -2782,7 +2782,7 @@ def callback(image, *, seed):
         time.sleep(0.1)
     return image
 
-loader = (rivet.scan_image_folder(sys.argv[1]).decode_image()
+loader = (rivet.vision.scan_image_folder(sys.argv[1]).decode_image()
           .lambda_transform(callback).workers(3).batch(1).execute())
 next(iter(loader))
 del loader
@@ -2811,7 +2811,7 @@ def test_webp_quality_layout_and_worker_seed(source):
     assert not np.array_equal(serial, output(root, augment, epoch=1))
     for quality in [0, 101, (90, 10)]:
         with pytest.raises(ValueError):
-            rivet.Transform().webp(quality)
+            rivet.vision.Transform().webp(quality)
     with pytest.raises(ValueError, match="WebP"):
         output(root, lambda p: p.to_dtype("float32", True).webp(80))
 
@@ -2847,4 +2847,4 @@ def test_annotation_artifacts_zero_count_is_identity(source):
     result = output(root, lambda p: p.annotation_artifacts(count_range=(0, 0)))[0]
     np.testing.assert_array_equal(result, pixels)
     with pytest.raises(ValueError):
-        rivet.Transform().annotation_artifacts(["arrow"], [0])
+        rivet.vision.Transform().annotation_artifacts(["arrow"], [0])

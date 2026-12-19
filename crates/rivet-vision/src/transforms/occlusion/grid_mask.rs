@@ -1,4 +1,4 @@
-use crate::errors::{RivetResult, invalid_argument};
+use crate::errors::{VisionResult, invalid_argument};
 use crate::sample::image::ImageAxisOrder;
 use crate::transforms::occlusion::pixel_mask::apply;
 use rivet_core::{DType, Generator, Tensor};
@@ -54,7 +54,12 @@ impl GridMaskConfig {
             && self.fill.is_finite()
     }
 
-    pub(crate) fn sample(&self, h: usize, w: usize, rng: &mut Generator) -> RivetResult<GridLines> {
+    pub(crate) fn sample(
+        &self,
+        h: usize,
+        w: usize,
+        rng: &mut Generator,
+    ) -> VisionResult<GridLines> {
         if h == 0 || w == 0 {
             return Err(invalid_argument(
                 "GridMask requires nonempty spatial dimensions",
@@ -82,7 +87,7 @@ impl GridMaskConfig {
         input: &Tensor,
         axis: ImageAxisOrder,
         mask: GridLines,
-    ) -> RivetResult<Tensor> {
+    ) -> VisionResult<Tensor> {
         if !matches!(input.dtype(), DType::U8 | DType::F32) {
             return Err(invalid_argument("GridMask requires uint8 or float32 input"));
         }

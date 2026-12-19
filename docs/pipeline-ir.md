@@ -37,11 +37,11 @@ non-concatenated extents. Batch joins also require matching labels.
 ```rust
 use rivet_vision::pipeline::graph::{ImageNode, ImagePayload, NodeKind};
 use rivet_vision::api::{
-    ImageConcat, ImageDataLoader, ImageOp, ImagePipeline, ImageSource, RivetResult,
+    ImageConcat, ImageDataLoader, ImageOp, ImagePipeline, ImageSource, VisionResult,
 };
 use rivet_vision::pipeline::op::BatchConfig;
 
-fn two_views(source: ImageSource) -> RivetResult<ImageDataLoader> {
+fn two_views(source: ImageSource) -> VisionResult<ImageDataLoader> {
     // A decoded image source; the builder supplies runtime and seed context.
     let mut plan = ImagePipeline::from_source(source)
         .workers(4)
@@ -121,10 +121,6 @@ earlier random node therefore does not renumber surviving streams.
 Selection uses **selected-sample error semantics**: image transforms are evaluated
 for selected samples, so a decode or transform error in an excluded sample need
 not be observed. Graph and configuration validation still happen at compilation.
-`placement_explain()` reports successful rewrites and blocked decisions. This
-preserves the existing selective source-read behavior while making the rewrite
-and error contract explicit.
-
 See [semantic rewrite validation](perf/semantic-ir-rewrite.md) for differential
 tests and release throughput measurements.
 
@@ -159,9 +155,7 @@ are inferred again before fusion. Execution shares immutable backing storage
 until the final consumer releases it. Sharing may extend a tensor's lifetime;
 CSE currently has no cost model comparing recomputation with retained memory.
 Normalize/Layout fusion requires the Normalize output to have exactly one
-consumer edge. A shared Normalize remains shared rather than being fused into
-one consumer and recomputed for the others; explanations report this blocked
-fusion decision.
+consumer edge. Multiple consumers continue to share the Normalize output.
 
 Adjacent Take/Skip chains are composed into at most one Skip followed by one
 Take using saturating interval arithmetic. They are combined only through
@@ -219,23 +213,19 @@ retain their source storage, so delaying a copy can also extend storage lifetime
 Further direct-output fusion requires a separate equivalence and profitability
 rule; it is not implied by either CSE or view support.
 
-## Optimization controls and explanations
+## Optimization controls
 
 `ImageOptimizationOptions` is available from `rivet_vision::api` and
 `rivet_vision::pipeline`. Defaults enable CSE and the new selection/layout
-canonicalizations, disable float reassociation, and omit per-pass snapshots.
+canonicalizations and disable float reassociation.
 
 ```rust
 use rivet_vision::api::ImageOptimizationOptions;
 
 let options = ImageOptimizationOptions {
     common_subplan_elimination: false,
-    record_snapshots: true,
     ..ImageOptimizationOptions::default()
 };
-// Explain without reading the dataset:
-let explanation = pipeline.optimization_explain(options)?;
-// Compile a builder with the same options:
 let loader = pipeline.compile_with_options(options)?;
 ```
 
@@ -244,34 +234,32 @@ Edited DAGs use
 The flags independently control CSE, adjacent selection composition, inverse
 layout simplification and floating-point reassociation. Disabling them does not
 turn off graph/configuration validation, source-index order handling, fundamental
-identity elimination or existing fusion rules. Python's builder does not expose
-these Rust optimization options yet.
+identity elimination or existing fusion rules. Python uses the same Rust options for execution.
 
-`optimization_explain()` shows the declared graph, optimized graph, placement
-and rule diagnostics. With `record_snapshots`, it also includes per-pass graph
-snapshots. `ImageGraph::explain()` shows an edited graph directly, and the
-compiled loader's `physical_explain()` reports the executable graph/runtime path.
-Snapshots are optional to avoid constructing repeated full graph strings during
-normal compilation. Validation still runs after passes. Domain rewrites clear
+```python
+from rivet.vision import ImageOptimizationOptions
+
+options = ImageOptimizationOptions(canonicalize_layouts=False)
+loader = pipeline.execute(options=options)
+```
+
+Use `stage_queue_max_bytes(n)` to limit the weight of each persistent stage
+queue and one pending encoded batch. An explicit `dag_max_value_logical_bytes(n)`
+sets a separate limit on each reported output. For managed decode and stack
+allocations, use `dag_managed_budget_bytes(n)` before execution.
+
+Validation runs after each pass. Domain rewrites clear
 invalid properties or update them after proving downstream facts unchanged;
 inference passes reuse complete validated annotations. Execution preparation
 expands eligible terminal fusion before final inference and placement, so the
-compiler places the implementation graph once and reuses that result. Normal
-execution also skips formatting placement explanations; explain APIs retain
-their reports. The planar sample writer's setup is kept in a separate function
-to limit its effect on common sample dispatch code generation.
+compiler places the implementation graph once and reuses that result.
 
 ## Standalone Python reordering checks
-
-`Pipeline.explain()` exposes the declared logical graph, optimized logical graph,
-placement and rewrite diagnostics through Python. It validates/optimizes a
-separate inspection plan without executing image reads and does not cache a
-compiled execution plan for subsequent `execute()` calls.
 
 After building the Python extension, run the self-contained test script:
 
 ```sh
-.venv/bin/python tests/test_ir_reordering.py --show-plans
+.venv/bin/python tests/test_ir_reordering.py
 # Optional worker/epoch configurations:
 .venv/bin/python tests/test_ir_reordering.py --workers 0 4 --epochs 0 1 7
 # The same tests are also discoverable by pytest:
@@ -280,17 +268,7 @@ After building the Python extension, run the self-contained test script:
 
 The script generates 24 distinct RGB PNG samples in temporary Arrow IPC files,
 including a dataset with a corrupt row. It requires no downloaded dataset and
-returns a nonzero exit code on failures. It follows input edges from the graph
-root rather than treating arena/display order as execution order. `IndexOp` is
-a generic graph label; labels and pixel comparisons separately verify Take,
-Skip and Shuffle ordering and parameters.
-
-Twelve tests cover actual selection pushdown, comparison against an explicit
-reordered pipeline and full-dataset random augmentation by source identity,
-worker/epoch reproducibility, slice/shuffle barriers, adjacent slice composition,
-inverse layout removal, padded Crop before Normalize, rejected Normalize before
-Crop and post-Batch selections, excluded corrupt samples, and repeatable
-inspection that leaves the declared pipeline intact. Pixel comparisons use exact
+returns a nonzero exit code on failures. The tests compare batch outputs, labels and source indices across selection, shuffle, crop and layout transformations. Pixel comparisons use exact
 equality except the independent NumPy normalization reference, which allows
 floating-point rounding tolerance while checking padding maps exactly to -1.
 

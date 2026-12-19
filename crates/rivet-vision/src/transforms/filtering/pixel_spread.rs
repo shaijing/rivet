@@ -1,4 +1,4 @@
-use crate::errors::RivetResult;
+use crate::errors::VisionResult;
 use crate::transforms::spatial::remap::SpatialRemap;
 use rivet_core::Generator;
 
@@ -20,7 +20,7 @@ impl PixelSpreadConfig {
         h: usize,
         w: usize,
         rng: &mut Generator,
-    ) -> RivetResult<PixelSpreadMap> {
+    ) -> VisionResult<PixelSpreadMap> {
         let radius = self.radius as usize;
         let mut points = Vec::new();
         if radius > 0 {

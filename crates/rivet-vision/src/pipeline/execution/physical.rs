@@ -1,17 +1,15 @@
 //! Executable vision nodes. Both the fused CPU path and the DAG executor use
 //! these same statically typed kernels; no compatibility execution plan exists.
-use crate::errors::{RivetResult, invalid_pipeline};
+use crate::errors::{VisionResult, invalid_pipeline};
 use crate::pipeline::graph::ValueGranularity;
 use crate::pipeline::op::{
     BatchConfig, BatchKernel, CompiledSampleOp, PipelineImageState, SampleContext, SourceOp,
 };
+use crate::runtime::schedule::{ExecutableGraph, ExecutionValue, Morsel, PhysicalOperator};
+use crate::runtime::{RuntimeError, RuntimeResult};
 use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageBatch, ImageSample};
 use rivet_core::Tensor;
 use rivet_data::random::{OpKey, RandomContext, SampleKey};
-use rivet_exec::physical::{
-    ExecutableGraph, ExecutionValue, Morsel, PhysicalOperator, PhysicalProfiler,
-};
-use rivet_exec::runtime::{RuntimeError, RuntimeResult};
 use std::sync::Arc;
 
 /// Compile-time diagnostics only. Executable kernels live on physical nodes.
@@ -60,7 +58,7 @@ pub(crate) struct SampleNode {
 }
 impl SampleNode {
     #[inline]
-    pub(crate) fn execute(&self, sample: ImageSample, index: usize) -> RivetResult<ImageSample> {
+    pub(crate) fn execute(&self, sample: ImageSample, index: usize) -> VisionResult<ImageSample> {
         self.op
             .execute(sample, &SampleContext::with_random(index, self.random))
     }
@@ -68,7 +66,7 @@ impl SampleNode {
         &self,
         sample: ImageSample,
         sample_key: SampleKey,
-    ) -> RivetResult<ImageSample> {
+    ) -> VisionResult<ImageSample> {
         self.op.execute(
             sample,
             &SampleContext {
@@ -84,7 +82,7 @@ pub(crate) struct BatchNode {
 }
 impl BatchNode {
     #[inline]
-    pub(crate) fn execute(&self, mut batch: ImageBatch) -> RivetResult<ImageBatch> {
+    pub(crate) fn execute(&self, mut batch: ImageBatch) -> VisionResult<ImageBatch> {
         batch.images = self.op.execute(batch.images)?;
         batch.axis_order = self.output_layout;
         Ok(batch)
@@ -201,7 +199,7 @@ fn put_values(morsel: &mut Morsel, values: ImageValues) {
             morsel.granularity = ValueGranularity::Batch;
         }
     }
-    morsel.residency = rivet_exec::physical::MorselResidency::Host;
+    morsel.residency = crate::runtime::schedule::MorselResidency::Host;
     let encoded = matches!(&values, ImageValues::Samples(samples) if matches!(samples.first(), Some(ImageSample::Encoded(_))));
     let value = Arc::new(values);
     morsel.values = vec![if encoded {
@@ -488,7 +486,7 @@ impl PhysicalOperator for ImageKernel {
                                 .into_decoded(),
                             _ => Err(invalid_pipeline("ImageConcat granularity mismatch")),
                         })
-                        .collect::<RivetResult<Vec<_>>>()
+                        .collect::<VisionResult<Vec<_>>>()
                         .map_err(runtime_error)?;
                     if branches
                         .iter()
@@ -566,13 +564,8 @@ impl ManagedImagePreflight {
         source: &SourceOp,
         morsel: &mut Morsel,
         max_encoded_bytes: usize,
-        profiler: &PhysicalProfiler,
     ) -> RuntimeResult<Option<usize>> {
-        let started = profiler.is_enabled().then(std::time::Instant::now);
         let samples = source.get_many(&morsel.source_indices);
-        if let Some(started) = started {
-            profiler.record_dag_preflight_read(started.elapsed());
-        }
         let samples = samples.map_err(runtime_error)?;
         if samples.len() != morsel.source_indices.len() {
             return Err(runtime_error(
@@ -596,9 +589,6 @@ impl ManagedImagePreflight {
         let mut samples = ImageSamples::from(samples);
         let mut inspections = 0;
         let decoded = decoded_rgb_bytes(&samples, &mut inspections);
-        if profiler.is_enabled() {
-            profiler.record_dag_preflight_dimension_checks(inspections);
-        }
         let (rgb, all_jpeg) = decoded?;
         let bound = (|| {
             if !all_jpeg {
@@ -624,14 +614,13 @@ pub(crate) struct ImageExecutionGraph {
     pub(crate) linear: bool,
     pub(crate) managed_bytes_per_morsel: Option<usize>,
     pub(crate) managed_preflight: Option<ManagedImagePreflight>,
-    pub(crate) explanation: String,
 }
 impl ImageExecutionGraph {
     pub(crate) fn apply_sample_ops(
         &self,
         mut sample: ImageSample,
         index: usize,
-    ) -> RivetResult<DecodedSample> {
+    ) -> VisionResult<DecodedSample> {
         for node in &self.sample_nodes {
             sample = node.execute(sample, index)?;
         }
@@ -641,7 +630,7 @@ impl ImageExecutionGraph {
         &self,
         mut sample: ImageSample,
         index: usize,
-    ) -> RivetResult<ImageSample> {
+    ) -> VisionResult<ImageSample> {
         for node in &self.sample_nodes {
             if node.op.is_decode() {
                 sample = node.execute(sample, index)?;
@@ -653,7 +642,7 @@ impl ImageExecutionGraph {
         &self,
         mut sample: ImageSample,
         index: usize,
-    ) -> RivetResult<DecodedSample> {
+    ) -> VisionResult<DecodedSample> {
         for node in &self.sample_nodes {
             if !node.op.is_decode() {
                 sample = node.execute(sample, index)?;
@@ -661,13 +650,13 @@ impl ImageExecutionGraph {
         }
         sample.into_decoded()
     }
-    pub(crate) fn apply_batch_ops(&self, mut batch: ImageBatch) -> RivetResult<ImageBatch> {
+    pub(crate) fn apply_batch_ops(&self, mut batch: ImageBatch) -> VisionResult<ImageBatch> {
         for node in &self.batch_nodes {
             batch = node.execute(batch)?;
         }
         Ok(batch)
     }
-    pub(crate) fn output_batch(mut morsel: Morsel) -> RivetResult<ImageBatch> {
+    pub(crate) fn output_batch(mut morsel: Morsel) -> VisionResult<ImageBatch> {
         match take_values(&mut morsel).map_err(|error| invalid_pipeline(error.to_string()))? {
             ImageValues::Batch(batch) => Ok(batch),
             _ => Err(invalid_pipeline("image graph sink must produce a batch")),

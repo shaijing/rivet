@@ -1,6 +1,6 @@
 //! Pixel-center coordinates in the same input and output canvas.
 //! Backward maps drive pixels and masks; forward maps move keypoints.
-use crate::errors::RivetResult;
+use crate::errors::VisionResult;
 use crate::sample::image::{ImageAxisOrder, ImageSample};
 use crate::transforms::InterpolationMode;
 use rivet_core::Generator;
@@ -136,7 +136,7 @@ pub(crate) fn remap_image(
     interpolation: InterpolationMode,
     fill: u8,
     map: impl FnMut(usize, usize) -> [f64; 2],
-) -> RivetResult<ImageSample> {
+) -> VisionResult<ImageSample> {
     let (h, w) = size;
     super::advanced_geometry::warp_decoded::<false, _>(
         sample.into_decoded()?,

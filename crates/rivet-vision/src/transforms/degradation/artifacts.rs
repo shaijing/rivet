@@ -1,4 +1,4 @@
-use crate::errors::{RivetResult, invalid_argument};
+use crate::errors::{VisionResult, invalid_argument};
 use crate::transforms::contiguous_values;
 use rivet_core::{DType, Generator, Tensor, TensorElement};
 
@@ -118,7 +118,7 @@ impl AnnotationArtifactsConfig {
         &self,
         input: &Tensor,
         rng: &mut Generator,
-    ) -> RivetResult<Tensor> {
+    ) -> VisionResult<Tensor> {
         let [h, w, c] = *input.dims() else {
             return Err(invalid_argument("AnnotationArtifacts expects HWC input"));
         };

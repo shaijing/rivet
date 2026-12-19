@@ -1,6 +1,6 @@
 //! Native torchvision augmentation policies. Sampling uses Rivet streams;
 //! resolved operations can be executed independently for differential tests.
-use crate::errors::{RivetResult, invalid_argument};
+use crate::errors::{VisionResult, invalid_argument};
 use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageSample};
 use crate::transforms::{
     AutocontrastConfig, BrightnessConfig, ContrastConfig, EqualizeConfig, InterpolationMode,
@@ -47,7 +47,7 @@ impl AugmentOp {
             Self::Invert => "Invert",
         }
     }
-    pub fn parse(name: &str) -> RivetResult<Self> {
+    pub fn parse(name: &str) -> VisionResult<Self> {
         ALL.into_iter()
             .chain([Self::Invert])
             .find(|op| op.name() == name)
@@ -97,7 +97,7 @@ impl AugmentStep {
         sample: ImageSample,
         interpolation: InterpolationMode,
         fill: u8,
-    ) -> RivetResult<ImageSample> {
+    ) -> VisionResult<ImageSample> {
         self.apply_backend::<false>(sample, interpolation, fill)
     }
     pub(crate) fn apply_backend<const TENSOR: bool>(
@@ -105,7 +105,7 @@ impl AugmentStep {
         sample: ImageSample,
         interpolation: InterpolationMode,
         fill: u8,
-    ) -> RivetResult<ImageSample> {
+    ) -> VisionResult<ImageSample> {
         use AugmentOp::*;
         let m = self.magnitude;
         if !m.is_finite() {
@@ -151,7 +151,7 @@ impl AugmentStep {
         }
     }
 }
-fn tensor_color(sample: ImageSample, op: AugmentOp, m: f32) -> RivetResult<ImageSample> {
+fn tensor_color(sample: ImageSample, op: AugmentOp, m: f32) -> VisionResult<ImageSample> {
     let sample = sample.into_decoded()?;
     let image = with_rgb_pixels(&sample.image, "AugMix color", |pixels, w, h| {
         let gray = |p: &[u8]| {
@@ -246,7 +246,7 @@ pub enum AutoAugmentPolicy {
 }
 impl std::str::FromStr for AutoAugmentPolicy {
     type Err = crate::errors::VisionError;
-    fn from_str(s: &str) -> RivetResult<Self> {
+    fn from_str(s: &str) -> VisionResult<Self> {
         match s.to_ascii_lowercase().as_str() {
             "imagenet" => Ok(Self::ImageNet),
             "cifar10" => Ok(Self::Cifar10),
@@ -255,7 +255,7 @@ impl std::str::FromStr for AutoAugmentPolicy {
         }
     }
 }
-fn check_interpolation(mode: InterpolationMode) -> RivetResult<()> {
+fn check_interpolation(mode: InterpolationMode) -> VisionResult<()> {
     if matches!(
         mode,
         InterpolationMode::Nearest | InterpolationMode::Bilinear | InterpolationMode::Bicubic
@@ -321,13 +321,13 @@ fn run_steps(
     steps: &[AugmentStep],
     interpolation: InterpolationMode,
     fill: u8,
-) -> RivetResult<ImageSample> {
+) -> VisionResult<ImageSample> {
     for step in steps {
         sample = step.apply(sample, interpolation, fill)?;
     }
     Ok(sample)
 }
-fn dimensions(sample: &ImageSample) -> RivetResult<(usize, usize)> {
+fn dimensions(sample: &ImageSample) -> VisionResult<(usize, usize)> {
     let ImageSample::Decoded(decoded) = sample else {
         return Err(invalid_argument(
             "augmentation policies require a decoded image",
@@ -360,7 +360,7 @@ impl AutoAugmentConfig {
             fill: 0,
         }
     }
-    pub fn validate(&self) -> RivetResult<()> {
+    pub fn validate(&self) -> VisionResult<()> {
         check_interpolation(self.interpolation)
     }
     pub fn resolve(
@@ -368,7 +368,7 @@ impl AutoAugmentConfig {
         width: usize,
         height: usize,
         rng: &mut Generator,
-    ) -> RivetResult<Vec<AugmentStep>> {
+    ) -> VisionResult<Vec<AugmentStep>> {
         self.validate()?;
         let table = match self.policy {
             AutoAugmentPolicy::ImageNet => &IMAGENET,
@@ -390,7 +390,7 @@ impl AutoAugmentConfig {
         }
         Ok(steps)
     }
-    pub fn apply(&self, sample: ImageSample, rng: &mut Generator) -> RivetResult<ImageSample> {
+    pub fn apply(&self, sample: ImageSample, rng: &mut Generator) -> VisionResult<ImageSample> {
         self.validate()?;
         let (w, h) = dimensions(&sample)?;
         run_steps(
@@ -421,7 +421,7 @@ impl Default for RandAugmentConfig {
     }
 }
 impl RandAugmentConfig {
-    pub fn validate(&self) -> RivetResult<()> {
+    pub fn validate(&self) -> VisionResult<()> {
         if self.num_magnitude_bins < 2 || self.magnitude >= self.num_magnitude_bins {
             return Err(invalid_argument(
                 "RandAugment magnitude must be below num_magnitude_bins >= 2",
@@ -434,7 +434,7 @@ impl RandAugmentConfig {
         width: usize,
         height: usize,
         rng: &mut Generator,
-    ) -> RivetResult<Vec<AugmentStep>> {
+    ) -> VisionResult<Vec<AugmentStep>> {
         self.validate()?;
         (0..self.num_ops)
             .map(|_| {
@@ -455,7 +455,7 @@ impl RandAugmentConfig {
             })
             .collect()
     }
-    pub fn apply(&self, sample: ImageSample, rng: &mut Generator) -> RivetResult<ImageSample> {
+    pub fn apply(&self, sample: ImageSample, rng: &mut Generator) -> VisionResult<ImageSample> {
         self.validate()?;
         let (w, h) = dimensions(&sample)?;
         run_steps(
@@ -482,7 +482,7 @@ impl Default for TrivialAugmentWideConfig {
     }
 }
 impl TrivialAugmentWideConfig {
-    pub fn validate(&self) -> RivetResult<()> {
+    pub fn validate(&self) -> VisionResult<()> {
         if self.num_magnitude_bins < 2 {
             return Err(invalid_argument(
                 "TrivialAugmentWide requires num_magnitude_bins >= 2",
@@ -495,7 +495,7 @@ impl TrivialAugmentWideConfig {
         width: usize,
         height: usize,
         rng: &mut Generator,
-    ) -> RivetResult<Vec<AugmentStep>> {
+    ) -> VisionResult<Vec<AugmentStep>> {
         self.validate()?;
         let op = ALL[rng.gen_range_usize(0..ALL.len())?];
         let index = if matches!(
@@ -520,7 +520,7 @@ impl TrivialAugmentWideConfig {
         }
         Ok(vec![AugmentStep { op, magnitude: m }])
     }
-    pub fn apply(&self, sample: ImageSample, rng: &mut Generator) -> RivetResult<ImageSample> {
+    pub fn apply(&self, sample: ImageSample, rng: &mut Generator) -> VisionResult<ImageSample> {
         self.validate()?;
         let (w, h) = dimensions(&sample)?;
         run_steps(
@@ -562,7 +562,7 @@ pub struct AugMixPlan {
     pub chains: Vec<Vec<AugmentStep>>,
 }
 impl AugMixConfig {
-    pub fn validate(&self) -> RivetResult<()> {
+    pub fn validate(&self) -> VisionResult<()> {
         if !(1..=10).contains(&self.severity)
             || self.mixture_width == 0
             || !self.alpha.is_finite()
@@ -582,7 +582,7 @@ impl AugMixConfig {
         }
         Ok(())
     }
-    pub fn resolve(&self, w: usize, h: usize, rng: &mut Generator) -> RivetResult<AugMixPlan> {
+    pub fn resolve(&self, w: usize, h: usize, rng: &mut Generator) -> VisionResult<AugMixPlan> {
         self.validate()?;
         let beta = dirichlet(2, self.alpha, rng);
         let weights = dirichlet(self.mixture_width, self.alpha, rng);
@@ -617,7 +617,7 @@ impl AugMixConfig {
             chains,
         })
     }
-    pub fn apply_plan(&self, sample: ImageSample, plan: &AugMixPlan) -> RivetResult<ImageSample> {
+    pub fn apply_plan(&self, sample: ImageSample, plan: &AugMixPlan) -> VisionResult<ImageSample> {
         self.validate()?;
         let (w, h) = dimensions(&sample)?;
         let total = plan.original_weight + plan.chain_weights.iter().sum::<f32>();
@@ -677,7 +677,7 @@ impl AugMixConfig {
             label: original.label,
         }))
     }
-    pub fn apply(&self, sample: ImageSample, rng: &mut Generator) -> RivetResult<ImageSample> {
+    pub fn apply(&self, sample: ImageSample, rng: &mut Generator) -> VisionResult<ImageSample> {
         self.validate()?;
         let (w, h) = dimensions(&sample)?;
         self.apply_plan(sample, &self.resolve(w, h, rng)?)

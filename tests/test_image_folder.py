@@ -36,7 +36,7 @@ def test_image_folder_metadata_is_stable(tmp_path: Path) -> None:
     (tmp_path / "ant" / "nested" / "a.jpg").write_bytes(PNG_1X1)
     (tmp_path / "ant" / "ignore.txt").write_text("not an image")
 
-    dataset = rivet.ImageFolder(tmp_path)
+    dataset = rivet.vision.ImageFolder(tmp_path)
 
     assert dataset.classes == ["ant", "zebra"]
     assert dataset.class_to_idx == {"ant": 0, "zebra": 1}
@@ -52,7 +52,7 @@ def test_image_folder_pipeline(tmp_path: Path) -> None:
     (tmp_path / "cat").mkdir()
     (tmp_path / "cat" / "one.png").write_bytes(PNG_1X1)
 
-    batch = next(rivet.scan_image_folder(tmp_path).decode_image().batch(1).execute())
+    batch = next(rivet.vision.scan_image_folder(tmp_path).decode_image().batch(1).execute())
 
     assert batch["images"].shape == (1, 1, 1, 3)
     assert labels(batch) == [0]
@@ -64,7 +64,7 @@ def test_image_folder_pipeline_returns_readonly_zero_copy_numpy_views(
     (tmp_path / "cat").mkdir()
     (tmp_path / "cat" / "one.png").write_bytes(PNG_1X1)
 
-    batch = next(rivet.scan_image_folder(tmp_path).decode_image().batch(1).execute())
+    batch = next(rivet.vision.scan_image_folder(tmp_path).decode_image().batch(1).execute())
     images = batch["images"]
     batch_labels = batch["labels"]
 
@@ -85,7 +85,7 @@ def test_image_folder_pipeline_returns_readonly_zero_copy_numpy_views(
     np.testing.assert_array_equal(batch_labels, np.array([0], dtype=np.int64))
 
     normalized = next(
-        rivet.scan_image_folder(tmp_path)
+        rivet.vision.scan_image_folder(tmp_path)
         .decode_image()
         .normalize([0.5], [0.5])
         .batch(1)
@@ -100,7 +100,7 @@ def test_image_folder_pipeline_returns_readonly_zero_copy_numpy_views(
 def test_loader_places_complete_batches(tmp_path: Path, device: str) -> None:
     (tmp_path / "cat").mkdir()
     (tmp_path / "cat" / "one.png").write_bytes(PNG_1X1)
-    loader = rivet.DataLoader(rivet.ImageFolder(tmp_path), batch_size=1, device=device)
+    loader = rivet.vision.DataLoader(rivet.vision.ImageFolder(tmp_path), batch_size=1, device=device)
     batch = next(loader)
     assert batch["images"].device == batch["labels"].device == device
     np.testing.assert_array_equal(batch["images"].numpy(), [[[[255, 0, 0]]]])

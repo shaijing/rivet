@@ -103,10 +103,6 @@ where
             .map_err(|_| runtime_error("work queue closed"))
     }
 
-    pub(crate) fn result_queue_is_empty(&self) -> bool {
-        self.result_rx.as_ref().is_none_or(Receiver::is_empty)
-    }
-
     pub fn recv(&self) -> RuntimeResult<WorkResult<R, E>> {
         let receiver = self
             .result_rx

@@ -53,7 +53,7 @@ def test_pipelines_share_sampler_order_across_workers(tmp_path):
     for i in range(12):
         image = np.full((3, 4, 3), i, dtype=np.uint8)
         Image.fromarray(image).save(folder / "class" / f"{i:02}.png")
-        samples.append(rivet.AnnotatedSample(image))
+        samples.append(rivet.vision.AnnotatedSample(image))
     source = tmp_path / "rows.txt"
     source.write_text("hello\n" * len(samples), encoding="utf-8")
     tokenizer = rivet.text.TextTokenizer.from_file(
@@ -61,8 +61,8 @@ def test_pipelines_share_sampler_order_across_workers(tmp_path):
         / "crates/rivet-text/tests/fixtures/wordlevel.json"
     )
     text = rivet.text.TextPipeline(rivet.text.TextDataset.from_files(source), tokenizer)
-    images = rivet.scan_image_folder(folder).decode_image()
-    structured = rivet.StructuredPipeline(samples)
+    images = rivet.vision.scan_image_folder(folder).decode_image()
+    structured = rivet.vision.StructuredPipeline(samples)
     for epoch in [0, 3]:
         stream = RandomContext(17, epoch).sampler_stream()
         expected = Tensor.randperm(len(samples), generator=stream).numpy().tolist()

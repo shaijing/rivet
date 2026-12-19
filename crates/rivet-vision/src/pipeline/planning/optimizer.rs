@@ -1,4 +1,4 @@
-//! Explicit vision domain hooks for Rivet's generic planner.
+//! Ordered image rewrites, fusion and execution placement.
 
 use std::sync::Arc;
 
@@ -35,12 +35,13 @@ pub(crate) fn optimize_vision_plan_with_placement(
     optimize_vision_plan_with_options(plan, workers, ImageOptimizationOptions::default())
 }
 
+#[cfg(test)]
 pub(crate) fn optimize_vision_plan_with_options(
     plan: &mut ImageGraph,
     workers: usize,
     options: ImageOptimizationOptions,
 ) -> Result<(OptimizerContext, crate::pipeline::graph::PlacementPlan), crate::errors::VisionError> {
-    optimize_vision_plan_impl(plan, workers, options, false, true)
+    optimize_vision_plan_impl(plan, workers, options, false)
 }
 
 pub(crate) fn optimize_vision_plan_for_execution(
@@ -48,7 +49,7 @@ pub(crate) fn optimize_vision_plan_for_execution(
     workers: usize,
     options: ImageOptimizationOptions,
 ) -> Result<(OptimizerContext, crate::pipeline::graph::PlacementPlan), crate::errors::VisionError> {
-    optimize_vision_plan_impl(plan, workers, options, true, false)
+    optimize_vision_plan_impl(plan, workers, options, true)
 }
 
 fn optimize_vision_plan_impl(
@@ -56,7 +57,6 @@ fn optimize_vision_plan_impl(
     workers: usize,
     options: ImageOptimizationOptions,
     prepare_execution: bool,
-    collect_placement_explain: bool,
 ) -> Result<(OptimizerContext, crate::pipeline::graph::PlacementPlan), crate::errors::VisionError> {
     let machine = vision_machine_profile(workers);
     let passes = ImagePasses {
@@ -64,18 +64,11 @@ fn optimize_vision_plan_impl(
         machine: machine.clone(),
         options,
         prepare_execution,
-        collect_placement_explain,
     }
     .build();
-    let mut context = crate::pipeline::graph::optimize(
-        plan,
-        &passes,
-        &VisionPropertyInference::new(workers),
-        crate::pipeline::graph::OptimizerOptions {
-            record_snapshots: options.record_snapshots,
-        },
-    )
-    .map_err(|error| invalid_pipeline(format!("logical optimizer failed: {error}")))?;
+    let mut context =
+        crate::pipeline::graph::optimize(plan, &passes, &VisionPropertyInference::new(workers))
+            .map_err(|error| invalid_pipeline(format!("logical optimizer failed: {error}")))?;
     let placement = context
         .take_placement()
         .ok_or_else(|| invalid_pipeline("optimizer did not produce placement"))?;
@@ -88,120 +81,11 @@ fn vision_machine_profile(workers: usize) -> MachineProfile {
     }
 }
 
-impl crate::pipeline::builder::ImagePipeline {
-    /// Explain declared and optimized logical graphs using configurable rules.
-    pub fn optimization_explain(
-        &self,
-        options: ImageOptimizationOptions,
-    ) -> Result<String, crate::errors::VisionError> {
-        if self
-            .batch_mix_boundary
-            .is_some_and(|(steps, ops, indices, batched)| {
-                !batched
-                    || steps != self.steps.len()
-                    || ops != self.ops.len()
-                    || indices != self.index_ops.len()
-            })
-        {
-            return Err(invalid_pipeline(
-                "MixUp/CutMix must follow an explicit batch and all image/index operations",
-            ));
-        }
-        for config in &self.batch_mixing {
-            config.validate()?;
-        }
-        let mut plan = self.to_graph();
-        super::logical::assign_missing_random_identities(&mut plan)?;
-        let original = plan
-            .explain()
-            .map_err(|error| invalid_pipeline(error.to_string()))?;
-        let (context, placement) =
-            optimize_vision_plan_with_options(&mut plan, self.runtime.num_workers, options)?;
-        let optimized = plan
-            .explain()
-            .map_err(|error| invalid_pipeline(error.to_string()))?;
-        let mut explanation =
-            format!("Declared logical graph:\n{original}\nOptimized logical graph:\n{optimized}\n");
-        explanation.push_str(
-            &placement
-                .explain(&plan, context.annotations())
-                .map_err(|error| invalid_pipeline(error.to_string()))?,
-        );
-        for diagnostic in &context.diagnostics {
-            if diagnostic.code != "placement.explain" {
-                explanation.push_str(&format!("  {}: {}\n", diagnostic.code, diagnostic.message));
-            }
-        }
-        for (pass, snapshot) in context.snapshots {
-            explanation.push_str(&format!("\nSnapshot {pass}:\n{snapshot}"));
-        }
-        for config in &self.batch_mixing {
-            explanation.push_str(&format!(
-                "\nTerminal batch output: {} alpha={} num_classes={:?}\n",
-                config.name(),
-                config.alpha,
-                config.num_classes
-            ));
-        }
-        Ok(explanation)
-    }
-    /// Produce a deterministic placement explanation for this pipeline on the
-    /// supplied machine profile. Only registered implementations are eligible.
-    pub fn placement_explain(
-        &self,
-        mut machine: MachineProfile,
-    ) -> Result<String, crate::errors::VisionError> {
-        if !self.device_cuts.is_empty() {
-            return Err(invalid_pipeline(
-                "DeviceCut placement validation is not implemented yet",
-            ));
-        }
-        // A backend's registered capabilities describe what could execute on
-        // that device; they do not opt a pipeline into device execution.
-        machine.available_devices = vec![DeviceClass::Cpu];
-        let mut plan = self.to_graph();
-        let passes = ImagePasses {
-            workers: self.runtime.num_workers,
-            machine,
-            options: ImageOptimizationOptions::default(),
-            prepare_execution: false,
-            collect_placement_explain: true,
-        }
-        .build();
-        let context = crate::pipeline::graph::optimize(
-            &mut plan,
-            &passes,
-            &VisionPropertyInference::new(self.runtime.num_workers),
-            Default::default(),
-        )
-        .map_err(|error| invalid_pipeline(format!("logical optimizer failed: {error}")))?;
-        let mut explanation = context
-            .diagnostics
-            .iter()
-            .find(|diagnostic| diagnostic.code == "placement.explain")
-            .map(|diagnostic| diagnostic.message.clone())
-            .ok_or_else(|| invalid_pipeline("optimizer did not produce placement explanation"))?;
-        let placement = context
-            .placement()
-            .ok_or_else(|| invalid_pipeline("optimizer did not produce placement"))?;
-        for candidate in &placement.candidates {
-            explanation.push_str(&format!(
-                "  physical candidate %{}: {} device={:?}\n",
-                candidate.node.index(),
-                candidate.kernel,
-                candidate.device,
-            ));
-        }
-        Ok(explanation)
-    }
-}
-
 struct ImagePasses {
     workers: usize,
     machine: MachineProfile,
     options: ImageOptimizationOptions,
     prepare_execution: bool,
-    collect_placement_explain: bool,
 }
 impl ImagePasses {
     fn build(&self) -> Vec<Arc<dyn OptimizerPass>> {
@@ -257,7 +141,6 @@ impl ImagePasses {
         physical_passes.push(Arc::new(PlacementBoundary {
             capabilities: vision_kernel_capabilities(),
             machine: self.machine.clone(),
-            collect_explain: self.collect_placement_explain,
             execution_workers: self.prepare_execution.then_some(self.workers),
         }));
         passes.extend(physical_passes);
@@ -1034,7 +917,6 @@ impl OptimizerPass for PrepareExecution {
 struct PlacementBoundary {
     capabilities: KernelCapabilities,
     machine: MachineProfile,
-    collect_explain: bool,
     execution_workers: Option<usize>,
 }
 
@@ -1071,35 +953,8 @@ impl OptimizerPass for PlacementBoundary {
             &self.machine,
         )
         .map_err(|error| error.to_string())?;
-        if !self.collect_explain {
-            context.set_placement(placement);
-            return Ok(PassResult::unchanged());
-        }
-        let mut explanation = placement
-            .explain(plan, context.annotations())
-            .map_err(|error| error.to_string())?;
-        for diagnostic in context.diagnostics.iter().filter(|diagnostic| {
-            diagnostic.code.starts_with("fusion.") || diagnostic.code.starts_with("rewrite.")
-        }) {
-            explanation.push_str(&format!("  {}: {}\n", diagnostic.code, diagnostic.message));
-        }
-        if let Some(source) = plan
-            .nodes()
-            .find_map(|(_, node)| node.payload_as::<crate::pipeline::op::SourceOp>())
-        {
-            let capability = source.capabilities();
-            explanation.push_str(&format!(
-                "  source access={:?} batched={} zero_copy={} parallel={} async={} read_device={:?}\n",
-                capability.access_pattern,
-                capability.batched_reads,
-                capability.zero_copy,
-                capability.parallel_reads,
-                capability.async_reads,
-                capability.read_device,
-            ));
-        }
         context.set_placement(placement);
-        Ok(PassResult::unchanged().diagnostic("placement.explain", explanation))
+        Ok(PassResult::unchanged())
     }
 }
 

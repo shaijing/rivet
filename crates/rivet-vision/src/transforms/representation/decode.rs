@@ -1,4 +1,4 @@
-use crate::errors::{RivetResult, invalid_argument};
+use crate::errors::{VisionResult, invalid_argument};
 use crate::sample::image::{DecodedSample, ImageSample};
 use crate::transforms::from_rgb_image;
 
@@ -10,7 +10,7 @@ impl DecodeImageConfig {
         Self
     }
 
-    pub fn apply(&self, sample: ImageSample) -> RivetResult<ImageSample> {
+    pub fn apply(&self, sample: ImageSample) -> VisionResult<ImageSample> {
         match sample {
             ImageSample::Encoded(sample) => {
                 let image = image::load_from_memory(sample.image.as_slice())?.into_rgb8();
@@ -23,7 +23,7 @@ impl DecodeImageConfig {
     }
 }
 
-pub fn decode_rgb(encoded: &[u8], label: i64) -> RivetResult<DecodedSample> {
+pub fn decode_rgb(encoded: &[u8], label: i64) -> VisionResult<DecodedSample> {
     let image = image::load_from_memory(encoded)?.into_rgb8();
     Ok(from_rgb_image(image, label)?)
 }

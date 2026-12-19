@@ -1,4 +1,4 @@
-use crate::errors::{RivetResult, invalid_argument};
+use crate::errors::{VisionResult, invalid_argument};
 use crate::transforms::contiguous_values;
 use rivet_core::{DType, Generator, Tensor, TensorElement};
 
@@ -6,7 +6,7 @@ pub(in crate::transforms) fn fancy_pca(
     input: &Tensor,
     alpha: f64,
     rng: &mut Generator,
-) -> RivetResult<Tensor> {
+) -> VisionResult<Tensor> {
     let [height, width, channels] = *input.dims() else {
         return Err(invalid_argument("FancyPCA expects rank-3 HWC input"));
     };

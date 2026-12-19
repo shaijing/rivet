@@ -1,4 +1,4 @@
-use crate::errors::{RivetResult, invalid_argument};
+use crate::errors::{VisionResult, invalid_argument};
 use crate::transforms::{ReferenceImages, contiguous_values, degradation::frequency::Fft2};
 use rivet_core::{DType, Generator, Tensor, TensorElement};
 use rustfft::num_complex::Complex64;
@@ -10,7 +10,7 @@ pub struct FdaConfig {
 }
 
 impl FdaConfig {
-    pub fn new(references: ReferenceImages, beta_range: (f64, f64)) -> RivetResult<Self> {
+    pub fn new(references: ReferenceImages, beta_range: (f64, f64)) -> VisionResult<Self> {
         let config = Self {
             references,
             beta_range,
@@ -46,7 +46,7 @@ impl FdaConfig {
         &self,
         input: &Tensor,
         rng: &mut Generator,
-    ) -> RivetResult<Tensor> {
+    ) -> VisionResult<Tensor> {
         let &[h, w, c] = input.dims() else {
             return Err(invalid_argument("FDA expects HWC input"));
         };
@@ -96,7 +96,7 @@ fn adapt<T: Copy + Into<f64>>(
     rs: f64,
     [rh, rw]: [usize; 2],
     beta: f64,
-) -> RivetResult<Tensor> {
+) -> VisionResult<Tensor> {
     let &[h, w, c] = input.dims() else {
         unreachable!();
     };

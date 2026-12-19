@@ -1,4 +1,4 @@
-use crate::errors::{RivetResult, invalid_argument, invalid_shape};
+use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use crate::sample::image::DecodedSample;
 use image::RgbImage;
 use rivet_core::{DType, Device, LayoutRef, Tensor};
@@ -23,7 +23,7 @@ pub(crate) fn logical_offset(layout: LayoutRef<'_>, coords: &[usize]) -> rivet_c
     )
 }
 
-pub(crate) fn require_u8_hwc(sample: DecodedSample, op_name: &str) -> RivetResult<DecodedSample> {
+pub(crate) fn require_u8_hwc(sample: DecodedSample, op_name: &str) -> VisionResult<DecodedSample> {
     let dims = sample.image.dims();
     if sample.image.dtype() != DType::U8 || dims.len() != 3 || dims[2] != 3 {
         return Err(invalid_argument(format!(
@@ -56,8 +56,8 @@ pub(crate) fn contiguous_values<'a, T>(
 pub(crate) fn with_rgb_pixels<T>(
     input: &Tensor,
     op_name: &str,
-    f: impl FnOnce(&[u8], usize, usize) -> RivetResult<T>,
-) -> RivetResult<T> {
+    f: impl FnOnce(&[u8], usize, usize) -> VisionResult<T>,
+) -> VisionResult<T> {
     let dims = input.dims();
     if input.dtype() != DType::U8 || dims.len() != 3 || dims[2] != 3 {
         return Err(invalid_argument(format!(
@@ -89,7 +89,10 @@ pub(crate) fn with_rgb_pixels<T>(
     })?
 }
 
-pub(crate) fn into_rgb_image(sample: DecodedSample, op_name: &str) -> RivetResult<(RgbImage, i64)> {
+pub(crate) fn into_rgb_image(
+    sample: DecodedSample,
+    op_name: &str,
+) -> VisionResult<(RgbImage, i64)> {
     let sample = require_u8_hwc(sample, op_name)?;
     let label = sample.label;
     let [height, width, channels] = sample.image.dims() else {
@@ -157,7 +160,7 @@ pub(crate) fn into_rgb_image(sample: DecodedSample, op_name: &str) -> RivetResul
     Ok((image, label))
 }
 
-pub(crate) fn from_rgb_image(image: RgbImage, label: i64) -> RivetResult<DecodedSample> {
+pub(crate) fn from_rgb_image(image: RgbImage, label: i64) -> VisionResult<DecodedSample> {
     let (width, height) = image.dimensions();
     let tensor = Tensor::from_vec(
         image.into_raw(),

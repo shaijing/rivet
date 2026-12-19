@@ -1,5 +1,5 @@
 use super::StructuredSample;
-use crate::errors::{RivetResult, invalid_argument};
+use crate::errors::{VisionResult, invalid_argument};
 use rivet_core::Generator;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -11,7 +11,7 @@ pub struct RandomCropNearBBoxConfig {
 }
 
 impl RandomCropNearBBoxConfig {
-    pub fn validate(&self) -> RivetResult<()> {
+    pub fn validate(&self) -> VisionResult<()> {
         let (y, x) = self.max_part_shift;
         if !(0.0..=1.0).contains(&x)
             || !(0.0..=1.0).contains(&y)
@@ -30,7 +30,7 @@ impl StructuredSample {
         self,
         config: &RandomCropNearBBoxConfig,
         rng: &mut Generator,
-    ) -> RivetResult<Self> {
+    ) -> VisionResult<Self> {
         config.validate()?;
         let (height, width) = self.size()?;
         let boxes = self.xyxy()?.map(|b| b.to_vec::<f32>()).transpose()?;

@@ -13,13 +13,11 @@ pub use crate::datasets::{
     LoadDatasetOptions, load_dataset, load_dataset_with_torch,
 };
 pub use crate::errors::{
-    RivetError, RivetResult, VisionError, VisionResult, invalid_argument, invalid_pipeline,
-    invalid_shape,
+    VisionError, VisionResult, invalid_argument, invalid_pipeline, invalid_shape,
 };
 pub use crate::pipeline::op::{CallbackConfig, ImageOp};
 pub use crate::pipeline::{
-    Compose, ImageConcat, ImageGraphInfo, ImageOptimizationOptions, ImagePipeline, ImageTransform,
-    TransformSequence,
+    ImageConcat, ImageGraphInfo, ImageOptimizationOptions, ImagePipeline, TransformSequence,
 };
 pub use crate::runtime::{ImageDataLoader, PrefetchedImageLoader, RuntimeConfig};
 pub use crate::sample::image::{
@@ -46,11 +44,6 @@ pub use crate::transforms::{
     TrivialAugmentWideConfig, V2Config, gaussian_noise, shot_noise,
 };
 pub use crate::video::{VideoLayout, VideoSample, uniform_temporal_subsample};
-pub use rivet_core::{DType, Generator};
-pub use rivet_data::random::{
-    OpKey, RNG_ALGORITHM_VERSION, RandomContext, RandomDomain, SampleKey,
-};
-
 /// Decode one encoded image and expose it as the standard one-item batch
 /// returned by the Python binding.
 pub fn decode_image_batch(encoded: &[u8], label: i64) -> VisionResult<ImageBatch> {
@@ -71,5 +64,3 @@ pub fn single_sample_batch(sample: DecodedSample) -> VisionResult<ImageBatch> {
 pub fn empty_image_batch() -> VisionResult<ImageBatch> {
     ImageBatchBuilder::with_capacity(0).finish()
 }
-
-pub use rivet_data::dataset::PreparedFormat;

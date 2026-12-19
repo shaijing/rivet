@@ -1,7 +1,7 @@
-use crate::errors::RivetResult;
-use crate::sampler::{SamplerPlan, permute};
+use crate::errors::VisionResult;
 use rivet_core::random::combine;
 use rivet_data::random::RandomContext;
+use rivet_data::sampler::{SamplerPlan, permute};
 
 #[derive(Clone)]
 pub enum IndexOp {
@@ -36,7 +36,7 @@ pub fn compile_sampler(
     len: usize,
     index_ops: &[IndexOp],
     random: RandomContext,
-) -> RivetResult<SamplerPlan> {
+) -> VisionResult<SamplerPlan> {
     let mut plan = SamplerPlan::Sequential { start: 0, end: len };
     let mut shuffle_ordinal = 0u64;
     for op in index_ops {
@@ -85,7 +85,7 @@ pub fn compile_sampler(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sampler::IndexSampler;
+    use rivet_data::sampler::IndexSampler;
 
     fn selected(len: usize, ops: &[IndexOp], random: RandomContext) -> Vec<usize> {
         let plan = compile_sampler(len, ops, random).unwrap();

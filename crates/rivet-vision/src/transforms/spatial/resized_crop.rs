@@ -1,4 +1,4 @@
-use crate::errors::{RivetResult, invalid_argument, invalid_shape};
+use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageSample};
 use crate::transforms::InterpolationMode;
 use crate::transforms::spatial::resize::ResizeConfig;
@@ -55,7 +55,7 @@ impl RandomResizedCropConfig {
         self
     }
 
-    pub fn validate(&self) -> RivetResult<()> {
+    pub fn validate(&self) -> VisionResult<()> {
         if self.width == 0 || self.height == 0 {
             return Err(invalid_argument(
                 "random_resized_crop width and height must be greater than 0",
@@ -158,7 +158,7 @@ impl RandomResizedCropConfig {
         sample: ImageSample,
         rng: &mut Generator,
         axis_order: ImageAxisOrder,
-    ) -> RivetResult<ImageSample> {
+    ) -> VisionResult<ImageSample> {
         self.validate()?;
         if axis_order != ImageAxisOrder::Hwc {
             return Err(invalid_argument(

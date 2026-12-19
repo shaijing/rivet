@@ -1,5 +1,5 @@
 use super::{Resize3DConfig, VolumeSample};
-use crate::errors::{RivetResult, invalid_argument, invalid_shape};
+use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use rivet_core::{DType, Tensor, TensorElement};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -24,7 +24,7 @@ impl VolumeSample {
         self,
         config: &PadIfNeeded3DConfig,
         rng: &mut rivet_core::Generator,
-    ) -> RivetResult<Self> {
+    ) -> VisionResult<Self> {
         let shape = self.spatial_shape()?;
         if config.min_zyx.is_none() && config.pad_divisor_zyx.is_none()
             || config.min_zyx.is_some_and(|s| s.contains(&0))
@@ -62,7 +62,7 @@ impl VolumeSample {
         })
     }
 
-    pub fn pad(mut self, config: &Pad3DConfig) -> RivetResult<Self> {
+    pub fn pad(mut self, config: &Pad3DConfig) -> VisionResult<Self> {
         self.validate()?;
         let old = self.spatial_shape()?;
         let channels = self.volume.dims().get(3).copied().unwrap_or(1);
@@ -124,7 +124,7 @@ fn pad_tensor(
     before: [usize; 3],
     fill: &[f32],
     mask_fill: Option<i64>,
-) -> RivetResult<Tensor> {
+) -> VisionResult<Tensor> {
     let channels = input.dims().get(3).copied().unwrap_or(1);
     let mut shape = new.to_vec();
     if input.rank() == 4 {
@@ -219,7 +219,7 @@ impl VolumeSample {
         mut self,
         config: &Crop3DConfig,
         mut rng: Option<&mut rivet_core::Generator>,
-    ) -> RivetResult<Self> {
+    ) -> VisionResult<Self> {
         self.validate()?;
         if config.size.contains(&0) {
             return Err(invalid_shape("Crop3D axes must be positive"));
@@ -254,7 +254,7 @@ impl VolumeSample {
         Ok(self)
     }
 
-    fn crop_window(mut self, start: [usize; 3], size: [usize; 3]) -> RivetResult<Self> {
+    fn crop_window(mut self, start: [usize; 3], size: [usize; 3]) -> VisionResult<Self> {
         let crop = |mut t: Tensor| -> rivet_core::Result<Tensor> {
             for axis in 0..3 {
                 t = t.narrow(axis, start[axis], size[axis])?;
@@ -283,7 +283,7 @@ impl VolumeSample {
 pub(super) fn crop_offset(
     extra: usize,
     rng: Option<&mut rivet_core::Generator>,
-) -> RivetResult<usize> {
+) -> VisionResult<usize> {
     match rng {
         Some(rng) if extra > 0 => Ok(rng.gen_range_usize(0..extra + 1)?),
         _ => Ok(extra / 2),
@@ -303,7 +303,7 @@ impl VolumeSample {
         self,
         config: RandomResizedCrop3DConfig,
         rng: &mut rivet_core::Generator,
-    ) -> RivetResult<Self> {
+    ) -> VisionResult<Self> {
         self.validate()?;
         let source = self.spatial_shape()?;
         let [low, high] = config.scale;

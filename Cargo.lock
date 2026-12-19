@@ -5143,17 +5143,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rivet-exec"
-version = "0.1.2"
-dependencies = [
- "crossbeam-channel",
- "rivet-core",
- "rivet-data",
- "rivet-plan",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "rivet-host"
 version = "0.1.2"
 dependencies = [
@@ -5187,10 +5176,6 @@ dependencies = [
  "ryft-pjrt",
  "thiserror 2.0.21",
 ]
-
-[[package]]
-name = "rivet-plan"
-version = "0.1.2"
 
 [[package]]
 name = "rivet-python"
@@ -5236,6 +5221,7 @@ dependencies = [
  "arrow-ipc",
  "bytes",
  "criterion 0.8.2",
+ "crossbeam-channel",
  "image",
  "libm",
  "memmap2",
@@ -5244,8 +5230,6 @@ dependencies = [
  "rayon",
  "rivet-core",
  "rivet-data",
- "rivet-exec",
- "rivet-plan",
  "rivet-xla",
  "rustfft",
  "serde_json",

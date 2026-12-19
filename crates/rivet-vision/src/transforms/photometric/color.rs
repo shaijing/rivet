@@ -1,4 +1,4 @@
-use crate::errors::{RivetResult, invalid_argument, invalid_shape};
+use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use crate::sample::image::{ImageAxisOrder, ImageSample};
 use crate::transforms::with_rgb_pixels;
 use rivet_core::{DType, Device, Generator, Tensor};
@@ -18,10 +18,10 @@ impl BrightnessConfig {
     pub const fn new(value: f32) -> Self {
         Self { value }
     }
-    pub fn validate(&self) -> RivetResult<()> {
+    pub fn validate(&self) -> VisionResult<()> {
         validate_factor(self.value, "brightness")
     }
-    pub fn apply(&self, sample: ImageSample) -> RivetResult<ImageSample> {
+    pub fn apply(&self, sample: ImageSample) -> VisionResult<ImageSample> {
         self.validate()?;
         let lut: [u8; 256] = std::array::from_fn(|v| blend(0, v as u8, self.value));
         map_rgb_bytes(sample, "brightness", |value| lut[value as usize])
@@ -37,10 +37,10 @@ impl ContrastConfig {
     pub const fn new(value: f32) -> Self {
         Self { value }
     }
-    pub fn validate(&self) -> RivetResult<()> {
+    pub fn validate(&self) -> VisionResult<()> {
         validate_factor(self.value, "contrast")
     }
-    pub fn apply(&self, sample: ImageSample) -> RivetResult<ImageSample> {
+    pub fn apply(&self, sample: ImageSample) -> VisionResult<ImageSample> {
         self.validate()?;
         let sample = sample.into_decoded()?;
         let image = with_rgb_pixels(&sample.image, "contrast", |pixels, width, height| {
@@ -76,14 +76,14 @@ impl HueConfig {
     pub const fn new(factor: f32) -> Self {
         Self { factor }
     }
-    pub fn validate(&self) -> RivetResult<()> {
+    pub fn validate(&self) -> VisionResult<()> {
         if self.factor.is_finite() && (-0.5..=0.5).contains(&self.factor) {
             Ok(())
         } else {
             Err(invalid_argument("hue factor must be in [-0.5, 0.5]"))
         }
     }
-    pub fn apply(&self, sample: ImageSample) -> RivetResult<ImageSample> {
+    pub fn apply(&self, sample: ImageSample) -> VisionResult<ImageSample> {
         self.validate()?;
         let shift = (f64::from(self.factor) * 255.0) as i32 as u8;
         map_rgb(sample, "hue", |rgb| shift_hue(rgb, shift))
@@ -99,10 +99,10 @@ impl SaturationConfig {
     pub const fn new(factor: f32) -> Self {
         Self { factor }
     }
-    pub fn validate(&self) -> RivetResult<()> {
+    pub fn validate(&self) -> VisionResult<()> {
         validate_factor(self.factor, "saturation")
     }
-    pub fn apply(&self, sample: ImageSample) -> RivetResult<ImageSample> {
+    pub fn apply(&self, sample: ImageSample) -> VisionResult<ImageSample> {
         self.validate()?;
         map_rgb(sample, "saturation", |rgb| {
             let gray = luma(&rgb);
@@ -121,7 +121,7 @@ impl GammaConfig {
     pub const fn new(gamma: f64, gain: f64) -> Self {
         Self { gamma, gain }
     }
-    pub fn validate(&self) -> RivetResult<()> {
+    pub fn validate(&self) -> VisionResult<()> {
         if !self.gamma.is_finite() || self.gamma < 0.0 || !self.gain.is_finite() {
             return Err(invalid_argument(
                 "gamma must be finite and non-negative; gain must be finite",
@@ -129,7 +129,7 @@ impl GammaConfig {
         }
         Ok(())
     }
-    pub fn apply(&self, sample: ImageSample) -> RivetResult<ImageSample> {
+    pub fn apply(&self, sample: ImageSample) -> VisionResult<ImageSample> {
         self.validate()?;
         let lut = self.lut();
         map_rgb_bytes(sample, "gamma", |v| lut[v as usize])
@@ -143,7 +143,7 @@ impl GammaConfig {
     }
 }
 
-fn validate_factor(value: f32, name: &str) -> RivetResult<()> {
+fn validate_factor(value: f32, name: &str) -> VisionResult<()> {
     if value.is_finite() && value >= 0.0 {
         Ok(())
     } else {
@@ -163,7 +163,7 @@ pub(in crate::transforms) fn blend(base: u8, value: u8, factor: f32) -> u8 {
     (f32::from(base) + factor * (f32::from(value) - f32::from(base))).clamp(0.0, 255.0) as u8
 }
 
-fn map_rgb_bytes<F>(sample: ImageSample, name: &str, map: F) -> RivetResult<ImageSample>
+fn map_rgb_bytes<F>(sample: ImageSample, name: &str, map: F) -> VisionResult<ImageSample>
 where
     F: FnMut(u8) -> u8,
 {
@@ -181,7 +181,7 @@ where
     }))
 }
 
-fn map_rgb<F>(sample: ImageSample, name: &str, map: F) -> RivetResult<ImageSample>
+fn map_rgb<F>(sample: ImageSample, name: &str, map: F) -> VisionResult<ImageSample>
 where
     F: Fn([u8; 3]) -> [u8; 3],
 {
@@ -270,7 +270,7 @@ impl GrayscaleConfig {
         Self::new(1)
     }
 
-    pub fn validate(&self) -> RivetResult<()> {
+    pub fn validate(&self) -> VisionResult<()> {
         if matches!(self.num_output_channels, 1 | 3) {
             Ok(())
         } else {
@@ -284,7 +284,7 @@ impl GrayscaleConfig {
         &self,
         sample: ImageSample,
         axis_order: ImageAxisOrder,
-    ) -> RivetResult<ImageSample> {
+    ) -> VisionResult<ImageSample> {
         self.validate()?;
         let sample = sample.into_decoded()?;
         let input = &sample.image;
@@ -366,7 +366,7 @@ impl ColorJitterConfig {
         self.saturation = saturation;
         self
     }
-    pub fn validate(&self) -> RivetResult<()> {
+    pub fn validate(&self) -> VisionResult<()> {
         validate_factor(self.saturation, "color_jitter saturation")?;
         validate_factor(self.brightness, "color_jitter brightness")?;
         validate_factor(self.contrast, "color_jitter contrast")?;
@@ -375,7 +375,7 @@ impl ColorJitterConfig {
         }
         Ok(())
     }
-    pub fn resolve(&self, rng: &mut Generator) -> RivetResult<ColorJitterParams> {
+    pub fn resolve(&self, rng: &mut Generator) -> VisionResult<ColorJitterParams> {
         let mut order = [0, 1, 2, 3];
         let count = if self.saturation == 0.0 { 3 } else { 4 };
         rng.shuffle(&mut order[..count]);
@@ -402,7 +402,7 @@ impl ColorJitterConfig {
             ],
         })
     }
-    pub fn apply(&self, sample: ImageSample, rng: &mut Generator) -> RivetResult<ImageSample> {
+    pub fn apply(&self, sample: ImageSample, rng: &mut Generator) -> VisionResult<ImageSample> {
         self.validate()?;
         self.resolve(rng)?.apply(sample)
     }
@@ -419,7 +419,7 @@ pub struct ColorJitterParams {
 }
 
 impl ColorJitterParams {
-    pub fn validate(&self) -> RivetResult<()> {
+    pub fn validate(&self) -> VisionResult<()> {
         BrightnessConfig::new(self.brightness).validate()?;
         ContrastConfig::new(self.contrast).validate()?;
         HueConfig::new(self.hue).validate()?;
@@ -431,7 +431,7 @@ impl ColorJitterParams {
         }
         Ok(())
     }
-    pub fn apply(&self, mut sample: ImageSample) -> RivetResult<ImageSample> {
+    pub fn apply(&self, mut sample: ImageSample) -> VisionResult<ImageSample> {
         self.validate()?;
         for index in self.order {
             if !self.enabled[index] {
@@ -467,7 +467,7 @@ impl RandomGrayscaleConfig {
         self
     }
 
-    pub fn validate(&self) -> RivetResult<()> {
+    pub fn validate(&self) -> VisionResult<()> {
         if !(0.0..=1.0).contains(&self.probability) {
             return Err(invalid_argument(
                 "random_grayscale probability must be in [0.0, 1.0]",
@@ -481,7 +481,7 @@ impl RandomGrayscaleConfig {
         sample: ImageSample,
         rng: &mut Generator,
         axis_order: ImageAxisOrder,
-    ) -> RivetResult<ImageSample> {
+    ) -> VisionResult<ImageSample> {
         self.validate()?;
         if !rng.gen_bool(self.probability)? {
             return Ok(sample);
@@ -655,7 +655,7 @@ mod tests {
     }
 }
 
-pub(in crate::transforms) fn random_gamma(input: &Tensor, exponent: f64) -> RivetResult<Tensor> {
+pub(in crate::transforms) fn random_gamma(input: &Tensor, exponent: f64) -> VisionResult<Tensor> {
     if !matches!(input.dims(), [h, w, c] if *h > 0 && *w > 0 && *c > 0)
         || !matches!(input.dtype(), DType::U8 | DType::F32)
     {
@@ -698,7 +698,7 @@ pub(in crate::transforms) fn random_brightness_contrast(
     contrast: f64,
     brightness_by_max: bool,
     safe: bool,
-) -> RivetResult<Tensor> {
+) -> VisionResult<Tensor> {
     let [h, w, channels] = *input.dims() else {
         return Err(invalid_argument(
             "RandomBrightnessContrast expects HWC input",
@@ -797,7 +797,7 @@ pub(in crate::transforms) fn random_brightness_contrast(
 pub(in crate::transforms) fn hue_saturation_value(
     input: &Tensor,
     shifts: [f64; 3],
-) -> RivetResult<Tensor> {
+) -> VisionResult<Tensor> {
     let [h, w, channels] = *input.dims() else {
         return Err(invalid_argument(
             "HueSaturationValue expects rank-3 HWC input",
@@ -886,7 +886,7 @@ pub(in crate::transforms) fn hue_saturation_value(
     })?)
 }
 
-pub(in crate::transforms) fn to_sepia(input: &Tensor, alpha: f64) -> RivetResult<Tensor> {
+pub(in crate::transforms) fn to_sepia(input: &Tensor, alpha: f64) -> VisionResult<Tensor> {
     let [h, w, channels] = *input.dims() else {
         return Err(invalid_argument("ToSepia expects rank-3 HWC input"));
     };
@@ -941,7 +941,7 @@ impl ColorizeConfig {
         &self,
         input: &Tensor,
         rng: &mut Generator,
-    ) -> RivetResult<Tensor> {
+    ) -> VisionResult<Tensor> {
         let [h, w, 1] = *input.dims() else {
             return Err(invalid_argument("Colorize requires HWC grayscale input"));
         };
@@ -950,7 +950,7 @@ impl ColorizeConfig {
                 "Colorize requires nonempty uint8 or float32 HWC grayscale input",
             ));
         }
-        let sample_rgb = |(lo, hi): AnchorRange, rng: &mut Generator| -> RivetResult<[f64; 3]> {
+        let sample_rgb = |(lo, hi): AnchorRange, rng: &mut Generator| -> VisionResult<[f64; 3]> {
             let mut rgb = [0.0; 3];
             for (i, value) in rgb.iter_mut().enumerate() {
                 *value = rng.gen_range_usize(lo[i] as usize..hi[i] as usize + 1)? as f64;
@@ -1015,7 +1015,7 @@ pub(in crate::transforms) fn exposure_matching(
     input: &Tensor,
     target: f64,
     gain_range: Option<(f64, f64)>,
-) -> RivetResult<Tensor> {
+) -> VisionResult<Tensor> {
     if !matches!(input.dims(), [h, w, c] if *h > 0 && *w > 0 && *c > 0)
         || !matches!(input.dtype(), DType::U8 | DType::F32)
     {

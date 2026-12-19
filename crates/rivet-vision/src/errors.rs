@@ -1,8 +1,6 @@
 use std::fmt;
 
 pub type VisionResult<T> = Result<T, VisionError>;
-pub type RivetResult<T> = VisionResult<T>;
-pub type RivetError = VisionError;
 
 #[derive(Debug, thiserror::Error)]
 pub enum VisionError {

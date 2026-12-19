@@ -1,5 +1,5 @@
 use super::{BoxFormat, StructuredSample, geometry};
-use crate::errors::{RivetResult, invalid_argument, invalid_shape};
+use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use crate::sample::image::ImageAxisOrder;
 use crate::transforms::{InterpolationMode, PadConfig};
 use rivet_core::{DType, Generator, Tensor};
@@ -24,7 +24,7 @@ pub struct MosaicConfig {
 }
 
 impl MosaicConfig {
-    pub fn canvas(&self) -> RivetResult<(u32, u32)> {
+    pub fn canvas(&self) -> VisionResult<(u32, u32)> {
         let (rows, cols) = self.grid_yx;
         let (h, w) = self.cell_shape;
         match (rows.checked_mul(h), cols.checked_mul(w)) {
@@ -34,7 +34,7 @@ impl MosaicConfig {
             )),
         }
     }
-    pub fn validate(&self) -> RivetResult<()> {
+    pub fn validate(&self) -> VisionResult<()> {
         let (h, w) = self.canvas()?;
         let (lo, hi) = self.center_range;
         if !matches!(self.grid_yx.0.checked_mul(self.grid_yx.1), Some(1..=64))
@@ -49,7 +49,7 @@ impl MosaicConfig {
         Ok(())
     }
 
-    fn fit(&self, mut s: StructuredSample) -> RivetResult<StructuredSample> {
+    fn fit(&self, mut s: StructuredSample) -> VisionResult<StructuredSample> {
         let (h, w) = s.size()?;
         let (ch, cw) = self.cell_shape;
         let (ch64, cw64) = (f64::from(ch), f64::from(cw));
@@ -58,7 +58,7 @@ impl MosaicConfig {
             MosaicFit::Cover => sx.max(sy),
             MosaicFit::Contain => sx.min(sy),
         };
-        let round = |n: usize| -> RivetResult<u32> {
+        let round = |n: usize| -> VisionResult<u32> {
             let v = (n as f64 * scale).round().max(1.0);
             if v > f64::from(u32::MAX) {
                 return Err(invalid_shape("Mosaic fitted axis exceeds u32"));
@@ -92,7 +92,7 @@ impl MosaicConfig {
     }
 }
 
-fn join_grid(tiles: &[&Tensor], cols: usize, y_axis: usize, x_axis: usize) -> RivetResult<Tensor> {
+fn join_grid(tiles: &[&Tensor], cols: usize, y_axis: usize, x_axis: usize) -> VisionResult<Tensor> {
     let rows = tiles
         .chunks_exact(cols)
         .map(|r| {
@@ -111,7 +111,7 @@ fn join_grid(tiles: &[&Tensor], cols: usize, y_axis: usize, x_axis: usize) -> Ri
 }
 
 impl StructuredSample {
-    pub fn mosaic(self, config: &MosaicConfig, rng: &mut Generator) -> RivetResult<Self> {
+    pub fn mosaic(self, config: &MosaicConfig, rng: &mut Generator) -> VisionResult<Self> {
         config.validate()?;
         let (rows, cols) = (config.grid_yx.0 as usize, config.grid_yx.1 as usize);
         let (ch, cw) = (config.cell_shape.0 as usize, config.cell_shape.1 as usize);

@@ -2,7 +2,7 @@ use super::{
     BoxFormat, StructuredSample,
     overlay::{self, OverlayElement},
 };
-use crate::errors::{RivetResult, invalid_argument};
+use crate::errors::{VisionResult, invalid_argument};
 use crate::sample::image::ImageAxisOrder;
 use rivet_core::{DType, Generator, Tensor};
 
@@ -22,7 +22,7 @@ pub struct CopyAndPasteConfig {
 }
 
 impl CopyAndPasteConfig {
-    pub fn validate(&self) -> RivetResult<()> {
+    pub fn validate(&self) -> VisionResult<()> {
         let (lo, hi) = self.scale_range;
         if self.donors.len() > 64
             || !(0.0..=1.0).contains(&self.min_visibility_after_paste)
@@ -47,14 +47,14 @@ struct Instance {
     points: Option<Vec<f32>>,
 }
 
-fn hwc(s: &StructuredSample) -> RivetResult<Tensor> {
+fn hwc(s: &StructuredSample) -> VisionResult<Tensor> {
     match s.axis_order {
         ImageAxisOrder::Hwc => Ok(s.image.clone()),
         ImageAxisOrder::Chw => Ok(s.image.permute(&[1, 2, 0])?),
     }
 }
 
-fn instances(s: &StructuredSample, h: usize, w: usize) -> RivetResult<Vec<Instance>> {
+fn instances(s: &StructuredSample, h: usize, w: usize) -> VisionResult<Vec<Instance>> {
     let boxes = s.xyxy()?.map(|t| t.to_vec::<f32>()).transpose()?;
     let labels = s.labels.as_ref().map(Tensor::to_vec::<i64>).transpose()?;
     let points = s
@@ -126,7 +126,7 @@ impl StructuredSample {
         mut self,
         config: &CopyAndPasteConfig,
         rng: &mut Generator,
-    ) -> RivetResult<Self> {
+    ) -> VisionResult<Self> {
         config.validate()?;
         if config.donors.is_empty() {
             return Ok(self);
@@ -383,7 +383,7 @@ impl StructuredSample {
     }
 }
 
-fn semantic_values(mask: Option<&Tensor>, h: usize, w: usize) -> RivetResult<Option<Vec<i64>>> {
+fn semantic_values(mask: Option<&Tensor>, h: usize, w: usize) -> VisionResult<Option<Vec<i64>>> {
     let Some(mask) = mask else {
         return Ok(None);
     };
@@ -395,7 +395,7 @@ fn semantic_values(mask: Option<&Tensor>, h: usize, w: usize) -> RivetResult<Opt
     Ok(Some(mask.to_dtype(DType::I64)?.to_vec::<i64>()?))
 }
 
-fn image_values(image: &Tensor) -> RivetResult<Vec<f64>> {
+fn image_values(image: &Tensor) -> VisionResult<Vec<f64>> {
     Ok(match image.dtype() {
         DType::U8 => image.to_vec::<u8>()?.into_iter().map(f64::from).collect(),
         DType::F32 => image.to_vec::<f32>()?.into_iter().map(f64::from).collect(),

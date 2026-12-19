@@ -1,7 +1,7 @@
 use super::physical::{
     BatchNode, ImageExecutionGraph, ImageGraphInfo, ImageKernel, ManagedImagePreflight, SampleNode,
 };
-use crate::errors::{RivetResult, invalid_pipeline};
+use crate::errors::{VisionResult, invalid_pipeline};
 use crate::pipeline::ImagePipeline;
 use crate::pipeline::graph::{
     ImageGraph, ImageNode, NodeId, NodeKind, PropertyInference, ValueGranularity, ValueProperties,
@@ -12,26 +12,26 @@ use crate::pipeline::op::{
 };
 use crate::pipeline::planning::logical::FusionGroupPayload;
 use crate::runtime::ImageDataLoader;
-use crate::sample::image::ImageAxisOrder;
-use crate::sampler::IndexSampler;
-use rivet_data::random::{OpKey, RandomContext};
-use rivet_exec::physical::{
+use crate::runtime::schedule::{
     ExecutableGraph, ExecutionLane, KernelStage, ParallelismClass, PhysicalNodeKind,
     PhysicalNodeSpec, PhysicalStorageEffect,
 };
+use crate::sample::image::ImageAxisOrder;
+use rivet_data::random::{OpKey, RandomContext};
+use rivet_data::sampler::IndexSampler;
 use std::collections::HashMap;
 use std::sync::Arc;
 
 impl ImagePipeline {
-    pub fn compile(self) -> RivetResult<ImageDataLoader> {
+    pub fn compile(self) -> VisionResult<ImageDataLoader> {
         self.compile_from(0)
     }
-    pub fn compile_from(self, start: usize) -> RivetResult<ImageDataLoader> {
+    pub fn compile_from(self, start: usize) -> VisionResult<ImageDataLoader> {
         Self::compile_graph(self.to_graph(), start)
     }
     /// Compile an edited logical graph, including shared inputs and joins.
     /// The graph retains the runtime/seed context from `to_graph()`.
-    pub fn compile_graph(plan: ImageGraph, start: usize) -> RivetResult<ImageDataLoader> {
+    pub fn compile_graph(plan: ImageGraph, start: usize) -> VisionResult<ImageDataLoader> {
         Self::compile_graph_with_options(
             plan,
             start,
@@ -42,21 +42,21 @@ impl ImagePipeline {
     pub fn compile_with_options(
         self,
         options: crate::pipeline::ImageOptimizationOptions,
-    ) -> RivetResult<ImageDataLoader> {
+    ) -> VisionResult<ImageDataLoader> {
         Self::compile_graph_with_options(self.to_graph(), 0, options)
     }
     pub fn compile_graph_with_options(
         plan: ImageGraph,
         start: usize,
         options: crate::pipeline::ImageOptimizationOptions,
-    ) -> RivetResult<ImageDataLoader> {
+    ) -> VisionResult<ImageDataLoader> {
         compile_graph(plan, start, true, options)
     }
     #[cfg(test)]
     pub(in crate::pipeline) fn compile_unoptimized_for_test(
         self,
         start: usize,
-    ) -> RivetResult<ImageDataLoader> {
+    ) -> VisionResult<ImageDataLoader> {
         compile_graph(
             self.to_graph(),
             start,
@@ -123,7 +123,7 @@ pub(in crate::pipeline) fn fuse_terminal_tensor_conversion(
     plan: &mut ImageGraph,
     annotations: &crate::pipeline::graph::PropertyAnnotations,
     workers: usize,
-) -> RivetResult<bool> {
+) -> VisionResult<bool> {
     if workers <= 1 {
         return Ok(false);
     }
@@ -227,7 +227,7 @@ fn execution_bindings(
     order: &[NodeId],
     annotations: &crate::pipeline::graph::PropertyAnnotations,
     workers: usize,
-) -> RivetResult<HashMap<NodeId, Binding>> {
+) -> VisionResult<HashMap<NodeId, Binding>> {
     let mut bindings = HashMap::with_capacity(order.len());
     let mut phases = HashMap::<NodeId, (bool, bool)>::with_capacity(order.len());
     for &id in order {
@@ -342,7 +342,7 @@ pub(in crate::pipeline) fn register_execution_kernels(
     plan: &ImageGraph,
     annotations: &crate::pipeline::graph::PropertyAnnotations,
     workers: usize,
-) -> RivetResult<()> {
+) -> VisionResult<()> {
     use crate::pipeline::graph::{AxisOrder, KernelClass};
     let order = plan
         .topological_order()
@@ -481,7 +481,7 @@ pub(in crate::pipeline) fn select_terminal_normalize_layout(
     plan: &mut ImageGraph,
     annotations: &crate::pipeline::graph::PropertyAnnotations,
     workers: usize,
-) -> RivetResult<Option<&'static str>> {
+) -> VisionResult<Option<&'static str>> {
     let order = plan
         .topological_order()
         .map_err(|error| invalid_pipeline(error.to_string()))?;
@@ -602,7 +602,7 @@ fn compile_graph(
     start: usize,
     optimize: bool,
     options: crate::pipeline::ImageOptimizationOptions,
-) -> RivetResult<ImageDataLoader> {
+) -> VisionResult<ImageDataLoader> {
     crate::pipeline::planning::logical::assign_missing_random_identities(&mut logical)?;
     logical
         .canonicalize()
@@ -631,25 +631,20 @@ fn compile_graph(
             id.index(),
         )));
     }
-    let (annotations, placement, mut diagnostics) = if optimize {
-        let (mut optimizer_context, placement) =
+    let (annotations, placement) = if optimize {
+        let (optimizer_context, placement) =
             crate::pipeline::planning::optimizer::optimize_vision_plan_for_execution(
                 &mut logical,
                 context.runtime.num_workers,
                 options,
             )?;
-        (
-            optimizer_context.annotations().clone(),
-            Some(placement),
-            std::mem::take(&mut optimizer_context.diagnostics),
-        )
+        (optimizer_context.annotations().clone(), Some(placement))
     } else {
         (
             logical
                 .infer_properties(&crate::pipeline::planning::inference::VisionPropertyInference)
                 .map_err(crate::pipeline::planning::logical::inference_error)?,
             None,
-            Vec::new(),
         )
     };
     if !annotations.is_valid_for(&logical) {
@@ -777,7 +772,7 @@ fn compile_graph(
         RandomContext::new(context.global_seed.unwrap_or(shuffle_seed)).with_epoch(context.epoch);
     let sampler = compile_sampler(source.len(), &index_ops, random)?;
     let mut physical = ExecutableGraph::new();
-    let mut stages: HashMap<NodeId, (rivet_exec::physical::PhysNodeId, Arc<ImageKernel>)> =
+    let mut stages: HashMap<NodeId, (crate::runtime::schedule::StageId, Arc<ImageKernel>)> =
         HashMap::with_capacity(order.len());
     let mut occurrences = HashMap::new();
     let mut sample_ops = Vec::new();
@@ -1106,7 +1101,7 @@ fn compile_graph(
                         ))
                     })
                 })
-                .collect::<RivetResult<Vec<_>>>()?
+                .collect::<VisionResult<Vec<_>>>()?
         };
         let output = inference
             .infer_node(logical_node, &inputs)
@@ -1258,20 +1253,6 @@ fn compile_graph(
                 _ => true,
             }
         });
-    if !linear {
-        let reason = if !linear_topology {
-            "shared or multi-input physical graph"
-        } else if sample_ops.iter().any(|op| op.output_multiplier() != 1) {
-            "sample kernel expands cardinality"
-        } else {
-            "typed linear execution cannot preserve physical stage order"
-        };
-        diagnostics.push(crate::pipeline::graph::Diagnostic {
-            code: "execution.dag",
-            message: reason.to_owned(),
-        });
-    }
-    physical.set_diagnostics(diagnostics);
     let root = logical
         .root()
         .map_err(|error| invalid_pipeline(error.to_string()))?;
@@ -1341,9 +1322,6 @@ fn compile_graph(
         #[cfg(test)]
         batch_ops,
     };
-    let explanation = physical
-        .explain()
-        .map_err(|error| invalid_pipeline(error.to_string()))?;
     let executable = physical
         .prepare()
         .map_err(|error| invalid_pipeline(error.to_string()))?;
@@ -1358,7 +1336,6 @@ fn compile_graph(
         linear,
         managed_bytes_per_morsel: managed_bytes,
         managed_preflight: (preflight.decodes > 0 && source_is_encoded).then_some(preflight),
-        explanation,
     });
     ImageDataLoader::new(graph, IndexSampler::new(sampler, start), context.runtime)
         .map(|loader| loader.with_batch_mixing(context.batch_mixing, random))
@@ -1368,7 +1345,7 @@ fn compile_sample_program(
     ops: Vec<ImageOp>,
     initial_state: PipelineImageState,
     parent_key: OpKey,
-) -> RivetResult<(CompiledProgram, PipelineImageState)> {
+) -> VisionResult<(CompiledProgram, PipelineImageState)> {
     let mut state = initial_state;
     let mut occurrences = HashMap::<&'static str, u32>::new();
     let mut compiled_ops = Vec::with_capacity(ops.len());
@@ -1389,7 +1366,7 @@ fn compile_sample_op(
     parent_key: Option<OpKey>,
     occurrences: &mut HashMap<&'static str, u32>,
     stable_key: Option<OpKey>,
-) -> RivetResult<(CompiledSampleOp, PipelineImageState)> {
+) -> VisionResult<(CompiledSampleOp, PipelineImageState)> {
     op.validate()?;
     if op.execution_kind() != ExecutionKind::Sample {
         return Err(invalid_pipeline(format!(
@@ -1572,11 +1549,10 @@ mod implementation_tests {
 
     #[test]
     fn loader_exposes_the_executed_graph_as_structured_facts() {
-        let mut loader = pipeline(2).compile().unwrap();
-        let explanation = loader.physical_explanation().unwrap();
+        let loader = pipeline(2).compile().unwrap();
+        let explanation = loader.schedule_info().unwrap();
         assert_eq!(explanation.nodes.last().unwrap().id, explanation.root);
-        let text = loader.physical_explain().unwrap();
-        assert!(text.starts_with(&explanation.to_string()));
+
         let mut seen = std::collections::HashSet::new();
         for node in &explanation.nodes {
             assert!(node.inputs.iter().all(|input| seen.contains(input)));
@@ -1596,13 +1572,6 @@ mod implementation_tests {
         let mut split = configure().batch(2, false).hwc_to_chw().compile().unwrap();
         assert!(selected.info.can_use_batch_native());
         assert_eq!(selected.info.first_batch_op_name(), Some("Normalize"));
-        let explain = selected.physical_explanation().unwrap();
-        assert!(
-            explain
-                .diagnostics
-                .iter()
-                .any(|entry| entry.code == "fusion.execution-split")
-        );
         let selected = selected.next_batch().unwrap().unwrap();
         let split = split.next_batch().unwrap().unwrap();
         assert_eq!(
@@ -1645,7 +1614,7 @@ mod implementation_tests {
                     .any(|candidate| candidate.kernel == expected)
             );
             let mut loader = pipeline.compile().unwrap();
-            let explanation = loader.physical_explanation().unwrap();
+            let explanation = loader.schedule_info().unwrap();
             let node = explanation
                 .nodes
                 .iter()
@@ -1661,7 +1630,7 @@ mod implementation_tests {
                 rejection.reason == crate::pipeline::graph::KernelRejectionReason::ValueProperties
             }));
             assert_eq!(node.operator.as_deref(), Some("Normalize"));
-            assert!(loader.physical_explain().unwrap().contains(&expected));
+
             let batch = loader.next_batch().unwrap().unwrap();
             assert_eq!(batch.images.dims(), expected_dims);
             assert_eq!(batch.labels.to_vec::<i64>().unwrap(), [3, 7]);
@@ -1680,21 +1649,15 @@ mod implementation_tests {
     }
 
     #[test]
-    fn execution_preparation_places_once_and_keeps_semantic_explain_separate() {
+    fn execution_preparation_places_once_and_expands_fusion() {
         let mut declared = pipeline(2).to_graph();
-        let (context, placement) =
+        let (_, placement) =
             crate::pipeline::planning::optimizer::optimize_vision_plan_for_execution(
                 &mut declared,
                 2,
                 crate::pipeline::ImageOptimizationOptions::default(),
             )
             .unwrap();
-        assert!(
-            !context
-                .diagnostics
-                .iter()
-                .any(|diagnostic| diagnostic.code == "placement.explain")
-        );
         assert!(
             !declared
                 .nodes()
@@ -1705,18 +1668,12 @@ mod implementation_tests {
             declared.topological_order().unwrap().len()
         );
         let mut semantic = pipeline(2).to_graph();
-        let (context, _) = crate::pipeline::planning::optimizer::optimize_vision_plan_with_options(
+        let _ = crate::pipeline::planning::optimizer::optimize_vision_plan_with_options(
             &mut semantic,
             2,
             crate::pipeline::ImageOptimizationOptions::default(),
         )
         .unwrap();
-        assert!(
-            context
-                .diagnostics
-                .iter()
-                .any(|diagnostic| diagnostic.code == "placement.explain")
-        );
         assert!(
             semantic
                 .nodes()
@@ -1733,7 +1690,7 @@ mod implementation_tests {
             .batch(2, false)
             .compile()
             .unwrap();
-        let explanation = loader.physical_explanation().unwrap();
+        let explanation = loader.schedule_info().unwrap();
         assert!(explanation.nodes.iter().any(|node| {
             node.selection
                 .as_ref()
@@ -1819,7 +1776,7 @@ mod implementation_tests {
         for workers in [0, 2] {
             let mut optimized = pipeline(workers).compile().unwrap();
             if workers > 0 {
-                let graph = optimized.physical_explanation().unwrap();
+                let graph = optimized.schedule_info().unwrap();
                 assert!(graph.nodes.iter().any(|node| {
                     node.storage_effect == PhysicalStorageEffect::Materialize
                         && node.selection.as_ref().is_some_and(|candidate| {

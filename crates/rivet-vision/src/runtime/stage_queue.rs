@@ -1,6 +1,5 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::{Duration, Instant};
 
 use super::{RuntimeResult, runtime_error};
 
@@ -39,36 +38,15 @@ pub struct StageMessage<T> {
     pub value: T,
 }
 
-/// Queue-local producer-reported payload weights. Dequeued/executing/reordered
-/// values are excluded, and shared buffers are not allocation-deduplicated here.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct StageQueueSnapshot {
-    pub queued_items: usize,
-    pub queued_bytes: usize,
-    pub peak_items: usize,
-    pub peak_bytes: usize,
-    pub sends: u64,
-    pub receives: u64,
-    pub producer_wait: Duration,
-    pub consumer_wait: Duration,
-}
-
 struct QueueState<T> {
     items: VecDeque<StageMessage<T>>,
     bytes: usize,
-    peak_items: usize,
-    peak_bytes: usize,
-    sends: u64,
-    receives: u64,
-    producer_wait: Duration,
-    consumer_wait: Duration,
     closed: bool,
     cancelled: bool,
 }
 
 struct QueueInner<T> {
     limits: StageQueueLimits,
-    track_waits: bool,
     state: Mutex<QueueState<T>>,
     readable: Condvar,
     writable: Condvar,
@@ -94,27 +72,13 @@ impl<T> Clone for BoundedStageQueue<T> {
 
 impl<T> BoundedStageQueue<T> {
     pub fn new(limits: StageQueueLimits) -> RuntimeResult<Self> {
-        Self::new_with_wait_tracking(limits, true)
-    }
-
-    pub(crate) fn new_with_wait_tracking(
-        limits: StageQueueLimits,
-        track_waits: bool,
-    ) -> RuntimeResult<Self> {
         let limits = limits.validate()?;
         Ok(Self {
             inner: Arc::new(QueueInner {
                 limits,
-                track_waits,
                 state: Mutex::new(QueueState {
                     items: VecDeque::new(),
                     bytes: 0,
-                    peak_items: 0,
-                    peak_bytes: 0,
-                    sends: 0,
-                    receives: 0,
-                    producer_wait: Duration::ZERO,
-                    consumer_wait: Duration::ZERO,
                     closed: false,
                     cancelled: false,
                 }),
@@ -124,13 +88,16 @@ impl<T> BoundedStageQueue<T> {
         })
     }
 
+    #[cfg(test)]
+    pub(crate) fn queued_bytes(&self) -> usize {
+        self.inner.state.lock().unwrap().bytes
+    }
     pub fn limits(&self) -> StageQueueLimits {
         self.inner.limits
     }
 
     /// Enqueue an item, blocking while either queue budget is exhausted.
-    /// Returns time spent waiting for capacity.
-    pub fn send(&self, sequence_id: u64, value: T, bytes: usize) -> RuntimeResult<Duration> {
+    pub fn send(&self, sequence_id: u64, value: T, bytes: usize) -> RuntimeResult<()> {
         if bytes > self.inner.limits.max_bytes {
             return Err(runtime_error(format!(
                 "stage item {sequence_id} is {bytes} bytes, exceeding queue max_bytes {} (producer-reported payload weights; queued only)",
@@ -139,8 +106,6 @@ impl<T> BoundedStageQueue<T> {
         }
 
         let mut state = self.inner.state.lock().expect("stage queue poisoned");
-        let mut waited = Duration::ZERO;
-        let mut wait_started: Option<Instant> = None;
         loop {
             if state.closed || state.cancelled {
                 return Err(runtime_error("stage queue is closed"));
@@ -151,95 +116,51 @@ impl<T> BoundedStageQueue<T> {
                 .checked_add(bytes)
                 .is_some_and(|total| total <= self.inner.limits.max_bytes);
             if has_item_capacity && has_byte_capacity {
-                if let Some(started) = wait_started.take() {
-                    waited += started.elapsed();
-                    state.producer_wait += started.elapsed();
-                }
                 state.bytes += bytes;
-                state.sends += 1;
                 state.items.push_back(StageMessage {
                     sequence_id,
                     bytes,
                     value,
                 });
-                state.peak_items = state.peak_items.max(state.items.len());
-                state.peak_bytes = state.peak_bytes.max(state.bytes);
                 self.inner.readable.notify_one();
-                return Ok(waited);
+                return Ok(());
             }
-            if self.inner.track_waits {
-                let started = wait_started.get_or_insert_with(Instant::now);
-                let (next, _) = self
-                    .inner
-                    .writable
-                    .wait_timeout(state, Duration::from_millis(10))
-                    .expect("stage queue poisoned while waiting for capacity");
-                state = next;
-                if state.closed || state.cancelled {
-                    let elapsed = started.elapsed();
-                    waited += elapsed;
-                    state.producer_wait += elapsed;
-                    return Err(runtime_error("stage queue closed while producer waited"));
-                }
-            } else {
-                state = self
-                    .inner
-                    .writable
-                    .wait(state)
-                    .expect("stage queue poisoned while waiting for capacity");
-                if state.closed || state.cancelled {
-                    return Err(runtime_error("stage queue closed while producer waited"));
-                }
+
+            state = self
+                .inner
+                .writable
+                .wait(state)
+                .expect("stage queue poisoned while waiting for capacity");
+            if state.closed || state.cancelled {
+                return Err(runtime_error("stage queue closed while producer waited"));
             }
         }
     }
 
-    /// Dequeue the next item and return time spent waiting for data. `None`
+    /// Dequeue the next item. `None`
     /// means the queue was closed and drained, or cancelled.
-    pub fn recv(&self) -> RuntimeResult<(Option<StageMessage<T>>, Duration)> {
+    pub fn recv(&self) -> RuntimeResult<Option<StageMessage<T>>> {
         let mut state = self.inner.state.lock().expect("stage queue poisoned");
-        let mut waited = Duration::ZERO;
-        let mut wait_started: Option<Instant> = None;
         loop {
             if state.cancelled {
-                return Ok((None, waited));
+                return Ok(None);
             }
             if let Some(item) = state.items.pop_front() {
-                if let Some(started) = wait_started.take() {
-                    waited += started.elapsed();
-                    state.consumer_wait += started.elapsed();
-                }
                 state.bytes -= item.bytes;
-                state.receives += 1;
                 self.inner.writable.notify_all();
-                return Ok((Some(item), waited));
+                return Ok(Some(item));
             }
             if state.closed {
-                return Ok((None, waited));
+                return Ok(None);
             }
-            if self.inner.track_waits {
-                let started = wait_started.get_or_insert_with(Instant::now);
-                let (next, _) = self
-                    .inner
-                    .readable
-                    .wait_timeout(state, Duration::from_millis(10))
-                    .expect("stage queue poisoned while waiting for data");
-                state = next;
-                if state.cancelled {
-                    let elapsed = started.elapsed();
-                    waited += elapsed;
-                    state.consumer_wait += elapsed;
-                    return Ok((None, waited));
-                }
-            } else {
-                state = self
-                    .inner
-                    .readable
-                    .wait(state)
-                    .expect("stage queue poisoned while waiting for data");
-                if state.cancelled {
-                    return Ok((None, waited));
-                }
+
+            state = self
+                .inner
+                .readable
+                .wait(state)
+                .expect("stage queue poisoned while waiting for data");
+            if state.cancelled {
+                return Ok(None);
             }
         }
     }
@@ -264,20 +185,6 @@ impl<T> BoundedStageQueue<T> {
         self.inner.readable.notify_all();
         self.inner.writable.notify_all();
     }
-
-    pub fn snapshot(&self) -> StageQueueSnapshot {
-        let state = self.inner.state.lock().expect("stage queue poisoned");
-        StageQueueSnapshot {
-            queued_items: state.items.len(),
-            queued_bytes: state.bytes,
-            peak_items: state.peak_items,
-            peak_bytes: state.peak_bytes,
-            sends: state.sends,
-            receives: state.receives,
-            producer_wait: state.producer_wait,
-            consumer_wait: state.consumer_wait,
-        }
-    }
 }
 
 #[cfg(test)]
@@ -297,13 +204,11 @@ mod tests {
     fn queue_preserves_sequence_and_enforces_item_and_byte_budgets() {
         let queue = BoundedStageQueue::new(limits(1, 4)).unwrap();
         queue.send(4, "abcd", 4).unwrap();
-        let (received, _) = queue.recv().unwrap();
+        let received = queue.recv().unwrap();
         let received = received.unwrap();
         assert_eq!(received.sequence_id, 4);
         assert_eq!(received.value, "abcd");
         assert_eq!(received.bytes, 4);
-        assert_eq!(queue.snapshot().peak_items, 1);
-        assert_eq!(queue.snapshot().peak_bytes, 4);
         assert!(
             queue
                 .send(5, "oversized", 5)
@@ -325,10 +230,9 @@ mod tests {
         });
 
         assert!(done_rx.recv_timeout(Duration::from_millis(30)).is_err());
-        assert_eq!(queue.snapshot().queued_items, 1);
-        assert_eq!(queue.recv().unwrap().0.unwrap().sequence_id, 0);
-        assert!(done_rx.recv_timeout(Duration::from_secs(1)).unwrap() > Duration::ZERO);
-        assert_eq!(queue.recv().unwrap().0.unwrap().sequence_id, 1);
+        assert_eq!(queue.recv().unwrap().unwrap().sequence_id, 0);
+        done_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert_eq!(queue.recv().unwrap().unwrap().sequence_id, 1);
         producer.join().unwrap();
     }
 
@@ -347,7 +251,7 @@ mod tests {
         queue.cancel();
         assert!(done_rx.recv_timeout(Duration::from_secs(1)).unwrap());
         producer.join().unwrap();
-        assert!(queue.recv().unwrap().0.is_none());
+        assert!(queue.recv().unwrap().is_none());
     }
 
     #[test]
@@ -355,8 +259,8 @@ mod tests {
         let queue = BoundedStageQueue::new(limits(2, 2)).unwrap();
         queue.send(9, 17, 1).unwrap();
         queue.close();
-        assert_eq!(queue.recv().unwrap().0.unwrap().sequence_id, 9);
-        assert!(queue.recv().unwrap().0.is_none());
+        assert_eq!(queue.recv().unwrap().unwrap().sequence_id, 9);
+        assert!(queue.recv().unwrap().is_none());
         assert!(queue.send(10, 18, 1).is_err());
     }
 }

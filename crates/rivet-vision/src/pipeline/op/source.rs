@@ -1,4 +1,4 @@
-use crate::errors::RivetResult;
+use crate::errors::VisionResult;
 use crate::sample::image::{ImageBatch, ImageSample};
 use crate::source::ImageSource;
 
@@ -20,11 +20,11 @@ impl SourceOp {
         self.source.state()
     }
 
-    pub fn get(&self, index: usize) -> RivetResult<ImageSample> {
+    pub fn get(&self, index: usize) -> VisionResult<ImageSample> {
         self.source.get(index)
     }
 
-    pub fn get_many(&self, indices: &[usize]) -> RivetResult<Vec<ImageSample>> {
+    pub fn get_many(&self, indices: &[usize]) -> VisionResult<Vec<ImageSample>> {
         self.source.get_many(indices)
     }
 
@@ -36,7 +36,7 @@ impl SourceOp {
         self.source.capabilities()
     }
 
-    pub fn get_batch(&self, indices: &[usize]) -> Option<RivetResult<ImageBatch>> {
+    pub fn get_batch(&self, indices: &[usize]) -> Option<VisionResult<ImageBatch>> {
         self.source.get_batch(indices)
     }
 }

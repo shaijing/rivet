@@ -1,10 +1,10 @@
 use super::{ExecutionKind, ImageOp, PipelineImageState};
-use crate::errors::{RivetResult, invalid_argument, invalid_pipeline};
+use crate::errors::{VisionResult, invalid_argument, invalid_pipeline};
 use crate::pipeline::op::choice_cumulative_weights;
 use crate::pipeline::planning::inference;
 
 impl ImageOp {
-    pub fn transition(&self, input: PipelineImageState) -> RivetResult<PipelineImageState> {
+    pub fn transition(&self, input: PipelineImageState) -> VisionResult<PipelineImageState> {
         let properties = inference::properties_from_state(input);
         let output = inference::infer_image_op(self, &properties)?;
         inference::state_from_properties(&output)
@@ -12,7 +12,7 @@ impl ImageOp {
 
     /// Validate the op's own configuration (not its position in the
     /// pipeline; that is `transition`'s job).
-    pub fn validate(&self) -> RivetResult<()> {
+    pub fn validate(&self) -> VisionResult<()> {
         match self {
             Self::Callback(op) => op.validate(),
             Self::V2(op) => op.validate(),
@@ -102,7 +102,7 @@ impl ImageOp {
     }
 }
 
-fn validate_probability(probability: f64, op_name: &str) -> RivetResult<()> {
+fn validate_probability(probability: f64, op_name: &str) -> VisionResult<()> {
     if probability.is_finite() && (0.0..=1.0).contains(&probability) {
         Ok(())
     } else {
@@ -112,7 +112,7 @@ fn validate_probability(probability: f64, op_name: &str) -> RivetResult<()> {
     }
 }
 
-fn validate_nested_ops(ops: &[ImageOp], op_name: &str) -> RivetResult<()> {
+fn validate_nested_ops(ops: &[ImageOp], op_name: &str) -> VisionResult<()> {
     for op in ops {
         op.validate()?;
         if op.execution_kind() != ExecutionKind::Sample {

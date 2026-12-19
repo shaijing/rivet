@@ -55,7 +55,7 @@ def run(loader: object, max_batches: int | None) -> list[dict[str, object]]:
 def main() -> int:
     override = os.environ.get("RIVET_CIFAR10_ROOT")
     dataset_root = Path(override).expanduser() if override else "torch:CIFAR10"
-    dataset = rivet.load_dataset(dataset_root)
+    dataset = rivet.vision.load_dataset(dataset_root)
     print(f"Arrow dataset: {dataset_root}")
     print(f"splits: {dataset.keys()}")
     train = dataset["train"]

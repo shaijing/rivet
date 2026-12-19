@@ -39,7 +39,6 @@ def test_local_text_pipeline(tmp_path):
         .batch(2)
     )
     assert pipeline.output_shape() == (None, None)
-    assert "Tokenize(" in pipeline.explain()
     first_batch, tail = pipeline
     assert first_batch["source_indices"] == [1, 0]
     assert tail["source_indices"] == [1]

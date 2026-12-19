@@ -1,13 +1,14 @@
 //! Bounded batch-morsel scheduling for executable DAGs. Nodes run in dependency
 //! order within each morsel; independent morsels execute on persistent workers.
+#[cfg(test)]
+use super::memory::ManagedMemorySnapshot;
 use super::{RuntimeResult, WorkItem, WorkerPool, runtime_error};
-use crate::memory::{ManagedMemoryBudget, ManagedMemorySnapshot, MemoryReservation};
-use crate::physical::{ExecutableGraph, GraphScratch, Morsel, PhysicalProfiler};
+use crate::runtime::memory::{ManagedMemoryBudget, MemoryReservation};
+use crate::runtime::schedule::{ExecutableGraph, GraphScratch, Morsel};
 use rivet_data::sampler::IndexSampler;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
 
 /// Per-morsel managed footprint, including allocation while the morsel runs.
 #[derive(Clone, Debug)]
@@ -30,62 +31,24 @@ struct AdmittedMorsel {
     error: Option<super::RuntimeError>,
 }
 
-impl AdmittedMorsel {
-    fn reserved_bytes(&self) -> usize {
-        self.reservation
-            .as_ref()
-            .map_or(0, MemoryReservation::bytes)
-    }
-}
-
 pub struct DagPipelineExecutor {
     graph: Arc<ExecutableGraph>,
-    profiler: PhysicalProfiler,
     workers: Option<WorkerPool<AdmittedMorsel, AdmittedMorsel, super::RuntimeError>>,
     inline_scratch: Option<GraphScratch>,
-    ready: BTreeMap<u64, (AdmittedMorsel, Option<Instant>)>,
+    ready: BTreeMap<u64, AdmittedMorsel>,
     admission: Option<DagMemoryAdmission>,
     preflight: Option<(usize, Preflight)>,
     pending: Option<PreparedMorsel>,
     batch_size: usize,
     drop_last: bool,
     capacity: usize,
-    memory_limits: crate::memory::GraphMemoryLimits,
+    memory_limits: crate::runtime::memory::GraphMemoryLimits,
     submitted: u64,
     delivered: u64,
     exhausted: bool,
     cancelled: Arc<AtomicBool>,
-    budget_blocked_at: Option<Instant>,
-    delivered_at: Option<Instant>,
-    reorder_logical: u128,
-    reorder_reserved: usize,
 }
 impl DagPipelineExecutor {
-    /// Compatibility constructor: the legacy byte argument limits ONE
-    /// producer-reported logical output, not queues or total executor memory.
-    pub fn new(
-        graph: Arc<ExecutableGraph>,
-        batch_size: usize,
-        drop_last: bool,
-        num_workers: usize,
-        prefetch_batches: usize,
-        max_value_logical_bytes: usize,
-        profiling: bool,
-    ) -> RuntimeResult<Self> {
-        Self::with_memory_limits(
-            graph,
-            batch_size,
-            drop_last,
-            num_workers,
-            prefetch_batches,
-            crate::memory::GraphMemoryLimits {
-                max_value_logical_bytes,
-                ..Default::default()
-            },
-            profiling,
-        )
-    }
-
     /// Observed-live limits apply independently to each graph invocation;
     /// reorder buffers, other workers and caller outputs are outside this scope.
     pub fn with_memory_limits(
@@ -94,8 +57,7 @@ impl DagPipelineExecutor {
         drop_last: bool,
         num_workers: usize,
         prefetch_batches: usize,
-        memory_limits: crate::memory::GraphMemoryLimits,
-        profiling: bool,
+        memory_limits: crate::runtime::memory::GraphMemoryLimits,
     ) -> RuntimeResult<Self> {
         Self::with_managed_admission(
             graph,
@@ -104,7 +66,6 @@ impl DagPipelineExecutor {
             num_workers,
             prefetch_batches,
             memory_limits,
-            profiling,
             None,
         )
     }
@@ -118,8 +79,7 @@ impl DagPipelineExecutor {
         drop_last: bool,
         num_workers: usize,
         prefetch_batches: usize,
-        memory_limits: crate::memory::GraphMemoryLimits,
-        profiling: bool,
+        memory_limits: crate::runtime::memory::GraphMemoryLimits,
         admission: Option<DagMemoryAdmission>,
     ) -> RuntimeResult<Self> {
         if batch_size == 0 || memory_limits.max_value_logical_bytes == 0 {
@@ -130,24 +90,17 @@ impl DagPipelineExecutor {
         let capacity = prefetch_batches
             .checked_add(1)
             .ok_or_else(|| runtime_error("DAG prefetch capacity overflow"))?;
-        let profiler = if profiling {
-            PhysicalProfiler::enabled_for_dag(graph.nodes().len())
-        } else {
-            PhysicalProfiler::default()
-        };
         let cancelled = Arc::new(AtomicBool::new(false));
         let workers = if num_workers == 0 {
             None
         } else {
             let graph = Arc::clone(&graph);
-            let profiler = profiler.clone();
             let cancelled = Arc::clone(&cancelled);
             Some(WorkerPool::with_worker(
                 num_workers,
                 capacity,
                 move || {
                     let graph = Arc::clone(&graph);
-                    let profiler = profiler.clone();
                     let mut scratch = graph.scratch();
                     let cancelled = Arc::clone(&cancelled);
                     move |mut input: AdmittedMorsel, _| {
@@ -157,7 +110,6 @@ impl DagPipelineExecutor {
                         let value = graph
                             .execute_reusing_with_budget(
                                 input.value,
-                                &profiler,
                                 memory_limits,
                                 &mut scratch,
                                 input.reservation.as_mut(),
@@ -181,7 +133,6 @@ impl DagPipelineExecutor {
         let inline_scratch = (num_workers == 0).then(|| graph.scratch());
         Ok(Self {
             graph,
-            profiler,
             workers,
             inline_scratch,
             admission,
@@ -196,10 +147,6 @@ impl DagPipelineExecutor {
             delivered: 0,
             exhausted: false,
             cancelled,
-            budget_blocked_at: None,
-            delivered_at: None,
-            reorder_logical: 0,
-            reorder_reserved: 0,
         })
     }
     /// Prepare at most one batch ahead of managed admission. The callback
@@ -215,45 +162,19 @@ impl DagPipelineExecutor {
         self
     }
 
-    pub fn memory_limits(&self) -> crate::memory::GraphMemoryLimits {
+    pub fn memory_limits(&self) -> crate::runtime::memory::GraphMemoryLimits {
         self.memory_limits
     }
-    pub fn managed_memory_snapshot(&self) -> Option<ManagedMemorySnapshot> {
+    #[cfg(test)]
+    pub(crate) fn managed_memory_snapshot(&self) -> Option<ManagedMemorySnapshot> {
         self.admission
             .as_ref()
             .map(|admission| admission.budget.snapshot())
     }
 
-    pub fn memory_explain(&self) -> String {
-        let admission = self.admission.as_ref().map_or_else(
-            || "disabled".to_owned(),
-            |admission| {
-                format!(
-                    "{}B ({}B default per morsel, queued through ordered delivery)",
-                    admission.budget.snapshot().limit_bytes,
-                    admission.bytes_per_morsel,
-                )
-            },
-        );
-        let pending = self.preflight.as_ref().map_or_else(
-            || "disabled".to_owned(),
-            |(limit, _)| format!("{limit}B (one batch, encoded logical bytes)"),
-        );
-        format!(
-            "DAG memory limits: max_value_logical_bytes={} max_observed_live_backing_bytes={:?}; checks=post_allocation node_boundaries=per_invocation observed_reorder=excluded managed_executor_budget={admission}; pending_encoded={pending}; caller_outputs=excluded\n",
-            self.memory_limits.max_value_logical_bytes,
-            self.memory_limits.max_observed_live_backing_bytes
-        )
-    }
-    pub fn profiler(&self) -> PhysicalProfiler {
-        self.profiler.clone()
-    }
     pub fn next_morsel(&mut self, sampler: &mut IndexSampler) -> RuntimeResult<Option<Morsel>> {
         if self.cancelled.load(Ordering::Relaxed) {
             return Ok(None);
-        }
-        if let Some(at) = self.delivered_at.take() {
-            self.profiler.record_dag_downstream_wait(at.elapsed());
         }
         let result = self.next_inner(sampler);
         if result.is_err() {
@@ -265,27 +186,16 @@ impl DagPipelineExecutor {
     /// workers stop at the next node boundary before their reservations drop.
     pub fn cancel(&mut self) {
         self.cancelled.store(true, Ordering::Release);
-        self.finish_budget_wait();
+
         self.pending.take();
         self.ready.clear();
         self.workers.take();
         self.inline_scratch.take();
     }
 
-    fn finish_budget_wait(&mut self) {
-        if let Some(at) = self.budget_blocked_at.take() {
-            self.profiler.record_dag_budget_wait(at.elapsed());
-        }
-    }
-
     fn deliver(&mut self, output: AdmittedMorsel) -> Morsel {
-        self.finish_budget_wait();
         self.delivered += 1;
         drop(output.reservation);
-        if self.profiler.is_enabled() && (self.submitted > self.delivered || self.pending.is_some())
-        {
-            self.delivered_at = Some(Instant::now());
-        }
         output.value
     }
 
@@ -314,7 +224,6 @@ impl DagPipelineExecutor {
             let output = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 self.graph.execute_reusing_with_budget(
                     input,
-                    &self.profiler,
                     self.memory_limits,
                     self.inline_scratch.as_mut().expect("inline graph"),
                     reservation.as_mut(),
@@ -341,10 +250,6 @@ impl DagPipelineExecutor {
                     payload: input,
                 })?;
         }
-        if self.profiler.is_enabled() {
-            self.profiler
-                .observe_dag_depth(self.submitted - self.delivered, self.ready.len());
-        }
         if self.delivered == self.submitted {
             return if !self.exhausted && self.admission.is_some() {
                 Err(runtime_error(
@@ -356,42 +261,17 @@ impl DagPipelineExecutor {
             };
         }
         loop {
-            if let Some((output, ready_at)) = self.ready.remove(&self.delivered) {
-                if let Some(ready_at) = ready_at {
-                    self.profiler
-                        .record_dag_reorder_residence(ready_at.elapsed());
-                    self.reorder_logical -= output.value.bytes as u128;
-                    self.reorder_reserved -= output.reserved_bytes();
-                }
+            if let Some(output) = self.ready.remove(&self.delivered) {
                 return Ok(Some(self.deliver(output)));
             }
             let workers = self.workers.as_ref().expect("worker path");
-            let started =
-                (self.profiler.is_enabled() && workers.result_queue_is_empty()).then(Instant::now);
             let result = workers.recv();
-            if let Some(started) = started {
-                self.profiler
-                    .record_dag_worker_wait(started.elapsed(), !self.ready.is_empty());
-            }
             let result = result?;
             let output = result.result?;
             if result.batch_id == self.delivered {
                 return Ok(Some(self.deliver(output)));
             }
-            let ready_at = self.profiler.is_enabled().then(Instant::now);
-            if ready_at.is_some() {
-                self.reorder_logical += output.value.bytes as u128;
-                self.reorder_reserved += output.reserved_bytes();
-                self.profiler.observe_dag_reorder_bytes(
-                    u64::try_from(self.reorder_logical).unwrap_or(u64::MAX),
-                    self.reorder_reserved,
-                );
-            }
-            self.ready.insert(result.batch_id, (output, ready_at));
-            if ready_at.is_some() {
-                self.profiler
-                    .observe_dag_depth(self.submitted - self.delivered, self.ready.len());
-            }
+            self.ready.insert(result.batch_id, output);
         }
     }
     // Outer None asks the coordinator to drain existing work. Inner None
@@ -407,7 +287,7 @@ impl DagPipelineExecutor {
             .budget
             .try_reserve(
                 managed_bytes
-                    .map(|bytes| bytes.min(admission.budget.snapshot().limit_bytes))
+                    .map(|bytes| bytes.min(admission.budget.limit_bytes()))
                     .unwrap_or(admission.bytes_per_morsel),
             )
             .map(|result| result.map(Some))
@@ -420,7 +300,6 @@ impl DagPipelineExecutor {
                 return Ok(None);
             };
             let (managed_bytes, error) = if let Some((limit, prepare)) = &self.preflight {
-                let started = self.profiler.is_enabled().then(Instant::now);
                 let bound =
                     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| prepare(&mut value)))
                         .unwrap_or_else(|_| {
@@ -429,12 +308,6 @@ impl DagPipelineExecutor {
                                 value.source_indices.first().copied().unwrap_or(0),
                             )))
                         });
-                if let Some(started) = started {
-                    self.profiler.observe_dag_preflight(
-                        started.elapsed(),
-                        (bound.is_ok() && value.bytes <= *limit).then_some(value.bytes),
-                    );
-                }
                 if value.bytes > *limit {
                     return Err(runtime_error(format!(
                         "morsel {} requires {} pending encoded bytes, above the limit of {limit}",
@@ -464,7 +337,6 @@ impl DagPipelineExecutor {
             None
         } else {
             let Some(reservation) = self.reserve_morsel(prepared.managed_bytes)? else {
-                self.budget_blocked_at = self.profiler.is_enabled().then(Instant::now);
                 return Ok(None);
             };
             reservation
@@ -500,7 +372,9 @@ impl Drop for DagPipelineExecutor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::physical::{ExecutionLane, PhysicalNodeKind, PhysicalNodeSpec, PhysicalOperator};
+    use crate::runtime::schedule::{
+        ExecutionLane, PhysicalNodeKind, PhysicalNodeSpec, PhysicalOperator,
+    };
     use rivet_data::sampler::SamplerPlan;
 
     struct Read {
@@ -538,14 +412,16 @@ mod tests {
             [],
         );
         graph.set_root(root).unwrap();
-        DagPipelineExecutor::new(
+        DagPipelineExecutor::with_memory_limits(
             Arc::new(graph.prepare().unwrap()),
             2,
             drop_last,
             workers,
             2,
-            max_bytes,
-            true,
+            crate::runtime::memory::GraphMemoryLimits {
+                max_value_logical_bytes: max_bytes,
+                ..Default::default()
+            },
         )
         .unwrap()
     }
@@ -569,19 +445,12 @@ mod tests {
                         vec![vec![0, 1], vec![2, 3], vec![4]]
                     }
                 );
-                assert!(
-                    executor
-                        .profiler()
-                        .snapshot()
-                        .values()
-                        .any(|entry| entry.executions > 0)
-                );
             }
         }
     }
     #[test]
     fn bounded_tensor_results_keep_reservations_while_reordered() {
-        use crate::physical::ExecutionValue;
+        use crate::runtime::schedule::ExecutionValue;
         use std::sync::{Mutex, mpsc};
         use std::time::Duration;
 
@@ -630,48 +499,31 @@ mod tests {
             2,
             6,
             Default::default(),
-            true,
             Some(DagMemoryAdmission {
                 budget: budget.clone(),
                 bytes_per_morsel: 8,
             }),
         )
         .unwrap();
-        let profiler = executor.profiler();
         let handle = std::thread::spawn(move || {
             let mut sampler = IndexSampler::new(SamplerPlan::Sequential { start: 0, end: 4 }, 0);
             let first = executor.next_morsel(&mut sampler).unwrap().unwrap();
             (executor, sampler, first)
         });
 
+        use std::time::Instant;
         let deadline = Instant::now() + Duration::from_secs(2);
-        while profiler
-            .dag_scheduler_snapshot()
-            .unwrap()
-            .peak_reordered_morsels
-            == 0
-            && Instant::now() < deadline
-        {
+        while budget.snapshot().reserved_bytes < 16 && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(1));
         }
-        let reordered = profiler
-            .dag_scheduler_snapshot()
-            .unwrap()
-            .peak_reordered_morsels;
         let held = budget.snapshot().reserved_bytes;
         release.send(()).unwrap();
         let (mut executor, mut sampler, first) = handle.join().unwrap();
-        assert_eq!(reordered, 1);
         assert_eq!(held, 16);
         assert_eq!(first.sequence_id, 0);
         assert_eq!(budget.snapshot().reserved_bytes, 8);
-        std::thread::sleep(Duration::from_millis(2));
         let second = executor.next_morsel(&mut sampler).unwrap().unwrap();
         assert_eq!(second.sequence_id, 1);
-        let waiting = profiler.dag_scheduler_snapshot().unwrap();
-        assert_eq!(waiting.peak_reordered_reserved_bytes, 8);
-        assert_eq!(waiting.peak_reordered_logical_bytes, 8);
-        assert!(waiting.downstream_wait >= Duration::from_millis(2));
         assert_eq!(budget.snapshot().reserved_bytes, 0);
         assert_eq!(budget.snapshot().peak_reserved_bytes, 16);
         assert!(executor.next_morsel(&mut sampler).unwrap().is_none());
@@ -694,7 +546,6 @@ mod tests {
                 4,
                 6,
                 Default::default(),
-                true,
                 Some(DagMemoryAdmission {
                     budget: budget.clone(),
                     bytes_per_morsel: 32,
@@ -739,7 +590,7 @@ mod tests {
     fn observed_limit_is_per_invocation_and_unknown_values_fail_terminally() {
         for workers in [0, 2] {
             let original = executor(workers, false, 128, None);
-            let limits = crate::memory::GraphMemoryLimits {
+            let limits = crate::runtime::memory::GraphMemoryLimits {
                 max_value_logical_bytes: 128,
                 max_observed_live_backing_bytes: Some(1024),
             };
@@ -750,16 +601,10 @@ mod tests {
                 workers,
                 2,
                 limits,
-                true,
             )
             .unwrap();
             assert_eq!(executor.memory_limits(), limits);
-            assert!(executor.memory_explain().contains("per_invocation"));
-            assert!(
-                executor
-                    .memory_explain()
-                    .contains("managed_executor_budget=disabled")
-            );
+
             let mut sampler = IndexSampler::new(SamplerPlan::Sequential { start: 0, end: 5 }, 0);
             assert!(
                 executor

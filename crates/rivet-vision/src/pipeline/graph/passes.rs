@@ -58,7 +58,6 @@ pub struct OptimizerContext {
     annotations: PropertyAnnotations,
     placement: Option<PlacementPlan>,
     pub diagnostics: Vec<Diagnostic>,
-    pub snapshots: Vec<(String, String)>,
     last_changing_pass: Option<String>,
 }
 
@@ -113,18 +112,13 @@ impl OptimizerContext {
     pub fn set_placement(&mut self, placement: PlacementPlan) {
         self.placement = Some(placement);
     }
+    #[cfg(test)]
     pub fn placement(&self) -> Option<&PlacementPlan> {
         self.placement.as_ref()
     }
     pub fn take_placement(&mut self) -> Option<PlacementPlan> {
         self.placement.take()
     }
-}
-
-/// Plan snapshots are optional; validation always runs after each pass.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct OptimizerOptions {
-    pub record_snapshots: bool,
 }
 
 pub trait OptimizerPass: Send + Sync {
@@ -286,17 +280,15 @@ pub(crate) fn optimize(
     plan: &mut ImageGraph,
     passes: &[Arc<dyn OptimizerPass>],
     inference: &VisionPropertyInference,
-    options: OptimizerOptions,
 ) -> Result<OptimizerContext, OptimizerError> {
     let mut context = OptimizerContext::default();
-    run_passes(plan, passes, inference, options, &mut context)?;
+    run_passes(plan, passes, inference, &mut context)?;
     Ok(context)
 }
 fn run_passes(
     plan: &mut ImageGraph,
     passes: &[Arc<dyn OptimizerPass>],
     inference: &VisionPropertyInference,
-    options: OptimizerOptions,
     context: &mut OptimizerContext,
 ) -> Result<(), OptimizerError> {
     const MAX_SEMANTIC_ITERATIONS: usize = 32;
@@ -310,12 +302,11 @@ fn run_passes(
     for _ in 0..MAX_SEMANTIC_ITERATIONS {
         let mut changed = false;
         for pass in semantic_passes {
-            changed |=
-                run_optimizer_pass(plan, inference, pass.as_ref(), context, options)?.changed;
+            changed |= run_optimizer_pass(plan, inference, pass.as_ref(), context)?.changed;
         }
         if !changed {
             for pass in placement_passes {
-                run_optimizer_pass(plan, inference, pass.as_ref(), context, options)?;
+                run_optimizer_pass(plan, inference, pass.as_ref(), context)?;
             }
             return Ok(());
         }
@@ -421,8 +412,6 @@ fn run_fusion_rules(
     plan: &mut ImageGraph,
     inference: &VisionPropertyInference,
     context: &mut OptimizerContext,
-    snapshots: &mut String,
-    options: OptimizerOptions,
 ) -> Result<PassResult, OptimizerError> {
     let rule = NormalizeLayoutFusion;
     let mut result = PassResult::unchanged();
@@ -459,16 +448,6 @@ fn run_fusion_rules(
                     "candidate belongs to a different rule".into(),
                 );
                 continue;
-            }
-            if options.record_snapshots {
-                snapshots.push_str(&format!(
-                    "  FusionCandidate {} {:?} {}: {} ({})\n",
-                    candidate.rule,
-                    candidate.nodes,
-                    candidate.name,
-                    if candidate.legal { "legal" } else { "illegal" },
-                    candidate.reason
-                ));
             }
             reject(
                 context,
@@ -533,7 +512,6 @@ fn run_optimizer_pass(
     inference: &VisionPropertyInference,
     pass: &dyn OptimizerPass,
     context: &mut OptimizerContext,
-    options: OptimizerOptions,
 ) -> Result<PassResult, OptimizerError> {
     context.synchronize(plan);
     if pass.requires_properties() {
@@ -548,9 +526,8 @@ fn run_optimizer_pass(
         }
     })?;
     context.finish_change(plan, before, &mut result, pass.name());
-    let mut fusion_snapshot = String::new();
     if pass.is_fusion_discovery() {
-        let applied = run_fusion_rules(plan, inference, context, &mut fusion_snapshot, options)?;
+        let applied = run_fusion_rules(plan, inference, context)?;
         result.changed |= applied.changed;
     }
     plan.validate().map_err(|error| OptimizerError::Pass {
@@ -560,20 +537,6 @@ fn run_optimizer_pass(
     context
         .diagnostics
         .extend(result.diagnostics.iter().cloned());
-    if options.record_snapshots {
-        let mut snapshot = plan.explain().map_err(|error| OptimizerError::Pass {
-            pass: pass.name().into(),
-            message: error.to_string(),
-        })?;
-        snapshot.push_str(&fusion_snapshot);
-        for diagnostic in &context.diagnostics {
-            snapshot.push_str(&format!(
-                "  Diagnostic {}: {}\n",
-                diagnostic.code, diagnostic.message
-            ));
-        }
-        context.snapshots.push((pass.name().to_string(), snapshot));
-    }
     Ok(result)
 }
 

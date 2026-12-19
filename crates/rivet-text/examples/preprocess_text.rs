@@ -23,7 +23,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ..Default::default()
     })
     .batch(2, false);
-    println!("{}", pipeline.explain()?);
     for batch in pipeline.compile()? {
         let batch = batch?;
         println!(

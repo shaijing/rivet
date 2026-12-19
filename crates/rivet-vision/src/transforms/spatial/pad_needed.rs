@@ -1,4 +1,4 @@
-use crate::errors::{RivetResult, invalid_argument};
+use crate::errors::{VisionResult, invalid_argument};
 use crate::transforms::{PadConfig, PaddingMode};
 use rivet_core::Generator;
 
@@ -46,7 +46,7 @@ impl PadIfNeededConfig {
         length: usize,
         min: Option<u32>,
         divisor: Option<u32>,
-    ) -> RivetResult<usize> {
+    ) -> VisionResult<usize> {
         let length = length.max(min.unwrap_or(0) as usize);
         let divisor = divisor.unwrap_or(1) as usize;
         length
@@ -61,7 +61,7 @@ impl PadIfNeededConfig {
         height: usize,
         width: usize,
         rng: &mut Generator,
-    ) -> RivetResult<PadConfig> {
+    ) -> VisionResult<PadConfig> {
         let dh = Self::output_axis(height, self.min_height, self.pad_height_divisor)? - height;
         let dw = Self::output_axis(width, self.min_width, self.pad_width_divisor)? - width;
         let (left, top) = match self.position {

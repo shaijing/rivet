@@ -1,4 +1,4 @@
-use crate::errors::{RivetResult, invalid_argument};
+use crate::errors::{VisionResult, invalid_argument};
 use crate::transforms::degradation::weather::write_weather_rgb;
 use rivet_core::{DType, Generator, Tensor};
 
@@ -36,7 +36,7 @@ impl AtmosphericFogConfig {
     }
 }
 
-fn fog_shape(input: &Tensor, name: &str) -> RivetResult<(usize, usize)> {
+fn fog_shape(input: &Tensor, name: &str) -> VisionResult<(usize, usize)> {
     match input.dims() {
         &[h, w, 3] if h > 0 && w > 0 && matches!(input.dtype(), DType::U8 | DType::F32) => {
             Ok((h, w))
@@ -51,7 +51,7 @@ pub(in crate::transforms) fn random_fog(
     input: &Tensor,
     config: &RandomFogConfig,
     rng: &mut Generator,
-) -> RivetResult<Tensor> {
+) -> VisionResult<Tensor> {
     let (height, width) = fog_shape(input, "RandomFog")?;
     let (lo, hi) = config.fog_coef_range;
     let strength = lo + rng.next_f64() * (hi - lo);
@@ -91,7 +91,7 @@ pub(in crate::transforms) fn atmospheric_fog(
     input: &Tensor,
     config: &AtmosphericFogConfig,
     rng: &mut Generator,
-) -> RivetResult<Tensor> {
+) -> VisionResult<Tensor> {
     let (height, width) = fog_shape(input, "AtmosphericFog")?;
     let (lo, hi) = config.density_range;
     let density = lo + rng.next_f64() * (hi - lo);

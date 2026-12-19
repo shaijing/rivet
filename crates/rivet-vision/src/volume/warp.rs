@@ -1,6 +1,6 @@
 use super::{VolumeInterpolation, VolumeSample, resample::IntoVolumeFloat};
-use crate::Generator;
-use crate::errors::{RivetResult, invalid_argument};
+use crate::errors::{VisionResult, invalid_argument};
+use rivet_core::Generator;
 use rivet_core::{DType, Tensor, TensorElement};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,7 +21,7 @@ pub struct Affine3DConfig {
 }
 
 impl VolumeSample {
-    pub fn affine(mut self, config: &Affine3DConfig, rng: &mut Generator) -> RivetResult<Self> {
+    pub fn affine(mut self, config: &Affine3DConfig, rng: &mut Generator) -> VisionResult<Self> {
         self.validate()?;
         validate_fill(&self, &config.fill, config.fill_mask, config.border)?;
         for ranges in [
@@ -137,7 +137,7 @@ pub(super) fn validate_fill(
     fill: &[f32],
     mask_fill: i64,
     border: VolumeBorder,
-) -> RivetResult<()> {
+) -> VisionResult<()> {
     let channels = sample.volume.dims().get(3).copied().unwrap_or(1);
     if (fill.len() != 1 && fill.len() != channels) || fill.iter().any(|v| !v.is_finite()) {
         return Err(invalid_argument(
@@ -162,7 +162,7 @@ pub(super) fn warp(
     fill: &[f32],
     mask_fill: Option<i64>,
     inverse: impl Fn([f64; 3]) -> [f64; 3],
-) -> RivetResult<Tensor> {
+) -> VisionResult<Tensor> {
     warp_with_rows(input, interpolation, border, fill, mask_fill, |y, z| {
         let inverse = &inverse;
         move |x| inverse([x as f64, y as f64, z as f64])
@@ -176,7 +176,7 @@ fn warp_with_rows<Row: Fn(usize) -> [f64; 3]>(
     fill: &[f32],
     mask_fill: Option<i64>,
     inverse_row: impl Fn(usize, usize) -> Row,
-) -> RivetResult<Tensor> {
+) -> VisionResult<Tensor> {
     let input = input.contiguous()?;
     Ok(input.with_host_storage(|storage, layout| {
         let start = layout.start_offset();

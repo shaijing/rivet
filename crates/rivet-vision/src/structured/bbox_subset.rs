@@ -1,5 +1,5 @@
 use super::{BBoxSafeRandomCropConfig, StructuredSample};
-use crate::errors::{RivetResult, invalid_argument};
+use crate::errors::{VisionResult, invalid_argument};
 use rivet_core::Generator;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -10,7 +10,7 @@ pub struct BBoxSubsetSafeRandomCropConfig {
 }
 
 impl BBoxSubsetSafeRandomCropConfig {
-    pub fn validate(&self) -> RivetResult<()> {
+    pub fn validate(&self) -> VisionResult<()> {
         let (lo, hi) = self.subset_fraction_range;
         let (min, max) = self.aspect_ratio_range;
         if !((0.0..=1.0).contains(&self.erosion_rate)
@@ -34,7 +34,7 @@ impl StructuredSample {
         self,
         config: &BBoxSubsetSafeRandomCropConfig,
         rng: &mut Generator,
-    ) -> RivetResult<Self> {
+    ) -> VisionResult<Self> {
         config.validate()?;
         self.safe_crop(
             &BBoxSafeRandomCropConfig {
@@ -53,7 +53,7 @@ pub(super) fn sample_aspect_crop(
     height: usize,
     (min_ratio, max_ratio): (f64, f64),
     rng: &mut Generator,
-) -> RivetResult<[usize; 4]> {
+) -> VisionResult<[usize; 4]> {
     let left = (x0.floor() as usize).min(width - 1);
     let right = (x1.ceil() as usize).max(left + 1).min(width);
     let top = (y0.floor() as usize).min(height - 1);

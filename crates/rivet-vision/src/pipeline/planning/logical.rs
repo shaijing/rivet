@@ -8,7 +8,7 @@ use crate::pipeline::graph::{
 };
 
 use super::inference::VisionPropertyInference;
-use crate::errors::{RivetResult, invalid_pipeline};
+use crate::errors::{VisionResult, invalid_pipeline};
 use crate::pipeline::builder::{ImagePipeline, PipelineStep};
 use crate::pipeline::op::{BatchConfig, ImageOp, IndexOp, SourceOp};
 use crate::runtime::RuntimeConfig;
@@ -171,14 +171,14 @@ impl ImagePipeline {
 
     /// Infer per-node representation, dtype, shape, layout, residency,
     /// granularity, and mutability without executing tensor operations.
-    pub fn infer_properties(&self) -> RivetResult<PropertyAnnotations> {
+    pub fn infer_properties(&self) -> VisionResult<PropertyAnnotations> {
         self.to_graph()
             .infer_properties(&VisionPropertyInference::new(self.runtime.num_workers))
             .map_err(inference_error)
     }
 
     /// Restore an image builder from its logical representation.
-    pub fn from_graph(plan: &ImageGraph) -> RivetResult<Self> {
+    pub fn from_graph(plan: &ImageGraph) -> VisionResult<Self> {
         plan.validate().map_err(plan_error)?;
         let context = plan
             .context()
@@ -282,7 +282,10 @@ impl ImagePipeline {
     }
 }
 
-fn payload<T: crate::pipeline::graph::ImageField>(node: &ImageNode, id: NodeId) -> RivetResult<&T> {
+fn payload<T: crate::pipeline::graph::ImageField>(
+    node: &ImageNode,
+    id: NodeId,
+) -> VisionResult<&T> {
     node.payload_as::<T>().ok_or_else(|| {
         invalid_pipeline(format!(
             "logical node %{} has an incompatible payload",
@@ -308,7 +311,7 @@ pub(crate) fn inference_error(error: InferenceError) -> crate::errors::VisionErr
 /// Supply identities once, before any rewrite. Existing identities survive
 /// edits and arena compaction; new manual graph operators receive deterministic
 /// unused namespaces in the original graph's dependency order.
-pub(crate) fn assign_missing_random_identities(plan: &mut ImageGraph) -> RivetResult<()> {
+pub(crate) fn assign_missing_random_identities(plan: &mut ImageGraph) -> VisionResult<()> {
     let order = plan.topological_order().map_err(plan_error)?;
     let mut used = std::collections::HashSet::new();
     for &id in &order {

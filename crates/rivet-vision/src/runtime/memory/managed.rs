@@ -10,11 +10,13 @@ pub struct ManagedMemoryBudget(Arc<Budget>);
 struct Budget {
     limit: usize,
     held: AtomicUsize,
+    #[cfg(test)]
     peak: AtomicUsize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ManagedMemorySnapshot {
+#[cfg(test)]
+pub(crate) struct ManagedMemorySnapshot {
     pub limit_bytes: usize,
     pub reserved_bytes: usize,
     pub peak_reserved_bytes: usize,
@@ -32,6 +34,7 @@ impl ManagedMemoryBudget {
         Self(Arc::new(Budget {
             limit: limit_bytes,
             held: AtomicUsize::new(0),
+            #[cfg(test)]
             peak: AtomicUsize::new(0),
         }))
     }
@@ -64,6 +67,7 @@ impl ManagedMemoryBudget {
                 Err(actual) => previous = actual,
             }
         }
+        #[cfg(test)]
         self.0.peak.fetch_max(previous + bytes, Ordering::Relaxed);
         Ok(Some(MemoryReservation {
             budget: self.clone(),
@@ -71,7 +75,11 @@ impl ManagedMemoryBudget {
         }))
     }
 
-    pub fn snapshot(&self) -> ManagedMemorySnapshot {
+    pub(crate) fn limit_bytes(&self) -> usize {
+        self.0.limit
+    }
+    #[cfg(test)]
+    pub(crate) fn snapshot(&self) -> ManagedMemorySnapshot {
         let reserved_bytes = self.0.held.load(Ordering::Acquire);
         ManagedMemorySnapshot {
             limit_bytes: self.0.limit,

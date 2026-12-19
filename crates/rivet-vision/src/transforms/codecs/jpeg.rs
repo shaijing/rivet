@@ -1,5 +1,5 @@
 //! libjpeg-v6-compatible baseline JPEG, with RGB 4:2:0 chroma sampling.
-use crate::errors::{RivetResult, invalid_argument};
+use crate::errors::{VisionResult, invalid_argument};
 use crate::sample::image::ImageAxisOrder;
 use crate::transforms::contiguous_values;
 use mozjpeg::{ColorSpace, Compress, Decompress};
@@ -9,7 +9,7 @@ pub(in crate::transforms) fn jpeg(
     input: &Tensor,
     axis: ImageAxisOrder,
     quality: u8,
-) -> RivetResult<Tensor> {
+) -> VisionResult<Tensor> {
     if input.dtype() != DType::U8 || input.rank() != 3 || !(1..=100).contains(&quality) {
         return Err(invalid_argument(
             "JPEG requires rank-3 uint8 pixels and quality 1..100",
@@ -40,7 +40,7 @@ fn jpeg_inner(
     h: usize,
     w: usize,
     c: usize,
-) -> RivetResult<Tensor> {
+) -> VisionResult<Tensor> {
     let mut encoder = Compress::new(if c == 1 {
         ColorSpace::JCS_GRAYSCALE
     } else {

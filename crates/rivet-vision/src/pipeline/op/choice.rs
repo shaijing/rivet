@@ -1,4 +1,4 @@
-use crate::errors::{RivetResult, invalid_argument};
+use crate::errors::{VisionResult, invalid_argument};
 use rivet_core::Generator;
 
 /// Validate relative weights and precompute a normalized cumulative distribution.
@@ -6,7 +6,7 @@ use rivet_core::Generator;
 pub(crate) fn choice_cumulative_weights(
     count: usize,
     weights: Option<&[f64]>,
-) -> RivetResult<Option<Vec<f64>>> {
+) -> VisionResult<Option<Vec<f64>>> {
     if count == 0 {
         return Err(invalid_argument(
             "random_choice requires at least one choice",
@@ -56,7 +56,7 @@ pub(crate) fn choose_branch(
     rng: &mut Generator,
     count: usize,
     cumulative: Option<&[f64]>,
-) -> RivetResult<usize> {
+) -> VisionResult<usize> {
     match cumulative {
         None => Ok(rng.gen_range_usize(0..count)?),
         Some(cumulative) => {

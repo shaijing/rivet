@@ -1,5 +1,5 @@
 use super::StructuredSample;
-use crate::errors::{RivetResult, invalid_argument, invalid_shape};
+use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use rivet_core::{DType, Generator, Tensor};
 
 #[derive(Clone, Debug)]
@@ -17,7 +17,7 @@ pub struct GuidedCoarseDropoutConfig {
 }
 
 impl GuidedCoarseDropoutConfig {
-    pub fn validate(&self) -> RivetResult<()> {
+    pub fn validate(&self) -> VisionResult<()> {
         let (lo, hi) = self.num_holes_range;
         if self.region.dtype() != DType::U8
             || !matches!(self.region.rank(), 2 | 3)
@@ -45,7 +45,7 @@ impl StructuredSample {
         config: &GuidedCoarseDropoutConfig,
         index: usize,
         rng: &mut Generator,
-    ) -> RivetResult<Self> {
+    ) -> VisionResult<Self> {
         config.validate()?;
         let (h, w) = self.size()?;
         let guide = if config.region.rank() == 3 {

@@ -1,4 +1,4 @@
-use crate::errors::{RivetResult, invalid_argument, invalid_shape};
+use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use crate::transforms::{InterpolationMode, PadConfig, ResizeConfig};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -11,7 +11,7 @@ pub struct LetterBoxConfig {
 }
 
 impl LetterBoxConfig {
-    pub fn validate(&self) -> RivetResult<()> {
+    pub fn validate(&self) -> VisionResult<()> {
         if self.width == 0 || self.height == 0 || !self.fill.is_finite() {
             return Err(invalid_argument("invalid LetterBox parameters"));
         }
@@ -22,7 +22,7 @@ impl LetterBoxConfig {
         &self,
         width: usize,
         height: usize,
-    ) -> RivetResult<(ResizeConfig, PadConfig)> {
+    ) -> VisionResult<(ResizeConfig, PadConfig)> {
         let width =
             u32::try_from(width).map_err(|_| invalid_shape("LetterBox input width exceeds u32"))?;
         let height = u32::try_from(height)

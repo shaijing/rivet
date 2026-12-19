@@ -32,16 +32,13 @@ impl CacheConfig {
 }
 
 /// Controls whether a dataset is materialized into generic memory storage.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CachePolicy {
+    #[default]
     None,
-    Memory { chunk_size: usize },
-}
-
-impl Default for CachePolicy {
-    fn default() -> Self {
-        Self::None
-    }
+    Memory {
+        chunk_size: usize,
+    },
 }
 
 impl CachePolicy {

@@ -1,4 +1,4 @@
-use crate::errors::{RivetResult, invalid_argument};
+use crate::errors::{VisionResult, invalid_argument};
 use crate::sample::image::ImageSample;
 use crate::transforms::{from_rgb_image, into_rgb_image};
 use image::imageops::{rotate90, rotate180, rotate270};
@@ -35,7 +35,7 @@ impl RotateConfig {
         Self { angle }
     }
 
-    pub fn apply(&self, sample: ImageSample) -> RivetResult<ImageSample> {
+    pub fn apply(&self, sample: ImageSample) -> VisionResult<ImageSample> {
         let sample = sample.into_decoded()?;
         let (image, label) = into_rgb_image(sample, "rotate")?;
         let rotated = match self.angle {
@@ -80,7 +80,7 @@ pub(crate) fn quarter_turn(
     image: &rivet_core::Tensor,
     axis: crate::sample::image::ImageAxisOrder,
     turns: usize,
-) -> RivetResult<rivet_core::Tensor> {
+) -> VisionResult<rivet_core::Tensor> {
     use crate::sample::image::ImageAxisOrder::{Chw, Hwc};
     let (order, y, x) = match axis {
         Hwc => ([1, 0, 2], 0, 1),
@@ -110,7 +110,7 @@ impl SquareSymmetry {
     pub(crate) fn sample(
         element: Option<Self>,
         rng: &mut rivet_core::Generator,
-    ) -> RivetResult<Self> {
+    ) -> VisionResult<Self> {
         use SquareSymmetry::*;
         let elements = [
             Identity,

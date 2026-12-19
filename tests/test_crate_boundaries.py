@@ -26,8 +26,4 @@ def test_host_and_kernel_dependencies():
     assert not pjrt & packages.keys(), pjrt & packages.keys()
     core = {d["name"] for d in packages["rivet-core"]["dependencies"]}
     assert not core & native_math, core & native_math
-    text = {d["name"] for d in packages["rivet-text"]["dependencies"]}
-    assert "rivet-plan" not in text
-    # Shared stage metadata must not pull a pipeline or executor into consumers.
-    metadata_deps = {d["name"] for d in packages["rivet-plan"]["dependencies"]}
-    assert not metadata_deps & packages.keys()
+    assert not {"rivet-plan", "rivet-exec", "rivet-diagnostics"} & packages.keys()
