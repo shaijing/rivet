@@ -173,3 +173,58 @@ language side effects run once during the callback. Keep callbacks pure.
 A manual `TransformContext.scope("ir", ...)` has no builder. The current
 dialect provides no dynamic shapes, control-flow regions or native code
 generation.
+
+## Image transforms in a compiled function
+
+Pass crop origins and flip masks as tensor arguments to reuse the compiled
+function across batches. Keep the window size, padding, layout and normalization
+statistics fixed. For example, given NHWC byte images of shape [B,32,32,3],
+I32 origins of shape [B,2] with values in 0..8 inclusive, and a U8 mask [B]:
+
+```python
+import rivet as rv
+
+def preprocess(images, origins, mask):
+    x = images.image_crop(origins, (32, 32), padding=4)
+    x = x.image_flip("horizontal", mask=mask)
+    x = x.image_normalize([0.5], [0.5])
+    return x.image_layout("nhwc", "nchw")
+
+compiled = rv.jit(preprocess)
+```
+
+Call `preprocess` inside the same traced function as the model to give XLA
+the opportunity to fuse operations across that boundary. Actual fusion depends
+on the backend. The existing DataLoader worker transforms continue to run on
+the host. The caller supplies random draws for origins and masks.
+
+### Tensor IR coverage
+
+| Operation | Rust Tensor API | Implementation |
+| --- | --- | --- |
+| Dynamic window | `dynamic_slice` | New `rivet.dynamic_slice` lowers to `stablehlo.dynamic_slice` |
+| Per-example window | `batch_dynamic_slice` | New `rivet.batch_dynamic_slice` lowers to `stablehlo.gather` with a batch dimension |
+| Axis and coordinate lookup | `gather`, `gather_nd` | Existing checked indexing operations |
+| Per-example lookup | `batch_gather` | Prefix batch coordinates and reuse `gather_nd` |
+| Select | `where_cond` | Existing lowering to `stablehlo.select` |
+| Reverse | `flip` | Existing lowering to `stablehlo.reverse` |
+| Layout | `permute` | Existing permutation lowers to `stablehlo.transpose` |
+
+Dynamic slices take I32 or I64 starts [K] or [B,K] and K static sizes.
+They clamp starts to the nearest fitting window and keep all trailing axes.
+Batch gather takes indices [B,...,K] into the K axes after the batch axis.
+It returns [B,...] followed by the remaining input dimensions.
+
+Rust exposes the image functions in `rivet_vision::transforms::tensor`.
+Python exposes them as Tensor methods with an `image_` prefix. Use
+`layout="chw"` for channel-first images and batches. The default is HWC.
+
+- `crop` takes [top,left] in the symmetrically zero-padded image. A batch
+  accepts one shared origin or independent [B,2] origins.
+- `flip` reverses the horizontal or vertical axis. The optional U8 mask can
+  be scalar or one value per image.
+- `normalize` preserves layout. U8 uses the direct Host affine coefficients
+  including the 1/255 scale. F32 uses (x - mean) / std.
+- `to_tensor` returns channel-first F32, dividing U8 by 255 and preserving F32
+  values. Use `image_normalize(..., layout="chw")` after `image_to_tensor()`.
+- `layout` moves the channel axis and preserves the leading batch dimension.

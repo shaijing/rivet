@@ -95,10 +95,21 @@ macro_rules! indexed {
 }
 indexed! {
     Take: usize;
-    GatherNd: ();
+
     MaskSelect: ();
     RepeatInterleaveCounts: usize;
 }
+local_rule!(GatherNd(2, ()), |[x, i], [dx, _di], a, z| {
+    let index = i.clone();
+    let shape = x.shape().clone();
+    dx.paired(x, move |d, transpose| {
+        if transpose {
+            Tensor::zeros(&shape, d.dtype(), d.device())?.scatter_nd(&index, d, true)
+        } else {
+            d.gather_nd(&index)
+        }
+    })
+});
 local_rule!(MaskFill<T:TensorElement>(2,T), |[x,m],[dx,_dm],a,z| {
     let mask=m.clone();
     dx.through(x,move |d|mask.where_cond(&d.zeros_like()?,d))
@@ -174,3 +185,30 @@ impl JvpRule<p::AdvancedIndex, (&Tensor, &[AdvancedIndex<'_>]), ()> for Custom {
         z.lift_ad(frame, dz)
     }
 }
+
+// Slice the logical index grid with the same clamping as the forward pass.
+// This gives one scatter for the pullback, including per-example origins.
+macro_rules! window_rule {
+    ($op:ident) => {
+        local_rule!($op(2, &[usize]), |[x, i], [dx, _di], a, z| {
+            let sizes = a.to_vec();
+            let index = i.clone();
+            let shape = x.shape().clone();
+            dx.paired(x, move |d, transpose| {
+                let slice = |t: &Tensor| bind(p::$op, [t, &index], sizes.as_slice());
+                if !transpose {
+                    return slice(d);
+                }
+                let n = shape.checked_elem_count()?;
+                let end = i64::try_from(n).map_err(|_| crate::Error::RangeOverflow)?;
+                let grid = Tensor::arange(0i64, end, d.device())?.reshape(&shape)?;
+                let offsets = slice(&grid)?.flatten_all()?;
+                Tensor::zeros(n, d.dtype(), d.device())?
+                    .index_add(&offsets, &d.flatten_all()?, 0)?
+                    .reshape(&shape)
+            })
+        });
+    };
+}
+window_rule!(DynamicSlice);
+window_rule!(BatchDynamicSlice);

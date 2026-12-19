@@ -12,6 +12,9 @@ Rivet materializes the training split with ``cache("decoded")`` once, then
 runs the random transforms and normalization without a decode operation.
 Use ``--worker-sweep`` to compare both Rivet normalization orders across
 worker counts using the same decoded cache.
+Use --tensor-ir to compare CPU JIT preprocessing with both worker pipelines.
+The timed JIT loop includes raw NHWC batching, random draws, tensor imports
+and synchronization. The first epoch includes compilation for the tail batch.
 
 Example:
 
@@ -335,6 +338,98 @@ def _run_worker_sweep(args: argparse.Namespace, workers_to_test: Sequence[int]) 
             )
 
 
+def _run_tensor_ir(args: argparse.Namespace) -> None:
+    cached, preparation = _load_decoded_cache(
+        args.dataset,
+        args.cache_chunk,
+        args.max_bytes,
+        offline=args.offline,
+        storage=args.storage,
+    )
+    print(
+        f"CPU batch={args.batch} workers={args.workers} epochs={args.epochs} "
+        f"crop={args.crop_size} padding={args.padding} cache={preparation['cache_seconds']:.3f}s"
+    )
+    print(
+        "pipeline                     rows   first s   steady s   steady img/s   IR/worker"
+    )
+    for name, to_tensor_first in [
+        ("Normalize → CHW", False),
+        ("ToTensor → Normalize", True),
+    ]:
+        worker = _bench_cached_rivet(
+            cached,
+            args.batch,
+            args.workers,
+            args.epochs,
+            args.crop_size,
+            args.padding,
+            args.batches,
+            to_tensor_first=to_tensor_first,
+            device="cpu",
+        )
+        ir = _bench_tensor_ir(cached, args, to_tensor_first)
+        assert ir["rows"] == worker["rows"]
+        for kind, result in [("worker", worker), ("JIT", ir)]:
+            rate = result["steady_images_per_second"]
+            ratio = (
+                f"{rate / worker['steady_images_per_second']:.3f}x"
+                if kind == "JIT"
+                else "-"
+            )
+            print(
+                f"{kind:<6} {name:<20} {result['rows']:5.0f} "
+                f"{result['first_epoch_seconds']:9.3f} {result['steady_epoch_seconds']:10.3f} "
+                f"{rate:14.0f} {ratio:>11}"
+            )
+
+
+def _bench_tensor_ir(
+    cached: rivet.Dataset, args: argparse.Namespace, to_tensor_first: bool
+) -> dict[str, float]:
+    import numpy as np
+
+    rng = np.random.default_rng(42)
+    size = (args.crop_size, args.crop_size)
+
+    def preprocess(images, origins, mask):
+        x = images.image_crop(origins, size, padding=args.padding).image_flip(mask=mask)
+        if to_tensor_first:
+            return x.image_to_tensor().image_normalize(
+                CIFAR10_MEAN, CIFAR10_STD, layout="chw"
+            )
+        return x.image_normalize(CIFAR10_MEAN, CIFAR10_STD).image_layout("nhwc", "nchw")
+
+    compiled = rivet.jit(preprocess)
+    epoch_seconds = []
+    epoch_rows = []
+    for _ in range(args.epochs):
+        pipeline = (
+            cached.pipeline()
+            .workers(args.workers)
+            .prefetch_batches(2)
+            .batch(args.batch)
+        )
+        rows = 0
+        start = time.perf_counter()
+        for index, output in enumerate(pipeline.execute(device="cpu")):
+            if args.batches and index >= args.batches:
+                break
+            images = output["images"]
+            n, h, w, _ = images.shape
+            assert h == w and images.dtype == "uint8"
+            high = h + 2 * args.padding - args.crop_size + 1
+            origins = rivet.Tensor.from_numpy(
+                rng.integers(high, size=(n, 2), dtype=np.int32)
+            )
+            mask = rivet.Tensor.from_numpy(rng.integers(2, size=n, dtype=np.uint8))
+            output["images"] = compiled(images, origins, mask)
+            rows += _check_rivet_batch(output, args.crop_size, "cpu")
+        epoch_seconds.append(time.perf_counter() - start)
+        epoch_rows.append(rows)
+    return {**_summarize(epoch_seconds, epoch_rows), "rows": float(epoch_rows[0])}
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=("Compare torchvision CIFAR-10 loading with Rivet decoded cache")
@@ -363,6 +458,11 @@ def _build_parser() -> argparse.ArgumentParser:
         choices=("disk", "memory"),
         default="disk",
         help="Rivet storage for the source dataset (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--tensor-ir",
+        action="store_true",
+        help="compare worker and JIT transforms on CPU",
     )
     parser.add_argument("--batch", type=int, default=128)
     parser.add_argument("--workers", type=int, default=4)
@@ -406,6 +506,13 @@ def main() -> None:
         raise SystemExit("--offline cannot be combined with --download")
     if args.offline and args.storage == "memory":
         raise SystemExit("--offline cannot be combined with --storage memory")
+    if args.tensor_ir:
+        if args.device == "host" or args.worker_sweep is not None or args.epochs < 2:
+            raise SystemExit(
+                "--tensor-ir requires CPU, a single worker count and at least two epochs"
+            )
+        _run_tensor_ir(args)
+        return
     if args.device:
         print(f"Rivet output device: {args.device}")
     if args.worker_sweep is not None:

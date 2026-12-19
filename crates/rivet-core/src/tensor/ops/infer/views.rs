@@ -322,6 +322,33 @@ pub(crate) fn indexing(c: &Context) -> Result<Vec<InferredTensor>> {
     let s = idx.dims();
     c.require(idx.dtype.is_int(), "expected integer indices")?;
     match c.id {
+        DynamicSlice | BatchDynamicSlice => {
+            let sizes = c.dims()?;
+            let offset = usize::from(c.id == BatchDynamicSlice);
+            c.require(
+                matches!(idx.dtype, DType::I32 | DType::I64),
+                "starts must be int32 or int64",
+            )?;
+            c.require(
+                !sizes.is_empty() && sizes.len() + offset <= d.len(),
+                "invalid window rank",
+            )?;
+            c.require(
+                if offset == 1 {
+                    s == [d[0], sizes.len()]
+                } else {
+                    s == [sizes.len()]
+                },
+                "invalid starts shape",
+            )?;
+            for (dim, &size) in d[offset..].iter_mut().zip(sizes) {
+                c.require(
+                    size >= 0 && size as usize <= *dim,
+                    "window exceeds input dimension",
+                )?;
+                *dim = size as usize;
+            }
+        }
         IndexSelect | Embedding | Take => {
             let i = if c.id == Embedding {
                 c.require(d.len() == 2, "expected embedding matrix")?;

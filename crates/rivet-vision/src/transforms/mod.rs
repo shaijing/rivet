@@ -8,6 +8,7 @@ pub mod photometric;
 pub mod policy;
 pub mod representation;
 pub mod spatial;
+pub mod tensor;
 
 pub use degradation::{
     AdditiveDistribution, AdditiveNoiseConfig, AnnotationArtifactsConfig, ArtifactElement,

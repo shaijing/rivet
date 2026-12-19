@@ -2,7 +2,11 @@ use crate::errors::{RivetResult, invalid_argument, invalid_shape};
 use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageSample};
 use rivet_core::{DType, ExactOutput, Tensor};
 
-fn affine_params(mean: &[f32], std: &[f32], channel_count: usize) -> (Vec<f32>, Vec<f32>) {
+pub(in crate::transforms) fn affine_params(
+    mean: &[f32],
+    std: &[f32],
+    channel_count: usize,
+) -> (Vec<f32>, Vec<f32>) {
     let mut scale = Vec::with_capacity(channel_count);
     let mut bias = Vec::with_capacity(channel_count);
     for channel in 0..channel_count {
@@ -189,7 +193,10 @@ impl NormalizeConfig {
         Ok(())
     }
 
-    fn validate_channel_count(&self, channel_count: usize) -> RivetResult<()> {
+    pub(in crate::transforms) fn validate_channel_count(
+        &self,
+        channel_count: usize,
+    ) -> RivetResult<()> {
         if self.mean.len() != 1 && self.mean.len() != channel_count {
             return Err(invalid_argument(format!(
                 "normalize mean/std length must be 1 or channel count {channel_count}, got {}",

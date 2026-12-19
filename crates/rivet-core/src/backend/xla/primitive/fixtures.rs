@@ -38,6 +38,8 @@ pub(super) fn verify(id: OpId, device: Device) -> Result<bool> {
             },
         ),
         IndexSelect | Take | RepeatInterleaveCounts => (vec![x()?, i()?], P::Dim(0)),
+        DynamicSlice => (vec![x()?, i()?], P::Dims(vec![1, 2])),
+        BatchDynamicSlice => (vec![x()?, nd()?], P::Dims(vec![1])),
         Gather => (vec![x()?, grid()?], P::Dim(0)),
         Scatter | ScatterAdd => (vec![x()?, grid()?, x()?], P::Dim(0)),
         IndexAdd | SelectAssign => (vec![x()?, i()?, x()?], P::Dim(0)),

@@ -78,6 +78,39 @@ impl LoweringCall<'_, '_> {
         let d = self.specs[s.inputs[0]].dtype;
         let x = self.args[0];
         let b = &mut *self.b;
+        if matches!(id, DynamicSlice | BatchDynamicSlice) {
+            let ty = self.types[s.results.start];
+            if out.contains(&0) {
+                return Ok(b.splat(ty, 0));
+            }
+            let starts = self.args[1];
+            let index_dtype = self.specs[s.inputs[1]].dtype;
+            if id == BatchDynamicSlice {
+                let k = shape(1)[1];
+                let dims = GatherDimensionNumbersAttr {
+                    offset_dims: (1..out.len() as i64).collect(),
+                    collapsed_slice_dims: vec![],
+                    operand_batching_dims: vec![0],
+                    start_indices_batching_dims: vec![0],
+                    start_index_map: (1..=k).collect(),
+                    index_vector_dim: 1,
+                };
+                let mut window = out.clone();
+                window[0] = 1;
+                return Ok(emit!(b, GatherOp, x, starts, ty, dims, window));
+            }
+            let scalar = tensor(b.ctx, &[], element(index_dtype));
+            let mut offsets = Vec::with_capacity(a.len());
+            for axis in 0..a.len() as i64 {
+                offsets.push(if axis < shape(1)[0] {
+                    let v = b.axis_slice(starts, index_dtype, 0, axis, 1);
+                    emit!(b, ReshapeOp, v, scalar)
+                } else {
+                    b.splat(scalar, 0)
+                });
+            }
+            return Ok(emit!(b, DynamicSliceOp, x, offsets, ty, out.clone()));
+        }
         // No coordinate is read when another axis makes the result empty.
         if out.contains(&0) && matches!(id, IndexSelect | Take | Embedding | Gather | GatherNd) {
             return Ok(b.splat(self.types[s.results.start], 0));

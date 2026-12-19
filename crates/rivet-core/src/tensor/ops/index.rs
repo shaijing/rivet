@@ -4,6 +4,8 @@ use crate::tensor::ops::Eager;
 use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Index;
+    387: DynamicSlice => Tensor::dynamic_slice, Kernel, Fixed(2) -> Tensor [dims] => indexing jvp(Custom) jet(Linear) ir(Dims "rivet.dynamic_slice") lowering(StableHlo shared(all) => index_order);
+    388: BatchDynamicSlice => Tensor::batch_dynamic_slice, Kernel, Fixed(2) -> Tensor [dims] => indexing jvp(Custom) jet(Linear) ir(Dims "rivet.batch_dynamic_slice") lowering(StableHlo shared(all) => index_order);
     27: IndexSelect => Tensor::index_select, Kernel, Fixed(2) -> Tensor [dim] => indexing, auto jvp(Custom) jet(Linear) ir(Axis "rivet.index_select") lowering(Decomposition shared(all) => index_order);
     33: Gather => Tensor::gather, Kernel, Fixed(2) -> Tensor [dim] => indexing, auto jvp(Custom) jet(Linear) ir(Axis "rivet.gather") lowering(Decomposition shared(all) => index_order);
     34: Scatter => Tensor::scatter, Kernel, Fixed(3) -> Tensor [dim] => indexing, auto jvp(Custom) jet(Linear) ir(Axis "rivet.scatter") lowering(Decomposition shared(all) => index_order);
@@ -84,5 +86,57 @@ impl Eager<[&Tensor; 1], &[usize]> for primitives::Flip {
             let data = x.storage()?.as_slice::<T>()?;
             Tensor::from_exact_iter(inc.zip(dec).map(|(a, b)| data[a - b]), x.dims(), x.device())
         })
+    }
+}
+
+impl Eager<[&Tensor; 2], &[usize]> for primitives::DynamicSlice {
+    type Output = Tensor;
+}
+impl Eager<[&Tensor; 2], &[usize]> for primitives::BatchDynamicSlice {
+    type Output = Tensor;
+}
+
+impl Tensor {
+    /// Slice the first K axes using an I32/I64 vector of K starts.
+    /// Starts clamp to the nearest fitting window. Trailing axes are preserved.
+    pub fn dynamic_slice(&self, starts: &Tensor, sizes: &[usize]) -> Result<Self> {
+        bind(primitives::DynamicSlice, [self, starts], sizes)
+    }
+
+    /// Slice K axes after the batch axis with independent [B,K] starts.
+    pub fn batch_dynamic_slice(&self, starts: &Tensor, sizes: &[usize]) -> Result<Self> {
+        bind(primitives::BatchDynamicSlice, [self, starts], sizes)
+    }
+
+    /// Gather coordinates of shape [B,...,K] within each batch element.
+    pub fn batch_gather(&self, indices: &Tensor) -> Result<Self> {
+        use crate::{DType, Error};
+        let dims = indices.dims();
+        if dims.len() < 2
+            || self.rank() < 2
+            || dims[0] != self.dims()[0]
+            || !(1..self.rank()).contains(&dims[dims.len() - 1])
+            || !matches!(indices.dtype(), DType::I32 | DType::I64)
+        {
+            return Err(Error::InvalidArgument {
+                op: "batch_gather",
+                reason: "expected I32/I64 [B,...,K] indices with 1 <= K < input rank",
+            });
+        }
+        let mut shape = vec![1; dims.len()];
+        shape[0] = dims[0];
+        let mut target = dims.to_vec();
+        target[dims.len() - 1] = 1;
+        let batch = Tensor::arange(
+            0i64,
+            i64::try_from(dims[0]).map_err(|_| Error::RangeOverflow)?,
+            self.device(),
+        )?
+        .reshape(shape)?
+        .broadcast_as(target)?;
+        self.gather_nd(&Tensor::cat(
+            &[&batch, &indices.to_dtype(DType::I64)?],
+            dims.len() - 1,
+        )?)
     }
 }
