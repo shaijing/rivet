@@ -691,9 +691,10 @@ Use `tensor.spec().clone()` if an owned specification is needed.
 For a backed value, `Tensor::layout()?` returns a copyable `LayoutRef` that borrows that same shape
 and the tensor's `StridedLayout` (element strides and start offset).
 The tensor node stores its identity and `TensorSpec` separately from
-`TensorRepr`. The `Concrete` variant pairs shared storage
-(`Arc<Storage>`) with a physical layout. An `ExclusiveTensor` always
-owns its storage directly through `ConcreteTensor<Storage>`.
+`TensorRepr`. The `Concrete` variant pairs a `Storage` handle with a physical layout.
+Cloning storage shares the allocation. Use `Storage::copy(layout)` for
+an independent copy. A `WeakStorage` from `tensor.weak_storage()` can
+observe allocation identity and upgrade to a handle while it is live.
 View transformations return an owned `Layout`. Call `layout.as_ref()` to
 pass it to a kernel or `tensor.layout()?.to_owned()` to retain a layout
 independently of the tensor.
@@ -731,17 +732,19 @@ assert result.numpy().tolist() == [[1., 4.]]
 Host tensors. Set `device="cpu"` or `device="cuda:0"` to transfer whole batches.
 Omit the device to preserve the existing NumPy or bytes interface.
 
-Host tensors store a `rivet_host::HostBuffer` directly in `Storage::Host`.
-Views, full-buffer exports and dense CPU imports share the same
-`Arc<Storage>`. To construct the variant directly in Rust, pass an owned
-buffer to `Storage::Host(buffer)`. The tensor supplies the shared handle.
+Host views, full-buffer exports and dense CPU imports share one
+`Arc<rivet_host::HostBuffer>`. Use `Storage::from_host(buffer)` with an
+owned buffer or `Storage::Host(shared)` with an existing `Arc`.
 
 When stacking or concatenating along axis zero on Host, each contiguous
 input is copied directly to the final allocation. Strided inputs are packed
 in logical order. Other axes interleave input blocks in output order.
 
-`Storage::Pjrt` holds the device buffer. CPU reads pin dense
-PJRT memory for the lifetime of the handle. Exclusive writes can reuse an
+`Storage::Pjrt` shares the underlying PJRT buffer handle directly with
+execution inputs. Views and exported handles share metadata, the readiness
+fence and one CPU pin. The last handle releases the pin before recycling
+or donation. A live weak observer blocks donation because it can acquire
+another reader. Exclusive writes can reuse an
 unshared imported allocation. Other PJRT outputs and live snapshots require
 a separate writable allocation. Rust callers use `exclusive.into_tensor()?`
 to restore the original device.

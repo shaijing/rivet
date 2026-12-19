@@ -79,7 +79,7 @@ impl XlaExecutable {
             if !b.can_donate() {
                 return Err(Error::Donation(
                     i,
-                    "shared buffer or read-only external memory",
+                    "shared buffer, weak observer or read-only external memory",
                 ));
             }
             aliases[i] = Some(

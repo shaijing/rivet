@@ -19,7 +19,7 @@ crate::tensor::ops::define_ops! { Construction;
 pub use rivet_kernels::factory::RangeElement;
 impl Tensor {
     fn from_validated_parts(
-        storage: Arc<Storage>,
+        storage: Storage,
         layout: Layout,
         dtype: DType,
         device: Device,
@@ -41,7 +41,7 @@ impl Tensor {
     }
 
     pub(in crate::tensor) fn from_parts_checked(
-        storage: Arc<Storage>,
+        storage: Storage,
         layout: Layout,
         dtype: DType,
         device: Device,
@@ -71,7 +71,7 @@ impl Tensor {
             .checked_mul(self.dtype().size_in_bytes())
             .ok_or(Error::StorageOutOfBounds)?;
         Ok(Self::from_validated_parts(
-            Arc::clone(self.storage_arc()?),
+            self.storage()?.clone(),
             layout,
             self.dtype(),
             self.device().clone(),
@@ -99,7 +99,7 @@ impl Tensor {
         let dtype = storage.dtype();
         let device = storage.device();
         Ok(Self::from_validated_parts(
-            Arc::new(storage),
+            storage,
             Layout::contiguous(shape),
             dtype,
             device,
@@ -123,7 +123,7 @@ impl Tensor {
         }
         let dtype = storage.dtype();
         Ok(Self::from_validated_parts(
-            Arc::new(storage),
+            storage,
             Layout::contiguous(shape),
             dtype,
             device.clone(),
@@ -138,7 +138,7 @@ impl Tensor {
         build: impl FnOnce(&Device, &Shape) -> Result<Storage>,
     ) -> Result<Self> {
         if !device.is_host() {
-            let host = Arc::new(build(&Device::Host, &shape)?);
+            let host = build(&Device::Host, &shape)?;
             let actual = host.len();
             if actual != count {
                 return Err(Error::ShapeMismatch {
@@ -149,7 +149,7 @@ impl Tensor {
             let layout = Layout::contiguous(shape);
             let storage = host.to_device(layout.as_ref(), device)?;
             return Ok(Self::from_validated_parts(
-                Arc::new(storage),
+                storage,
                 layout,
                 host.dtype(),
                 device.clone(),

@@ -578,7 +578,7 @@ mod tests {
     fn push_releases_a_shared_intermediate_only_after_its_last_use() -> Result<()> {
         let x = Tensor::full(2f64, (), &crate::Device::Cpu)?;
         let spec = x.spec().clone();
-        let storage = Arc::new(Mutex::new(std::sync::Weak::new()));
+        let storage = Arc::new(Mutex::new(crate::WeakStorage::default()));
         let track = storage.clone();
         let producer = Kernel {
             input: spec.clone(),

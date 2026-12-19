@@ -2,20 +2,65 @@ mod transfer;
 use crate::backend::xla::{cpu_client, pjrt_dtype, tensor_dtype};
 use crate::{DType, Device, Error, LayoutRef, Result, TensorElement};
 use rivet_host::{BufferView, HostBuffer};
-use rivet_pjrt::{BufferSpec, PjrtBuffer};
+use rivet_pjrt::{BufferSpec, PjrtBuffer, PjrtView, WeakPjrtView};
 use std::sync::{Arc, Weak};
 
 /// A concrete allocation has exactly one owner model, independent of tensor views.
+#[derive(Clone)]
 pub enum Storage {
-    Host(HostBuffer),
+    Host(Arc<HostBuffer>),
     Pjrt(DeviceAllocation),
 }
 
 /// The source, when present, is the Host storage backing this exact CPU
 /// view. Only the PJRT release callback needs to keep it alive.
+#[derive(Clone)]
 pub struct DeviceAllocation {
-    buffer: PjrtBuffer,
-    source: Weak<Storage>,
+    view: PjrtView,
+    source: Weak<HostBuffer>,
+}
+
+/// Non-owning reference to a concrete storage allocation.
+#[derive(Clone, Default)]
+pub struct WeakStorage(WeakAllocation);
+
+#[derive(Clone, Default)]
+enum WeakAllocation {
+    #[default]
+    Empty,
+    Host(Weak<HostBuffer>),
+    Pjrt(WeakPjrtView, Weak<HostBuffer>),
+}
+
+impl WeakStorage {
+    pub fn upgrade(&self) -> Option<Storage> {
+        match &self.0 {
+            WeakAllocation::Empty => None,
+            WeakAllocation::Host(data) => Some(Storage::Host(data.upgrade()?)),
+            WeakAllocation::Pjrt(view, source) => Some(Storage::Pjrt(DeviceAllocation {
+                view: view.upgrade()?,
+                source: source.clone(),
+            })),
+        }
+    }
+    pub fn strong_count(&self) -> usize {
+        match &self.0 {
+            WeakAllocation::Empty => 0,
+            WeakAllocation::Host(data) => data.strong_count(),
+            WeakAllocation::Pjrt(view, _) => view.strong_count(),
+        }
+    }
+    /// Opaque allocation identity. Never dereference this address.
+    pub fn as_ptr(&self) -> *const () {
+        match &self.0 {
+            WeakAllocation::Empty => std::ptr::null(),
+            WeakAllocation::Host(data) => data.as_ptr().cast(),
+            WeakAllocation::Pjrt(view, _) => view.as_ptr(),
+        }
+    }
+    pub fn ptr_eq(&self, other: &Self) -> bool {
+        self.as_ptr() == other.as_ptr()
+    }
 }
 
 impl std::fmt::Debug for Storage {
@@ -29,17 +74,17 @@ impl std::fmt::Debug for Storage {
 }
 impl Storage {
     pub fn from_host(host: HostBuffer) -> Self {
-        Self::Host(host)
+        Self::Host(Arc::new(host))
     }
     pub(crate) fn from_device_buffer(buffer: PjrtBuffer) -> Result<Self> {
         buffer.spec().byte_len().map_err(Error::Pjrt)?;
         Ok(Self::Pjrt(DeviceAllocation {
-            buffer,
+            view: PjrtView::new(buffer),
             source: Weak::new(),
         }))
     }
 
-    pub(crate) fn import_cpu(data: Arc<Self>, dims: &[usize]) -> Result<Self> {
+    pub(crate) fn import_cpu(data: Arc<HostBuffer>, dims: &[usize]) -> Result<Self> {
         // PJRT uses signed dimensions. An empty logical view can have
         // inactive dimensions outside that range, so retain its shape in Layout.
         let physical = if data.is_empty()
@@ -58,69 +103,89 @@ impl Storage {
             dims: physical,
             dtype: pjrt_dtype(data.dtype()),
         };
-        if !matches!(&*data, Self::Host(_)) {
-            return Err(Error::UnsupportedBackendOperation {
-                op: "CPU import requires Host storage",
-            });
-        }
         let source = Arc::downgrade(&data);
         let buffer = cpu_client()
             .map_err(Error::Pjrt)?
-            .import_external_buffer(
-                data,
-                |storage| {
-                    let Self::Host(host) = storage else {
-                        unreachable!()
-                    };
-                    host.view().bytes()
-                },
-                spec,
-            )
+            .import_external_buffer(data, |host| host.view().bytes(), spec)
             .map_err(Error::Pjrt)?;
-        Ok(Self::Pjrt(DeviceAllocation { buffer, source }))
+        Ok(Self::Pjrt(DeviceAllocation {
+            view: PjrtView::new(buffer),
+            source,
+        }))
+    }
+
+    pub(crate) fn downgrade(&self) -> WeakStorage {
+        WeakStorage(match self {
+            Self::Host(data) => WeakAllocation::Host(Arc::downgrade(data)),
+            Self::Pjrt(device) => {
+                WeakAllocation::Pjrt(device.view.downgrade(), device.source.clone())
+            }
+        })
     }
 
     pub(crate) fn resident(&self) -> Option<&PjrtBuffer> {
         match self {
             Self::Host(_) => None,
-            Self::Pjrt(device) => Some(&device.buffer),
+            Self::Pjrt(device) => Some(device.view.buffer()),
         }
     }
     pub fn device(&self) -> Device {
         match self {
             Self::Host(_) => Device::Host,
-            Self::Pjrt(device) => device.buffer.device().into(),
+            Self::Pjrt(device) => device.view.buffer().device().into(),
         }
     }
     pub fn dtype(&self) -> DType {
         match self {
             Self::Host(b) => b.dtype(),
-            Self::Pjrt(device) => tensor_dtype(device.buffer.spec().dtype),
+            Self::Pjrt(device) => tensor_dtype(device.view.buffer().spec().dtype),
         }
     }
     pub fn len(&self) -> usize {
         match self {
             Self::Host(b) => b.len(),
             Self::Pjrt(device) => {
-                device.buffer.spec().byte_len().expect("verified PJRT spec")
+                device
+                    .view
+                    .buffer()
+                    .spec()
+                    .byte_len()
+                    .expect("verified PJRT spec")
                     / self.dtype().size_in_bytes()
             }
         }
     }
-    pub(crate) fn has_aliases(&self) -> bool {
-        matches!(self, Self::Pjrt(device) if !device.buffer.is_unique() || device.source.strong_count() > 1)
+    pub(crate) fn is_unique(&self) -> bool {
+        match self {
+            Self::Host(data) => Arc::strong_count(data) == 1,
+            Self::Pjrt(device) => {
+                device.view.buffer().is_unique() && device.source.strong_count() <= 1
+            }
+        }
     }
-    pub(crate) fn allocation(self: &Arc<Self>) -> Option<Arc<Self>> {
-        match self.as_ref() {
-            Self::Host(_) => Some(Arc::clone(self)),
+    pub(crate) fn allocation(&self) -> Option<Arc<HostBuffer>> {
+        match self {
+            Self::Host(data) => Some(Arc::clone(data)),
             Self::Pjrt(device) => device.source.upgrade(),
+        }
+    }
+    pub(crate) fn same_allocation(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Host(a), Self::Host(b)) => Arc::ptr_eq(a, b),
+            (Self::Pjrt(a), Self::Pjrt(b)) => {
+                a.view.buffer().same_allocation(b.view.buffer())
+                    || (a.source.strong_count() != 0 && a.source.ptr_eq(&b.source))
+            }
+            (Self::Host(data), Self::Pjrt(device)) | (Self::Pjrt(device), Self::Host(data)) => {
+                Arc::as_ptr(data) == device.source.as_ptr()
+            }
         }
     }
     pub(crate) fn view(&self) -> Result<BufferView<'_>> {
         match self {
             Self::Host(b) => Ok(b.view()),
             Self::Pjrt(device) if self.device().is_cpu() => Ok(BufferView::from_bytes(
-                device.buffer.cpu_bytes().map_err(Error::Pjrt)?,
+                device.view.buffer().cpu_bytes().map_err(Error::Pjrt)?,
                 self.dtype(),
             )?),
             _ => Err(Error::UnsupportedBackendOperation { op: "CPU slice" }),
@@ -163,30 +228,40 @@ impl Storage {
                 op: "mutable PJRT storage",
             });
         };
-        Ok(data.as_mut_slice()?)
+        Ok(Arc::get_mut(data)
+            .expect("exclusive Host storage")
+            .as_mut_slice()?)
     }
 
-    // TensorRepr already unwrapped the sole Arc<Storage>. For a CPU import,
-    // release PJRT before testing whether the original allocation is unique.
     pub(crate) fn writable(self) -> std::result::Result<Self, Self> {
-        let Self::Pjrt(device) = &self else {
-            return Ok(self);
-        };
-        if let Some(owner) = device.source.upgrade() {
-            drop(self);
-            return Ok(Arc::try_unwrap(owner).unwrap_or_else(|shared| {
-                let Self::Host(data) = shared.as_ref() else {
-                    unreachable!()
-                };
-                Self::Host(data.clone())
-            }));
-        }
-        match self
-            .view()
-            .and_then(|v| Ok(HostBuffer::from_bytes(v.bytes(), v.dtype())?))
-        {
-            Ok(data) => Ok(Self::Host(data)),
-            Err(_) => Err(self),
+        match self {
+            Self::Host(mut data) => {
+                if Arc::get_mut(&mut data).is_some() {
+                    return Ok(Self::Host(data));
+                }
+                // Revoke outstanding weak references atomically, without
+                // moving the aligned payload. A live second owner vetoes it.
+                Arc::try_unwrap(data)
+                    .map(Self::from_host)
+                    .map_err(Self::Host)
+            }
+            Self::Pjrt(ref device) if !device.view.is_only_view() => Err(self),
+            Self::Pjrt(ref device) => {
+                if let Some(mut owner) = device.source.upgrade() {
+                    drop(self);
+                    // Release PJRT first. Only pending reads, exports or
+                    // independent Host owners now require a private copy.
+                    Arc::make_mut(&mut owner);
+                    return Ok(Self::Host(owner));
+                }
+                match self
+                    .view()
+                    .and_then(|v| Ok(HostBuffer::from_bytes(v.bytes(), v.dtype())?))
+                {
+                    Ok(data) => Ok(Self::from_host(data)),
+                    Err(_) => Err(self),
+                }
+            }
         }
     }
     pub fn can_transfer_exclusively(&self) -> bool {
@@ -198,7 +273,9 @@ impl Storage {
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
-    pub fn try_clone(&self, layout: LayoutRef<'_>) -> Result<Self> {
+    /// Copy the backing allocation while preserving the view layout.
+    /// Use `clone()` to share the allocation.
+    pub fn copy(&self, layout: LayoutRef<'_>) -> Result<Self> {
         if let Self::Host(host) = self {
             Ok(Self::from_host(host.try_clone(layout)?))
         } else {

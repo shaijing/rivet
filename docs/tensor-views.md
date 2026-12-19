@@ -106,7 +106,8 @@ must also treat the data as immutable.
 Multiple Python references to the same Python object still refer to a
 single Rust handle. Rust's `try_into_exclusive()` checks both ownership
 levels during the transfer, returning the original tensor on failure.
-A live slice or export prevents exclusive transfer. For empty selections
+A live slice prevents exclusive transfer. An exported PJRT snapshot
+keeps its original bytes while the writer receives a private allocation. For empty selections
 use `same_storage` to check allocation identity, since there are no
 overlapping elements for NumPy to detect.
 

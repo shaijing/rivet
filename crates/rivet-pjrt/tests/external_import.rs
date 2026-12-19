@@ -70,8 +70,49 @@ fn read_only_even_with_one_handle() -> Result<()> {
         exe.run_buffers_donating(vec![make()?], &[0]),
         Err(Error::Donation(0))
     ));
+    let owned = client.put_bytes(&[7; 16], spec())?;
+    let view = rivet_pjrt::PjrtView::new(owned.clone());
+    let weak = view.downgrade();
+    drop(view);
+    assert!(owned.is_unique());
+    assert!(matches!(
+        exe.run_buffers_donating(vec![owned], &[0]),
+        Err(Error::Donation(0))
+    ));
+    assert!(weak.upgrade().is_none());
     let outputs = exe.run_buffers_donating(vec![make()?], &[])?;
     assert_eq!(outputs[0].cpu_bytes()?, [14; 16]);
     assert!(client.put_bytes(&[7; 16], spec())?.can_donate());
+    Ok(())
+}
+
+#[test]
+fn concurrent_clones_share_pin_and_weak_observers_guard_donation() -> Result<()> {
+    let client = PjrtClient::cpu()?;
+    let buffer = client.put_bytes(&[9; 16], spec())?;
+    let view = rivet_pjrt::PjrtView::new(buffer.clone());
+    assert!(std::ptr::eq(view.buffer().spec(), buffer.spec()));
+    let weak = view.downgrade();
+    let threads: Vec<_> = (0..8)
+        .map(|_| {
+            let clone = view.clone();
+            std::thread::spawn(move || {
+                let data = clone.buffer().cpu_bytes().unwrap();
+                assert_eq!(data, &[9; 16]);
+                data.as_ptr().addr()
+            })
+        })
+        .collect();
+    drop(view);
+    for thread in threads {
+        assert_eq!(thread.join().unwrap(), buffer.cpu_bytes()?.as_ptr().addr());
+    }
+    assert!(buffer.is_unique());
+    assert!(!buffer.can_donate());
+    let reader = weak.upgrade().unwrap();
+    drop(weak);
+    assert!(!buffer.can_donate());
+    drop(reader);
+    assert!(buffer.can_donate());
     Ok(())
 }

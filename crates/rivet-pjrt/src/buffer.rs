@@ -1,6 +1,9 @@
 use crate::{Error, PjrtClient, PjrtDevice, Result};
 use ryft_pjrt::{Buffer, BufferType, ExecutionFence, Layout, TiledLayout};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{
+    Arc, Mutex, OnceLock, Weak,
+    atomic::{AtomicUsize, Ordering},
+};
 
 // PJRT requires external reference count changes on the same buffer to be
 // serialized. This lock is taken only on first access and release.
@@ -61,7 +64,6 @@ impl BufferSpec {
 
 // Keep static output metadata alive independently of the executable.
 // Uploads already own their spec and need no additional allocation.
-#[derive(Clone)]
 pub(super) enum Metadata {
     Owned(BufferSpec),
     ExternalReadOnly(BufferSpec),
@@ -77,57 +79,122 @@ impl Metadata {
     }
 }
 
-/// Clones share the same immutable PJRT allocation.
-pub struct PjrtBuffer {
+// Keep the spec, readiness and one CPU pin shared across views and exports.
+// Allocation ownership stays directly on the Arc passed to ExecutionInput.
+struct BufferState {
     pinned: OnceLock<usize>,
-    inner: Option<Arc<Buffer<'static>>>,
-    pub(super) recyclable: bool,
+    views: AtomicUsize,
     fence: ExecutionFence,
     target: PjrtClient,
     metadata: Metadata,
 }
 
-impl Clone for PjrtBuffer {
-    fn clone(&self) -> Self {
-        Self {
-            inner: self.inner.clone(),
-            pinned: OnceLock::new(),
-            recyclable: self.recyclable,
-            fence: self.fence.clone(),
-            target: self.target.clone(),
-            metadata: self.metadata.clone(),
+#[derive(Clone)]
+pub struct PjrtBuffer {
+    inner: Option<Arc<Buffer<'static>>>,
+    state: Option<Arc<BufferState>>,
+    pub(super) recyclable: bool,
+}
+
+/// A storage view participates in exclusive-access checks. Independent
+/// exported handles remain immutable snapshots and do not count as views.
+pub struct PjrtView(PjrtBuffer);
+
+impl PjrtView {
+    pub fn new(buffer: PjrtBuffer) -> Self {
+        buffer.state().views.fetch_add(1, Ordering::Relaxed);
+        Self(buffer)
+    }
+
+    pub fn buffer(&self) -> &PjrtBuffer {
+        &self.0
+    }
+
+    pub fn is_only_view(&self) -> bool {
+        self.0.state().views.load(Ordering::Acquire) == 1
+    }
+
+    pub fn downgrade(&self) -> WeakPjrtView {
+        WeakPjrtView {
+            inner: Arc::downgrade(self.0.inner()),
+            state: Arc::downgrade(self.0.state()),
+            recyclable: self.0.recyclable,
         }
+    }
+}
+
+impl Clone for PjrtView {
+    fn clone(&self) -> Self {
+        Self::new(self.0.clone())
+    }
+}
+
+impl Drop for PjrtView {
+    fn drop(&mut self) {
+        self.0.state().views.fetch_sub(1, Ordering::Release);
+    }
+}
+
+#[derive(Clone)]
+pub struct WeakPjrtView {
+    inner: Weak<Buffer<'static>>,
+    state: Weak<BufferState>,
+    recyclable: bool,
+}
+
+impl WeakPjrtView {
+    pub fn as_ptr(&self) -> *const () {
+        self.inner.as_ptr().cast()
+    }
+    pub fn strong_count(&self) -> usize {
+        self.state.strong_count()
+    }
+    pub fn upgrade(&self) -> Option<PjrtView> {
+        // Acquire the allocation first so the last state always has a live
+        // buffer to unpin, even when upgrade races with destruction.
+        let inner = self.inner.upgrade()?;
+        let state = self.state.upgrade()?;
+        Some(PjrtView::new(PjrtBuffer {
+            inner: Some(inner),
+            state: Some(state),
+            recyclable: self.recyclable,
+        }))
     }
 }
 
 impl Drop for PjrtBuffer {
     fn drop(&mut self) {
-        self.unpin();
-        if self.recyclable
+        if let Some(state) = self.release_state()
+            && self.recyclable
             && let Some(buffer) = self.inner.take().and_then(Arc::into_inner)
-            && matches!(self.is_ready(), Ok(true))
+            && matches!(state.fence.is_ready(), Ok(true))
         {
-            crate::pool::recycle(self.spec(), buffer);
+            crate::pool::recycle(state.metadata.spec(), buffer);
         }
     }
 }
 
 impl PjrtBuffer {
+    fn state(&self) -> &Arc<BufferState> {
+        self.state.as_ref().expect("live PJRT state")
+    }
+
     pub(super) fn inner(&self) -> &Arc<Buffer<'static>> {
         self.inner.as_ref().expect("live PJRT handle")
     }
     pub(super) fn into_inner(mut self) -> Arc<Buffer<'static>> {
-        self.unpin();
+        self.release_state();
         self.inner.take().expect("live PJRT handle")
     }
 
-    fn unpin(&mut self) {
-        if self.pinned.take().is_some() {
+    fn release_state(&mut self) -> Option<BufferState> {
+        let state = Arc::into_inner(self.state.take()?)?;
+        if state.pinned.get().is_some() {
             let _lock = EXTERNAL_REFS.lock().unwrap_or_else(|e| e.into_inner());
-            // SAFETY: each handle acquires one external reference before
-            // publishing its address and releases it before dropping/donating.
+            // SAFETY: the final state owns the single pin acquired in cpu_bytes.
             let _ = unsafe { self.inner().decrease_external_reference_count() };
         }
+        Some(state)
     }
 
     /// Read dense CPU memory while this handle keeps an external reference.
@@ -140,7 +207,7 @@ impl PjrtBuffer {
         if len == 0 {
             return Ok(&[]);
         }
-        if self.pinned.get().is_none() {
+        if self.state().pinned.get().is_none() {
             self.block_until_ready()?;
             let buf = self.inner();
             // The layouts extension only exposes a serialized layout. We
@@ -154,14 +221,14 @@ impl PjrtBuffer {
                 return Err(Error::Output("expected a dense row-major CPU buffer"));
             }
             let _lock = EXTERNAL_REFS.lock().unwrap_or_else(|e| e.into_inner());
-            if self.pinned.get().is_none() {
+            if self.state().pinned.get().is_none() {
                 // SAFETY: serialized pin and unpin. Ownership of this handle
                 // excludes donation for the lifetime of any borrowed slice.
                 unsafe {
                     buf.increase_external_reference_count()?;
                     match buf.as_ptr() {
                         Ok(p) if !p.is_null() => {
-                            let _ = self.pinned.set(p.expose_provenance());
+                            let _ = self.state().pinned.set(p.expose_provenance());
                         }
                         result => {
                             buf.decrease_external_reference_count()?;
@@ -172,17 +239,19 @@ impl PjrtBuffer {
                 }
             }
         }
-        let ptr = std::ptr::with_exposed_provenance(*self.pinned.get().expect("pinned CPU buffer"));
+        let ptr = std::ptr::with_exposed_provenance(
+            *self.state().pinned.get().expect("pinned CPU buffer"),
+        );
         // SAFETY: CPU PJRT completed the dense allocation, and the pin
         // stays live until exclusive access to this handle is recovered.
         Ok(unsafe { std::slice::from_raw_parts(ptr, len) })
     }
 
     pub fn spec(&self) -> &BufferSpec {
-        self.metadata.spec()
+        self.state().metadata.spec()
     }
     pub fn device(&self) -> PjrtDevice {
-        self.target.device()
+        self.state().target.device()
     }
     pub fn is_unique(&self) -> bool {
         Arc::strong_count(self.inner()) == 1
@@ -190,21 +259,34 @@ impl PjrtBuffer {
 
     /// Unique handles to external memory still lack permission to overwrite it.
     pub fn can_donate(&self) -> bool {
-        !matches!(self.metadata, Metadata::ExternalReadOnly(_)) && self.is_unique()
+        // A weak observer could otherwise acquire a new reader between
+        // validation and submission.
+        !matches!(self.state().metadata, Metadata::ExternalReadOnly(_))
+            && Arc::weak_count(self.inner()) == 0
+            && self.is_unique()
     }
+
+    // Unlike the advisory count checks in can_donate, get_mut excludes
+    // strong and weak aliases atomically. The caller consumes the handle.
+    pub(super) fn validate_donation(&mut self) -> bool {
+        !matches!(self.state().metadata, Metadata::ExternalReadOnly(_))
+            && Arc::get_mut(self.inner.as_mut().expect("live PJRT handle")).is_some()
+    }
+
     pub fn same_allocation(&self, other: &Self) -> bool {
         Arc::ptr_eq(self.inner(), other.inner())
     }
     pub fn belongs_to(&self, target: &PjrtClient) -> bool {
-        std::ptr::eq(self.target.client, target.client) && self.target.id == target.id
+        std::ptr::eq(self.state().target.client, target.client)
+            && self.state().target.id == target.id
     }
 
     pub fn is_ready(&self) -> Result<bool> {
-        Ok(self.fence.is_ready()?)
+        Ok(self.state().fence.is_ready()?)
     }
 
     pub fn block_until_ready(&self) -> Result<()> {
-        Ok(self.fence.block_until_ready()?)
+        Ok(self.state().fence.block_until_ready()?)
     }
 
     /// Download dense row-major bytes in native byte order.
@@ -316,12 +398,15 @@ impl PjrtClient {
             return Err(Error::Output("shape or dtype mismatch"));
         }
         Ok(PjrtBuffer {
-            pinned: OnceLock::new(),
             inner: Some(Arc::new(buffer)),
             recyclable: false,
-            fence,
-            target: self.clone(),
-            metadata,
+            state: Some(Arc::new(BufferState {
+                pinned: OnceLock::new(),
+                views: AtomicUsize::new(0),
+                fence,
+                target: self.clone(),
+                metadata,
+            })),
         })
     }
 }

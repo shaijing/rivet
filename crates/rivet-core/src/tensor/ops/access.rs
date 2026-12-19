@@ -26,20 +26,17 @@ pub struct CpuTensorView<'a> {
 /// Shared, dense host memory without a tensor shape or transform history.
 /// The private handle always points to a complete host allocation.
 #[derive(Clone, Debug)]
-pub struct HostBuffer(Arc<Storage>);
+pub struct HostBuffer(Arc<rivet_host::HostBuffer>);
 
 impl From<rivet_host::HostBuffer> for HostBuffer {
     fn from(storage: rivet_host::HostBuffer) -> Self {
-        Self(Arc::new(Storage::Host(storage)))
+        Self(Arc::new(storage))
     }
 }
 
 impl HostBuffer {
     pub fn storage(&self) -> &rivet_host::HostBuffer {
-        let Storage::Host(data) = self.0.as_ref() else {
-            unreachable!()
-        };
-        data
+        &self.0
     }
 
     /// Borrow the full allocation with a checked dtype and row-major shape.
@@ -62,7 +59,7 @@ impl HostBuffer {
             return Err(Error::ShapeMismatch { expected, actual });
         }
         Tensor::from_parts_checked(
-            Arc::clone(&self.0),
+            Storage::Host(Arc::clone(&self.0)),
             crate::Layout::contiguous(shape),
             self.storage().dtype(),
             crate::Device::Host,
@@ -74,7 +71,7 @@ impl Tensor {
     /// Share a complete contiguous Host allocation or CPU import. Otherwise materialize
     /// only this view's logical elements in row-major order on the host.
     pub fn host_buffer(&self) -> Result<HostBuffer> {
-        let storage = self.storage_arc()?;
+        let storage = self.storage()?;
         let layout = self.layout()?;
         if layout.contiguous_offsets() == Some((0, storage.len()))
             && let Some(data) = storage.allocation()
@@ -84,7 +81,7 @@ impl Tensor {
         let Storage::Host(data) = storage.to_device(layout, &crate::Device::Host)? else {
             unreachable!()
         };
-        Ok(HostBuffer::from(data))
+        Ok(HostBuffer(data))
     }
 
     pub fn cpu_view(&self) -> Result<CpuTensorView<'_>> {
@@ -135,10 +132,7 @@ impl Tensor {
         let TensorRepr::Concrete(v) = &self.0.repr else {
             return false;
         };
-        if v.storage.has_aliases() {
-            return false;
-        }
-        Arc::strong_count(&v.storage) == 1
+        v.storage.is_unique()
     }
 
     /// Returns whether this handle and its backing storage are both unique.
@@ -162,9 +156,8 @@ impl Tensor {
 
     /// Atomically takes exclusive ownership of this tensor's backing storage.
     ///
-    /// The operation uses `Arc::try_unwrap` for both reference-counted layers,
-    /// so a concurrent clone or a view alias cannot pass a check-then-transfer
-    /// race. A unique Host allocation can be reused after PJRT releases it.
+    /// The tensor handle and backing allocation must both permit transfer.
+    /// A unique Host allocation can be reused after PJRT releases it.
     /// Other CPU buffers are copied to keep pending reads and snapshots intact.
     pub fn try_into_exclusive(self) -> std::result::Result<ExclusiveTensor, Self> {
         if !self.supports_exclusive() {
@@ -259,10 +252,10 @@ impl Tensor {
 
     /// Observe backing identity and liveness without retaining the allocation.
     /// Views return a weak reference to the same storage. Tracers return an empty weak reference.
-    pub fn weak_storage(&self) -> std::sync::Weak<Storage> {
+    pub fn weak_storage(&self) -> crate::WeakStorage {
         match &self.0.repr {
-            TensorRepr::Concrete(v) => Arc::downgrade(&v.storage),
-            TensorRepr::Tracer(_) => std::sync::Weak::new(),
+            TensorRepr::Concrete(v) => v.storage.downgrade(),
+            TensorRepr::Tracer(_) => crate::WeakStorage::default(),
         }
     }
 
@@ -295,13 +288,7 @@ impl Tensor {
         let (Ok(a), Ok(b)) = (self.0.repr.backing(), other.0.repr.backing()) else {
             return false;
         };
-        if let (Some(a), Some(b)) = (a.storage.resident(), b.storage.resident()) {
-            if a.same_allocation(b) {
-                return true;
-            }
-        }
-        Arc::ptr_eq(&a.storage, &b.storage)
-            || matches!((a.storage.allocation(),b.storage.allocation()),(Some(x),Some(y)) if Arc::ptr_eq(&x,&y))
+        a.storage.same_allocation(&b.storage)
     }
 
     pub fn is_contiguous(&self) -> bool {
@@ -480,13 +467,9 @@ impl Tensor {
         })
     }
 
-    pub(super) fn storage_arc(&self) -> Result<&Arc<Storage>> {
+    pub(crate) fn storage(&self) -> Result<&Storage> {
         self.require_concrete()?;
         Ok(&self.backing()?.storage)
-    }
-
-    pub(crate) fn storage(&self) -> Result<&Storage> {
-        Ok(self.storage_arc()?.as_ref())
     }
 }
 

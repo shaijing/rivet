@@ -38,5 +38,5 @@ pub use tensor::{
     RangeElement, ResizeMode, ResizeOptions, Shape, SpatialLayout, StftOptions, Storage,
     StorageLayout, StridedIndex, StridedLayout, Tensor, TensorDimIter, TensorElement, TensorId,
     TensorIndex, TensorSpec, TraceId, TransformContext, TransformFrame, TransformKind,
-    TriangularOptions, WithDType, givens_rotation, random,
+    TriangularOptions, WeakStorage, WithDType, givens_rotation, random,
 };

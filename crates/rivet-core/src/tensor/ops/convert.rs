@@ -3,7 +3,6 @@ use crate::tensor::Tensor;
 use crate::tensor::ops::Eager;
 use crate::{DType, Device, Result};
 use crate::{bind, primitives};
-use std::sync::Arc;
 
 crate::tensor::ops::define_ops! { Convert;
     25: Copy => Tensor::copy, Transfer, Fixed(1) -> Tensor [] => preserve jvp(Linear) ir(Plain "rivet.copy") lowering(StableHlo);
@@ -84,7 +83,7 @@ impl Eager<[&Tensor; 1], &Device> for primitives::ToDevice {
             return Ok(this.clone());
         }
 
-        let storage = this.storage_arc()?.to_device(this.layout()?, device)?;
+        let storage = this.storage()?.to_device(this.layout()?, device)?;
         Tensor::from_exact_owned_storage(storage, this.shape().clone())
     }
 }
@@ -97,7 +96,7 @@ impl Eager<[&Tensor; 1], &Device> for primitives::CopyTo {
             (Storage::Host(host), Device::Cpu) => {
                 Storage::upload(Device::Cpu, host, this.layout()?)?
             }
-            _ => this.storage_arc()?.to_device(this.layout()?, device)?,
+            _ => this.storage()?.to_device(this.layout()?, device)?,
         };
         Tensor::from_exact_owned_storage(storage, this.shape().clone())
     }
@@ -118,9 +117,9 @@ impl Eager<[&Tensor; 1], ()> for primitives::Copy {
     type Output = Tensor;
 
     fn eager(self, [this]: [&Tensor; 1], (): ()) -> Result<Self::Output> {
-        let storage = this.storage()?.try_clone(this.layout()?)?;
+        let storage = this.storage()?.copy(this.layout()?)?;
         Tensor::from_parts_checked(
-            Arc::new(storage),
+            storage,
             this.layout()?.to_owned(),
             this.dtype(),
             this.device().clone(),

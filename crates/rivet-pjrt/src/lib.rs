@@ -18,7 +18,7 @@ mod pool;
 pub use pool::{CpuPoolInfo, MIN_REUSE_BYTES};
 pub mod ffi;
 mod signature;
-pub use buffer::{BufferSpec, PjrtBuffer, PjrtDType};
+pub use buffer::{BufferSpec, PjrtBuffer, PjrtDType, PjrtView, WeakPjrtView};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PjrtDevice {
@@ -93,7 +93,7 @@ pub enum Error {
     Arity { expected: usize, actual: usize },
     #[error("buffer input {0} must match the PJRT target, shape and dtype")]
     BufferInput(usize),
-    #[error("input {0} must be a writable, unique, unrepeated buffer for donation")]
+    #[error("input {0} must be writable and free of aliases and weak observers for donation")]
     Donation(usize),
     #[error("invalid StableHLO signature: {0}")]
     Signature(&'static str),
@@ -326,7 +326,7 @@ impl PjrtExecutable {
     /// module must declare matching input/output aliases to enable reuse.
     pub fn run_buffers_donating(
         &self,
-        inputs: Vec<PjrtBuffer>,
+        mut inputs: Vec<PjrtBuffer>,
         donate_argnums: &[usize],
     ) -> Result<Vec<PjrtBuffer>> {
         if inputs.len() != self.inputs.len() {
@@ -337,7 +337,7 @@ impl PjrtExecutable {
         }
         let mut flags = vec![false; inputs.len()];
         for &i in donate_argnums {
-            if i >= inputs.len() || flags[i] || !inputs[i].can_donate() {
+            if i >= inputs.len() || flags[i] || !inputs[i].validate_donation() {
                 return Err(Error::Donation(i));
             }
             flags[i] = true;

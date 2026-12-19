@@ -58,7 +58,7 @@ pub use random::Generator;
 pub use rivet_host::StridedIndex;
 pub use shape::Shape;
 pub use spec::{InferredTensor, TensorSpec};
-pub use storage::Storage;
+pub use storage::{Storage, WeakStorage};
 
 pub use ops::access::{CpuTensorView, HostBuffer};
 pub use ops::construction::RangeElement;
@@ -81,23 +81,14 @@ impl TensorId {
 /// The allocation and element addressing for one concrete view.
 /// Views share an allocation but keep independent strides and offsets.
 #[derive(Debug)]
-struct ConcreteTensor<S = Arc<Storage>> {
-    storage: S,
+struct ConcreteTensor {
+    storage: Storage,
     layout: StridedLayout,
 }
 
-impl<S> ConcreteTensor<S> {
+impl ConcreteTensor {
     fn layout<'a>(&'a self, spec: &'a TensorSpec) -> LayoutRef<'a> {
         LayoutRef::from_parts(&spec.shape, &self.layout)
-    }
-}
-
-impl ConcreteTensor<Storage> {
-    fn into_shared(self) -> ConcreteTensor {
-        ConcreteTensor {
-            storage: Arc::new(self.storage),
-            layout: self.layout,
-        }
     }
 }
 
@@ -122,18 +113,12 @@ impl TensorRepr {
         }
     }
 
-    fn try_into_exclusive(self) -> std::result::Result<ConcreteTensor<Storage>, Self> {
+    fn try_into_exclusive(self) -> std::result::Result<ConcreteTensor, Self> {
         let Self::Concrete(ConcreteTensor { storage, layout }) = self else {
             return Err(self);
         };
-        match Arc::try_unwrap(storage) {
-            Ok(storage) => match storage.writable() {
-                Ok(storage) => Ok(ConcreteTensor { storage, layout }),
-                Err(storage) => Err(Self::Concrete(ConcreteTensor {
-                    storage: Arc::new(storage),
-                    layout,
-                })),
-            },
+        match storage.writable() {
+            Ok(storage) => Ok(ConcreteTensor { storage, layout }),
             Err(storage) => Err(Self::Concrete(ConcreteTensor { storage, layout })),
         }
     }
@@ -159,7 +144,7 @@ pub struct Tensor(Arc<Tensor_>);
 #[derive(Debug)]
 pub struct ExclusiveTensor {
     spec: TensorSpec,
-    value: ConcreteTensor<Storage>,
+    value: ConcreteTensor,
 }
 
 impl ExclusiveTensor {
@@ -236,8 +221,11 @@ impl ExclusiveTensor {
             } else {
                 vec![self.value.storage.len()]
             };
-            self.value.storage = Storage::import_cpu(Arc::new(self.value.storage), &dims)?;
+            let Storage::Host(data) = self.value.storage else {
+                unreachable!("exclusive storage is writable")
+            };
+            self.value.storage = Storage::import_cpu(data, &dims)?;
         }
-        Ok(Tensor::from_concrete(self.spec, self.value.into_shared()))
+        Ok(Tensor::from_concrete(self.spec, self.value))
     }
 }
