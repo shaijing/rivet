@@ -93,7 +93,14 @@ impl PyDataLoader {
         depth: Option<usize>,
     ) -> PyResult<()> {
         let device = crate::tensor::device_from_name(device)?;
-        let depth = depth.unwrap_or_else(|| ImageDataLoader::default_device_prefetch(&device));
+        let depth = match depth {
+            Some(depth) => depth,
+            None => self
+                .inner
+                .as_ref()
+                .ok_or_else(|| to_py_err(invalid_argument("device prefetch already enabled")))?
+                .recommended_device_prefetch(&device),
+        };
         if depth == 0 {
             return Ok(());
         }

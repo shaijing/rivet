@@ -60,6 +60,14 @@ fn cpu_cuda_transfer() -> Result<()> {
         return Ok(());
     }
     let source = Tensor::from_slice(&[1f32, 2., 3., 4.], (2, 2), &Device::Cpu)?.transpose(0, 1)?;
+    let slab = Tensor::arange(0i32, 24, &Device::Cpu)?.reshape((8, 3))?;
+    for (start, count) in [(0, 2), (1, 4), (7, 1), (8, 0)] {
+        let view = slab.narrow(0, start, count)?;
+        let uploaded = view.cuda(0)?;
+        assert_eq!(uploaded.dims(), view.dims());
+        assert_eq!(uploaded.storage_len(), count * 3);
+        assert_eq!(uploaded.cpu()?.to_vec::<i32>()?, view.to_vec::<i32>()?);
+    }
     let gpu = source.cuda(0)?;
     assert!(gpu.cpu_slice::<f32>().is_err());
     for output in [

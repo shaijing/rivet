@@ -33,6 +33,10 @@ pub(crate) struct Segments {
 }
 
 impl Segments {
+    pub(crate) fn is_single_fusion(&self) -> bool {
+        matches!(self.stages.as_slice(), [Segment::Tensor(_)])
+    }
+
     pub(super) fn plan(
         candidates: &[Candidate],
         samples: &mut Vec<Arc<SampleNode>>,

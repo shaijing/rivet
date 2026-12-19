@@ -25,8 +25,9 @@ class DataLoader:
     Setting device takes precedence over as_numpy.
 
     With a device set, positive ``device_prefetch`` lets a Rust thread
-    prepare and submit up to that many batches ahead in order. CPU and CUDA default
-    to two batches. Device tensors may still be in flight. Fused NumPy
+    prepare and submit up to that many batches ahead in order. The default is two
+    batches, except that fully fused CUDA pipelines with direct batch reads
+    submit asynchronously from the caller. Device tensors may still be in flight. Fused NumPy
     output uses the same CPU execution path and waits before export.
 
     NumPy batches are read-only zero-copy views over Rust-owned host memory.

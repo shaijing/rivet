@@ -2377,7 +2377,8 @@ class Pipeline:
         device, or on CPU for NumPy output. Pass ImageOptimizationOptions
         with tensor_ir=False to use the worker implementation.
 
-        CPU and CUDA submit two batches ahead by default. Set
+        Direct batch reads with one fused CUDA region submit asynchronously
+        on demand. Other device paths prefetch two batches by default. Set
         device_prefetch=0 for on-demand execution.
         """
         from ._loader import DataLoader

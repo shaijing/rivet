@@ -105,3 +105,37 @@ fn quantization_handles_subnormal_scales() -> Result<()> {
     );
     Ok(())
 }
+
+#[cfg(feature = "cuda-13")]
+#[test]
+fn cuda_short_integer_draws_preserve_rejections_and_next_states() -> Result<()> {
+    if rivet_core::cuda_device_count()? == 0 {
+        return Ok(());
+    }
+    // SplitMix64 maps zero to zero. Place that rejected word at the
+    // first or second draw and include lanes requiring no retries.
+    let step = 0x9e37_79b9_7f4a_7c15u64;
+    let seeds = [
+        step.wrapping_neg() as i64,
+        0,
+        step.wrapping_mul(2).wrapping_neg() as i64,
+        -1,
+    ];
+    let states = Tensor::from_slice(&seeds, (2, 2), &Device::Cuda(0))?;
+    for (width, n) in [(9, 1), (9, 2), (3, 2), (9, 3), (20, 2)] {
+        let (draw, next) = states.rng_randint(-4, width as i128 - 4, n, DType::I64)?;
+        let mut expected = Vec::new();
+        let mut positions = Vec::new();
+        for seed in seeds {
+            let mut generator = Generator::new(seed as u64);
+            for _ in 0..n {
+                expected.push(generator.gen_range_usize(0..width)? as i64 - 4);
+            }
+            positions.push(generator.state() as i64);
+        }
+        assert_eq!(draw.dims(), &[2, 2, n]);
+        assert_eq!(draw.cpu()?.to_vec::<i64>()?, expected);
+        assert_eq!(next.cpu()?.to_vec::<i64>()?, positions);
+    }
+    Ok(())
+}

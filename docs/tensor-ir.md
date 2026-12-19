@@ -411,7 +411,11 @@ Crop sizes use [height, width] with symmetric zero padding. The sampler draws
 top then left, even for a single valid window. Flip consumes one F64 draw
 even at probabilities 0 and 1.
 
-CUDA draws integer candidates for all batched streams together. When a
+CUDA draws integer candidates for all batched streams together. For one
+or two draws with at most eight rejected words in the SplitMix64 period,
+a fixed set of candidates covers every possible retry. Selecting the first
+accepted words on device avoids a host predicate read for each crop batch.
+Larger cases use a loop. When a
 candidate is rejected, each stream retains its accepted draws in order and
 refills only its missing positions. The returned state counts every draw,
 including rejections.
@@ -428,8 +432,11 @@ Dropping it disconnects the queue and joins the producer.
 Consume the returned tensors directly in compiled operations. PJRT tracks
 readiness. To bound device work, retain a small queue of results, wait for
 the oldest result when the queue fills, then drain it before ending a timer.
-Python image loaders default to two prefetched batches for CPU, CUDA and
-fused NumPy output.
+Python image loaders use the Rust loader's `recommended_device_prefetch`.
+Direct batch reads followed by a single fused CUDA region submit on demand
+without a producer thread. GPU execution remains asynchronous. Other CUDA
+plans, CPU and fused NumPy output default to two prefetched batches.
+Set a positive depth to overlap production with work in the consumer.
 Set `device_prefetch=0` to disable the producer. The decoded CIFAR benchmark
 keeps four batches in flight for CPU and CUDA and accepts `--device-prefetch 0 --in-flight 1`
 for a synchronous comparison.

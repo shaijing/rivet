@@ -168,11 +168,26 @@ impl Fusion {
         }
         let mut inputs = vec![batch.images.to_device(device)?];
         if !self.program.keys.is_empty() {
-            // A single upload per batch, including nonconsecutive, shuffled
-            // and repeated IDs. Keep the epoch seed a dynamic scalar operand.
-            let mut ids = Vec::with_capacity(indices.len() + 1);
+            // Combine the two small CUDA transfers. A distinct input length
+            // specializes the program to return a dense label buffer. Leave
+            // device-resident labels and CPU batches in their original storage.
+            let pack_labels = !device.is_cpu()
+                && batch.labels.device().is_cpu()
+                && batch.labels.dtype() == DType::I64
+                && batch.labels.dims() == [indices.len()]
+                && batch.labels.is_contiguous();
+            let mut ids = Vec::with_capacity(1 + indices.len() * if pack_labels { 2 } else { 1 });
             ids.push(random.domain_seed(RandomDomain::Transform) as i64);
             ids.extend(indices.iter().map(|&i| i as i64));
+            if pack_labels {
+                batch.labels.with_cpu_slice::<i64, _>(|values, layout| {
+                    let (lo, hi) = layout
+                        .contiguous_offsets()
+                        .ok_or(Error::StorageOutOfBounds)?;
+                    ids.extend_from_slice(values.get(lo..hi).ok_or(Error::StorageOutOfBounds)?);
+                    Ok(())
+                })?;
+            }
             inputs.push(Tensor::from_slice(&ids, ids.len(), device)?);
         }
         let (mut outputs, axis_order) = self
@@ -181,7 +196,10 @@ impl Fusion {
             .map_err(Error::from)?;
         Ok(ImageBatch {
             images: outputs.remove(0),
-            labels: batch.labels.to_device(device)?,
+            labels: match outputs.pop() {
+                Some(labels) => labels,
+                None => batch.labels.to_device(device)?,
+            },
             axis_order,
         })
     }
@@ -273,7 +291,14 @@ impl Program {
             },
             &args,
         )?;
-        Ok((vec![output], order))
+        let mut outputs = vec![output];
+        let rows = xs[0].dims()[0];
+        if let Some(metadata) = xs.get(1)
+            && metadata.dims()[0] > 1 + rows
+        {
+            outputs.push(metadata.narrow(0, 1 + rows, rows)?);
+        }
+        Ok((outputs, order))
     }
 }
 

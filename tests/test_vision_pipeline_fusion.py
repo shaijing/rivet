@@ -82,6 +82,16 @@ def test_auto_batch_pipeline(decoded, device, to_tensor):
         check_batches(loader, expected, device)
 
 
+def test_cuda_contiguous_cache_windows(decoded):
+    if not rv.XlaClient.cuda_device_count():
+        pytest.skip("requires PJRT CUDA")
+    pipeline = decoded.pipeline().seed(17).random_crop(4, 5, 2).batch(2)
+    expected = reference(pipeline)
+    for depth in (None, 2):
+        loader = pipeline.execute(device="cuda:0", device_prefetch=depth)
+        check_batches(loader, expected, "cuda:0")
+
+
 def test_worker_boundary_and_repeat_random_op(decoded):
     pipeline = (
         decoded.pipeline()

@@ -213,6 +213,24 @@ impl ImageDataLoader {
         2
     }
 
+    /// Recommended producer depth for this plan. Direct batch reads followed
+    /// by one asynchronous GPU submission need no producer thread handoff.
+    pub fn recommended_device_prefetch(&self, device: &Device) -> usize {
+        if !device.is_cpu()
+            && self.graph.info.can_use_batch_native()
+            && self.batch_mixing.is_empty()
+            && self.graph.batch_nodes.is_empty()
+            && self
+                .graph
+                .segments
+                .as_ref()
+                .is_some_and(|s| s.is_single_fusion())
+        {
+            return 0;
+        }
+        Self::default_device_prefetch(device)
+    }
+
     /// Number of batched JIT regions selected by the linear executor.
     pub fn tensor_ir_segments(&self) -> usize {
         self.graph

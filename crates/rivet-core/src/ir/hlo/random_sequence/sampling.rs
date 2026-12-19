@@ -168,6 +168,62 @@ impl Lower<'_> {
         self.as_uniform(words, shape, bits)
     }
 
+    // SplitMix64 traverses distinct states (odd STEP) and mix_word is a
+    // permutation (xor-shifts and odd multipliers). Only r = 2^64 % width
+    // words in the entire period are rejected. Thus n+r consecutive words
+    // always suffice. For short draws this avoids polling a GPU while
+    // predicate on the host, including the two coordinates of an image crop.
+    fn bounded_integers(
+        &mut self,
+        state: Value,
+        shape: &[i64],
+        width: u64,
+        r: u64,
+    ) -> Result<(Value, Value)> {
+        let axis = shape.len() - 1;
+        let n = shape[axis] as usize;
+        let row = state.get_type(self.ctx);
+        let unsigned = tensor(self.ctx, &shape[..axis], ElementType::Ui64);
+        let threshold = self.splat(unsigned, r);
+        // Scan backwards, prepending each accepted word and its corresponding
+        // stream position. The state after the nth accepted word is returned.
+        let mut slots = vec![(state, state); n];
+        for offset in (1..=n as u64 + r).rev() {
+            let position = self.advance(state, offset);
+            let word = self.mix_word(position);
+            let bits = emit!(self, BitcastConvertOp, word, unsigned);
+            let accept = self.cmp(bits, threshold, DType::U32, Dir::Ge)?;
+            let mut incoming = (word, position);
+            for slot in &mut slots {
+                let old = *slot;
+                *slot = (
+                    emit!(self, SelectOp, accept, incoming.0, old.0, row),
+                    emit!(self, SelectOp, accept, incoming.1, old.1, row),
+                );
+                incoming = old;
+            }
+        }
+        let next = slots[n - 1].1;
+        let mut column = shape.to_vec();
+        column[axis] = 1;
+        let column = tensor(self.ctx, &column, element(I64));
+        let t = tensor(self.ctx, shape, element(I64));
+        let mut columns = Vec::with_capacity(n);
+        for (word, _) in slots {
+            columns.push(emit!(self, ReshapeOp, word, column));
+        }
+        let words = emit!(self, ConcatenateOp, columns, t, axis);
+        Ok((self.uniform_remainder(words, shape, width), next))
+    }
+
+    fn uniform_remainder(&mut self, words: Value, shape: &[i64], width: u64) -> Value {
+        let unsigned = tensor(self.ctx, shape, ElementType::Ui64);
+        let bits = emit!(self, BitcastConvertOp, words, unsigned);
+        let w = self.splat(unsigned, width);
+        let values = emit!(self, RemainderOp, bits, w, unsigned);
+        emit!(self, BitcastConvertOp, values, words.get_type(self.ctx))
+    }
+
     // Draw all streams and columns in parallel. The common path only tests
     // for rejection once. On retry, compact each row stably, then fill its
     // vacant suffix from the next words of that row's stream. No valid word
@@ -180,6 +236,11 @@ impl Lower<'_> {
     ) -> Result<(Value, Value)> {
         let axis = shape.len() - 1;
         let n = shape[axis] as u64;
+        let r = width.wrapping_neg() % width;
+        // Cap unrolled IR size. Wider distributions keep the exact loop.
+        if n <= 2 && r <= 8 {
+            return self.bounded_integers(state, shape, width, r);
+        }
         let words = self.words(state, shape, 1);
         let end = self.advance(state, n);
         let row = state.get_type(self.ctx);
@@ -188,7 +249,7 @@ impl Lower<'_> {
         let values = self.while_op(vec![end, words], |b, v, condition| {
             let (end, words) = (v[0], v[1]);
             let bits = emit!(b, BitcastConvertOp, words, unsigned);
-            let threshold = b.splat(unsigned, width.wrapping_neg() % width);
+            let threshold = b.splat(unsigned, r);
             let rejected = b.cmp(bits, threshold, DType::U32, Dir::Lt)?;
             let flags = emit!(b, ConvertOp, rejected, t);
             let outputs = if condition {
@@ -222,10 +283,7 @@ impl Lower<'_> {
             Ok(outputs)
         })?;
         let (next, accepted) = (values[0], values[1]);
-        let bits = emit!(self, BitcastConvertOp, accepted, unsigned);
-        let w = self.splat(unsigned, width);
-        let values = emit!(self, RemainderOp, bits, w, unsigned);
-        Ok((emit!(self, BitcastConvertOp, values, t), next))
+        Ok((self.uniform_remainder(accepted, shape, width), next))
     }
 
     // Variable-consumption streams cannot share a counter. Run one compiled

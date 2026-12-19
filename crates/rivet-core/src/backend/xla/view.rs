@@ -150,6 +150,19 @@ impl PjrtBufferExt for PjrtBuffer {
         if self.tensor_device() == *device {
             return self.materialize(layout, self.dtype());
         }
+        // A contiguous window (e.g. a batch in a decoded image slab) is
+        // already a dense upload. Avoid a CPU slice executable and its fence.
+        if self.tensor_device().is_cpu()
+            && let Some((start, end)) = layout.contiguous_offsets()
+        {
+            layout.validate_for_storage(self.len())?;
+            let width = self.dtype().size_in_bytes();
+            let bytes = self
+                .checked_cpu_bytes()?
+                .get(start * width..end * width)
+                .ok_or(Error::StorageOutOfBounds)?;
+            return Self::upload(bytes, self.dtype(), layout.dims(), *device);
+        }
         let dense = self.dense_buffer(layout)?;
         if self.tensor_device().is_cpu() {
             return Self::upload(

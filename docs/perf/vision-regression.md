@@ -28,7 +28,9 @@ maturin develop --release -j 12
 The benchmark submits one Vision pipeline for all output types. NumPy
 output uses the CPU path and includes array export. Use `--device cpu` or
 `--device cuda:0` to measure tensor output including the final device wait.
-Both tensor modes default to two prefetched batches and four in flight.
+Both tensor modes keep four batches in flight. The loader defaults to two
+prefetched batches on CPU and submits this fused CUDA pipeline directly.
+Use `--device-prefetch 2` to measure CUDA with a background producer.
 The benchmark sets seed 42 and advances the epoch for every pass. The
 timer includes loader setup and augmentation for the final short batch.
 

@@ -14,7 +14,7 @@ Use ``--worker-sweep`` to compare both Rivet normalization orders across
 worker counts using the same decoded cache.
 All output modes use the same Vision pipeline. Rivet automatically batches
 eligible transforms for Tensor IR. NumPy output uses CPU. Use --device cpu
-or --device cuda:0 for tensor output with two batches prefetched and four
+or --device cuda:0 for tensor output with automatic prefetch and four batches
 in flight. Use --device-prefetch 0 --in-flight 1 for synchronous consumption.
 The torchvision baseline always runs on CPU. The timer includes loader
 setup, random augmentation, the tail batch and the final drain.
@@ -409,7 +409,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--device-prefetch",
         type=int,
-        help="Submission depth (default 2 for CPU, CUDA and fused NumPy)",
+        help="Producer depth (default selected by the loader)",
     )
     parser.add_argument(
         "--in-flight",
@@ -477,8 +477,6 @@ def main() -> None:
         raise SystemExit("--offline cannot be combined with --download")
     if args.offline and args.storage == "memory":
         raise SystemExit("--offline cannot be combined with --storage memory")
-    if args.device_prefetch is None and args.device:
-        args.device_prefetch = 2
     if args.in_flight is None:
         args.in_flight = 4 if args.device else 1
     if (args.device_prefetch or 0) < 0 or args.in_flight < 1:
@@ -491,7 +489,8 @@ def main() -> None:
         raise SystemExit("--in-flight above one requires --device")
     print(f"Rivet output: {args.device or 'NumPy (CPU)'}")
     if args.device:
-        print(f"device_prefetch={args.device_prefetch} in_flight={args.in_flight}")
+        depth = "auto" if args.device_prefetch is None else args.device_prefetch
+        print(f"device_prefetch={depth} in_flight={args.in_flight}")
     if args.worker_sweep is not None:
         workers_to_test = args.worker_sweep or DEFAULT_WORKER_SWEEP
         if min(workers_to_test) < 0 or args.epochs < 2:
