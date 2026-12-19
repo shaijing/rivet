@@ -217,7 +217,7 @@ fn reduce_truth(
 }
 
 // Count first so compaction writes directly to an exact-size aligned allocation.
-fn count_hits<T: Default + PartialEq>(values: &[T], layout: LayoutRef<'_>) -> usize {
+pub(crate) fn count_hits<T: Default + PartialEq>(values: &[T], layout: LayoutRef<'_>) -> usize {
     let (split, len, stride) = layout.strided_suffix(0);
     layout
         .block_offsets(split)

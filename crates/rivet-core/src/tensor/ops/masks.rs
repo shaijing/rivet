@@ -36,6 +36,14 @@ pub(crate) struct Tolerance {
 }
 
 impl Tensor {
+    pub(crate) fn nonzero_len(&self) -> Result<usize> {
+        self.with_storage(|storage, layout| {
+            numeric_type!(self.dtype(), |T| Ok(
+                crate::backend::native::kernels::count_hits(storage.as_slice::<T>()?, layout)
+            ))
+        })
+    }
+
     fn mask_pair(&self, other: &Self) -> Result<(Self, Self)> {
         if !self.device().same_device(other.device()) {
             return Err(Error::DeviceMismatch);

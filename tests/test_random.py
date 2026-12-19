@@ -78,3 +78,20 @@ def test_pipelines_share_sampler_order_across_workers(tmp_path):
                     for batch in batches.execute()
                     for i in batch["images"][:, 0, 0, 0]
                 ] == expected
+
+
+def test_functional_rng_ir_replay_and_validation():
+    state = Tensor.rng_state(2**64 - 1)
+    program = rivet.make_ir(lambda s: s.rng_randint(-9, 11, (7,)), state)
+    for seed in (2**64 - 1, 10):
+        g = Generator(seed)
+        values, next_state = program(Tensor.rng_state(seed))
+        expected = Tensor.randint(-9, 11, (7,), generator=g)
+        np.testing.assert_array_equal(values.numpy(), expected.numpy())
+        np.testing.assert_array_equal(
+            next_state.numpy(), Tensor.rng_state(g.state).numpy()
+        )
+    with pytest.raises(ValueError):
+        state.rng_randint(2, 2, (3,))
+    with pytest.raises(ValueError):
+        Tensor([1], dtype="int64").rng_rand((3,))

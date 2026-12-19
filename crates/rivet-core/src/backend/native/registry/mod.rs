@@ -6,6 +6,7 @@ use crate::{DType, DType::*, OpId, OpKind};
 pub(super) const INTEGERS: &[DType] = &[U8, U32, I16, I32, I64];
 pub(super) const FLOATS: &[DType] = &[BF16, F16, F32, F64];
 pub(super) const ALL: &[DType] = &[U8, U32, I16, I32, I64, BF16, F16, F32, F64];
+pub(super) const RNG_STATE: &[DType] = &[I64];
 pub(super) const MASK: &[DType] = &[U8];
 pub(super) const F32_F64: &[DType] = &[F32, F64];
 

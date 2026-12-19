@@ -35,9 +35,9 @@ impl<T: Number + PartialOrd> PartialEq for Key<T> {
 }
 impl<T: Number + PartialOrd> Eq for Key<T> {}
 
-fn unique<T: Number + PartialOrd + crate::TensorElement>(
+fn frequencies<T: Number + PartialOrd + crate::TensorElement>(
     input: &Tensor,
-) -> Result<(Tensor, Tensor)> {
+) -> Result<BTreeMap<Key<T>, i64>> {
     input.with_storage(|storage, layout| {
         let data = storage.as_slice::<T>()?;
         let mut counts = BTreeMap::<Key<T>, i64>::new();
@@ -54,11 +54,24 @@ fn unique<T: Number + PartialOrd + crate::TensorElement>(
                     .ok_or(Error::ShapeElementCountOverflow)?;
             }
         }
-        Ok((
-            Tensor::from_exact_iter(counts.keys().map(|key| key.0), counts.len(), input.device())?,
-            Tensor::from_exact_iter(counts.values().copied(), counts.len(), input.device())?,
-        ))
+        Ok(counts)
     })
+}
+
+fn unique<T: Number + PartialOrd + crate::TensorElement>(
+    input: &Tensor,
+) -> Result<(Tensor, Tensor)> {
+    let counts = frequencies::<T>(input)?;
+    Ok((
+        Tensor::from_exact_iter(counts.keys().map(|key| key.0), counts.len(), input.device())?,
+        Tensor::from_exact_iter(counts.values().copied(), counts.len(), input.device())?,
+    ))
+}
+
+impl Tensor {
+    pub(crate) fn unique_len(&self) -> Result<usize> {
+        numeric_type!(self.dtype(), |T| Ok(frequencies::<T>(self)?.len()))
+    }
 }
 
 fn invalid(op: &'static str, reason: &'static str) -> Error {

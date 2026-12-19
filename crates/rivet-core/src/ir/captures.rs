@@ -2,28 +2,41 @@
 //! Keep abstract evaluation storage-free and never fetch a device buffer just
 //! to trace a function. Freeze rechecks the same capture against the SSA type.
 use super::invalid;
-use crate::{
-    CpuStorageRef, Device, Error, InferredTensor, OpId, OpParams, Result, Tensor, TensorSpec,
-};
+use crate::{CpuStorageRef, Error, OpId, OpParams, Result, Tensor, TensorSpec};
 
-pub(super) fn specialize<'a>(
+/// Only this operand's values affect the output shape. All other operands
+/// contribute metadata, even when they are produced by expensive subgraphs.
+pub(super) fn shape_operand(id: OpId) -> Option<usize> {
+    match id {
+        OpId::MaskSelect | OpId::AdvancedIndex | OpId::RepeatInterleaveCounts => Some(1),
+        OpId::BinCount
+        | OpId::LengthsToMask
+        | OpId::Argwhere
+        | OpId::Nonzero
+        | OpId::UniqueWithCounts => Some(0),
+        _ => None,
+    }
+}
+
+pub(super) fn extent(
     id: OpId,
     specs: &[TensorSpec],
     params: &OpParams,
-    output: &mut InferredTensor,
-    capture: impl Fn(usize) -> Option<&'a Tensor>,
-) -> Result<()> {
-    let operand = match id {
-        OpId::MaskSelect | OpId::AdvancedIndex | OpId::RepeatInterleaveCounts => 1,
-        OpId::BinCount => 0,
-        _ => return Ok(()),
-    };
-    let Some(t) = capture(operand).filter(|x| !x.is_tracer() && *x.device() == Device::Cpu) else {
-        return Ok(());
-    };
-    let Some(extent) = output.shape.iter_mut().find(|d| d.is_none()) else {
-        return Ok(());
-    };
+    t: &Tensor,
+) -> Result<usize> {
+    match id {
+        OpId::Argwhere | OpId::Nonzero => return t.nonzero_len(),
+        OpId::UniqueWithCounts => return t.unique_len(),
+        OpId::MaskSelect | OpId::AdvancedIndex => {
+            let broadcast = specs[0].shape.broadcast_shape_binary_op(t.shape())?;
+            let factor = broadcast
+                .checked_elem_count()?
+                .checked_div(t.elem_count())
+                .unwrap_or(0);
+            return Ok(t.nonzero_len()? * factor);
+        }
+        _ => {}
+    }
     let n = t.with_cpu_storage(|data, layout| {
         let (split, len, step) = layout.strided_suffix(0);
         let copies = if step == 0 { len } else { 1 };
@@ -40,15 +53,12 @@ pub(super) fn specialize<'a>(
                     _ => return Err(invalid("expected integer capture")),
                 };
                 let v = usize::try_from(value).map_err(|_| invalid("negative count or label"))?;
-                if id == OpId::BinCount {
+                if id == OpId::LengthsToMask {
+                    total = total.max(v);
+                } else if id == OpId::BinCount {
                     total = total.max(v.checked_add(1).ok_or(Error::ShapeElementCountOverflow)?);
                 } else {
-                    let count = if id == OpId::RepeatInterleaveCounts {
-                        v
-                    } else {
-                        usize::from(v != 0)
-                    };
-                    total = count
+                    total = v
                         .checked_mul(copies)
                         .and_then(|n| total.checked_add(n))
                         .ok_or(Error::ShapeElementCountOverflow)?;
@@ -57,7 +67,7 @@ pub(super) fn specialize<'a>(
         }
         Ok(total)
     })?;
-    *extent = Some(match params {
+    Ok(match params {
         OpParams::BinCount {
             minlength,
             max_bins,
@@ -67,20 +77,6 @@ pub(super) fn specialize<'a>(
             }
             n.max(*minlength)
         }
-        _ if id == OpId::RepeatInterleaveCounts => n,
-        _ => {
-            let broadcast = specs[0].shape.broadcast_shape_binary_op(t.shape())?;
-            let factor = broadcast
-                .checked_elem_count()?
-                .checked_div(t.elem_count())
-                .unwrap_or(0);
-            n * factor
-        }
-    });
-    output
-        .concrete()
-        .ok_or_else(|| invalid("incomplete captured shape"))?
-        .shape
-        .checked_elem_count()?;
-    Ok(())
+        _ => n,
+    })
 }

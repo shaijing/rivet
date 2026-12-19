@@ -392,6 +392,11 @@ type _OpId = Literal[
     "svd",
     "eigh",
     "lu",
+    "rng_rand",
+    "rng_randn",
+    "rng_randint",
+    "rng_randperm",
+    "rng_multinomial",
 ]
 type _OpAlias = Literal[
     "to_dtype",
@@ -1045,6 +1050,22 @@ class Tensor:
     def cartesian_grid(
         tensors: Sequence[Tensor], *, indexing: _GridIndexing = "ij"
     ) -> Tensor: ...
+    @staticmethod
+    def rng_state(seed: int, *, device: str = "cpu") -> Tensor: ...
+    def rng_rand(
+        self, shape: _Shape, *, dtype: str = "float32"
+    ) -> tuple[Tensor, Tensor]: ...
+    def rng_randn(
+        self, shape: _Shape, *, dtype: str = "float32"
+    ) -> tuple[Tensor, Tensor]: ...
+    def rng_randint(
+        self, low: int, high: int, shape: _Shape, *, dtype: str = "int64"
+    ) -> tuple[Tensor, Tensor]: ...
+    def rng_randperm(self, n: int) -> tuple[Tensor, Tensor]: ...
+    def rng_multinomial(
+        self, weights: Tensor, num_samples: int, replacement: bool = False
+    ) -> tuple[Tensor, Tensor]: ...
+    def rng_categorical(self, weights: Tensor) -> tuple[Tensor, Tensor]: ...
     @staticmethod
     def rand(
         shape: _Shape,

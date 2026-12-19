@@ -149,8 +149,10 @@ Inspect `OpId::Sin.primitive().ir_kind` or `rv.Primitive("sin").ir_kind`.
   Consuming `iter_dim` emits one `narrow` per requested item.
 - `unsupported` covers `contains_nan`, `all_close` and `argmax_abs`, whose
   host scalar results cannot carry a tensor tracer.
-- `effectful` rejects random draws and exclusive updates during recording,
-  including calls without traced inputs.
+- `effectful` rejects mutable random draws and exclusive updates during
+  recording, including calls without traced inputs. For pure random draws,
+  pass an [explicit RNG state](../crates/rivet-xla/README.md#explicit-random-state-on-cpu)
+  as a tensor input and return the updated state.
 
 `make_ir` and `trace_jit` require statically known result shapes. For example,
 `lengths_to_mask(8)` specifies its width, and `bincount(8, max_bins=8)`
@@ -162,8 +164,9 @@ for this purpose. If inference still depends on runtime values, tracing reports
 for every operation and dtype in the program.
 
 A concrete XLA CPU JIT call can specialize on data-dependent extents.
-It replays the required operations using the current inputs and traces
-again on each invocation. The executable still uses static shapes.
+It evaluates the subgraph producing the size-determining operand, measures
+the extent on the host and traces again on each invocation. The executable
+still uses static shapes and can be reused for matching extents.
 Nested traces and standalone IR export require known extents.
 
 Pure calls with only concrete operands may run during tracing. Host

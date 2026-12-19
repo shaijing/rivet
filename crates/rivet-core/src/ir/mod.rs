@@ -101,13 +101,31 @@ fn infer<'a>(
         .primitive()
         .abstract_eval(specs, &params.infer_options())?;
     let mut results = Vec::with_capacity(out.tensors.len());
+    let mut measured = None;
     for mut v in out.tensors {
-        if v.shape.contains(&None) {
-            captures::specialize(id, specs, params, &mut v, &capture)?;
+        if let Some(axis) = v.shape.iter_mut().find(|d| d.is_none()) {
+            let Some(i) = captures::shape_operand(id) else {
+                return Ok(None);
+            };
+            let Some(t) =
+                capture(i).filter(|x| !x.is_tracer() && *x.device() == crate::Device::Cpu)
+            else {
+                return Ok(None);
+            };
+            let n = match measured {
+                Some(n) => n,
+                None => {
+                    let n = captures::extent(id, specs, params, t)?;
+                    measured = Some(n);
+                    n
+                }
+            };
+            *axis = Some(n);
         }
         let Some(s) = v.concrete() else {
             return Ok(None);
         };
+        s.shape.checked_elem_count()?;
         results.push(s);
     }
     Ok(Some(results))
@@ -133,6 +151,25 @@ pub fn trace_jit<O: DiffValue>(
 #[cfg(feature = "xla")]
 pub(crate) use dialect::scalar_bits;
 
+/// A value-dependent primitive can share its executable with other inputs
+/// yielding the same output signature. Static calls skip all device reads.
+#[cfg(feature = "xla")]
+pub(crate) fn dynamic_outputs(
+    id: OpId,
+    xs: &[&Tensor],
+    params: &OpParams,
+) -> Result<Option<Vec<TensorSpec>>> {
+    let Some(i) = captures::shape_operand(id) else {
+        return Ok(None);
+    };
+    let specs = xs.iter().map(|x| x.spec().clone()).collect::<Vec<_>>();
+    if infer(id, &specs, params, |_| None)?.is_some() {
+        return Ok(None);
+    }
+    let value = xs[i].cpu()?;
+    infer(id, &specs, params, |j| (i == j).then_some(&value))
+}
+
 /// A single typed call already has all its operands and parameters. Build
 /// the one-step plan directly, without a nested transform or tracer replay.
 #[cfg(feature = "xla")]
@@ -140,12 +177,17 @@ pub(crate) fn primitive_program(
     id: OpId,
     inputs: &[TensorSpec],
     params: OpParams,
+    dynamic: Option<Vec<TensorSpec>>,
 ) -> Result<FrozenProgram> {
     if inputs.is_empty() || id.primitive().ir.is_none() {
         return Err(invalid("expected a registered tensor primitive"));
     }
-    let outputs =
-        infer(id, inputs, &params, |_| None)?.ok_or_else(|| invalid("data-dependent shape"))?;
+    let outputs = match dynamic {
+        Some(outputs) => outputs,
+        None => {
+            infer(id, inputs, &params, |_| None)?.ok_or_else(|| invalid("data-dependent shape"))?
+        }
+    };
     let count = outputs.len();
     let n = inputs.len();
     let mut specs = inputs.to_vec();
@@ -286,23 +328,21 @@ impl Builder {
         let output_specs = if let Some(specs) = inferred {
             specs
         } else {
-            // Build only the prefix needed to measure the result. Drop the
-            // transform stack borrow before executing any tensor operations.
+            // Only replay the subgraph needed to measure this extent.
+            // Drop the builder borrow before executing tensor operations.
+            let i = captures::shape_operand(id).ok_or_else(|| invalid("unknown dynamic shape"))?;
             let (prefix, inputs) = Trace::with_builder(frame, |b| {
                 let inputs = b
                     .runtime
                     .clone()
                     .ok_or_else(|| Error::Ir(format!("{id}: data-dependent shape")))?;
-                let args = xs
-                    .iter()
-                    .map(|x| b.resolve(x, frame))
-                    .collect::<Result<Vec<_>>>()?;
-                Ok((b.program.plan(Some(&args))?, inputs))
+                let arg = b.resolve(xs[i], frame)?;
+                Ok((b.program.plan(Some(&[arg]))?, inputs))
             })?;
             Trace::with_parent(|| {
-                let args = prefix.eval(&inputs)?;
-                let outputs = (def.replay)(&args.iter().collect::<Vec<_>>(), &params)?;
-                Ok::<_, Error>(outputs.iter().map(|x| x.spec().clone()).collect::<Vec<_>>())
+                let value = prefix.eval(&inputs)?[0].cpu()?;
+                infer(id, &specs, &params, |j| (j == i).then_some(&value))?
+                    .ok_or_else(|| invalid("unresolved dynamic shape"))
             })?
         };
         let results = output_specs

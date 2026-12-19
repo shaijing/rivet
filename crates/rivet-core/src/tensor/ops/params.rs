@@ -161,6 +161,16 @@ pub enum OpParams {
         minlength: usize,
         max_bins: usize,
     },
+    RngFloat {
+        shape: Vec<usize>,
+        dtype: DType,
+    },
+    RngInteger {
+        low: i128,
+        high: i128,
+        shape: Vec<usize>,
+        dtype: DType,
+    },
     Multinomial {
         samples: usize,
         replacement: bool,
@@ -538,6 +548,10 @@ impl OpParams {
                 p.keepdim = *keepdim;
             }
             Histogram { bins, .. } => p.n = Some(*bins),
+            RngFloat { shape, dtype } | RngInteger { shape, dtype, .. } => {
+                p.shape = Some(shape.iter().map(|&n| n as i128).collect());
+                p.dtype = Some(*dtype);
+            }
             Multinomial { samples, .. } => p.n = Some(*samples),
             LengthsToMask { max_len, .. } => p.n = *max_len,
             Tensordot { left, right } => {

@@ -498,10 +498,65 @@ Python's `ExclusiveTensor(t)` create a private copy. Each update runs on
 a native CPU copy and replaces the private PJRT buffer after success.
 Aliases of the original tensor remain unchanged.
 
-Random sampling uses the native CPU generator and places the result on
-the requested CPU device. Host scalar queries such as `all_close`
-synchronize their operands. Use random draws, exclusive updates and host
-scalar queries outside the traced callback.
+Host scalar queries such as `all_close` synchronize their operands. Keep
+these queries, exclusive updates and mutable generators outside traces.
+
+## Data-dependent outputs on CPU
+
+For `argwhere`, `nonzero`, `mask_select`, boolean indexing,
+`unique_with_counts`, tensor repeat counts, `bincount` and
+`lengths_to_mask`, Rivet measures unresolved extents on the host. This
+synchronizes the operand that determines the size. Eager dispatch includes
+the resolved output specs in its primitive cache key. Different values
+with the same extents can reuse the executable.
+
+A concrete CPU JIT call traces again when a size depends on input values.
+It evaluates the subgraph producing the shape operand, then compiles a
+static PJRT program or reuses the cached module. Subgraphs may execute
+again in the compiled program. Use explicit bounds where possible to
+avoid synchronization and recompilation. Standalone IR and nested traces
+still require resolvable shapes.
+
+## Explicit random state on CPU
+
+`Tensor.rng_state(seed)` stores all 64 bits of a SplitMix64 stream in a
+scalar int64 tensor. Each draw returns samples and the next state. Pass
+the state as a regular argument to reuse a compiled graph across seeds.
+Reusing the same state reproduces the same draw, including when the
+samples determine an output length.
+
+```python
+import rivet as rv
+
+@rv.jit
+def choose(state, x):
+    mask, state = state.rng_randint(0, 2, x.shape, dtype="uint8")
+    return x.mask_select(mask), state
+
+state = rv.Tensor.rng_state(42, device="xla:cpu")
+x = rv.Tensor.ones((8,), device="xla:cpu")
+first, state = choose(state, x)
+second, state = choose(state, x)
+```
+
+```rust
+use rivet_core::{DType, Device, Tensor};
+
+fn main() -> rivet_core::Result<()> {
+    let state = Tensor::rng_state(42, &Device::xla_cpu())?;
+    let (x, state) = state.rng_rand(8, DType::F32)?;
+    let (mask, _next) = state.rng_randint(0, 2, x.shape(), DType::U8)?;
+    let _selected = x.mask_select(&mask)?;
+    Ok(())
+}
+```
+
+Both APIs also expose `rng_randn`, `rng_randperm`, `rng_multinomial` and
+`rng_categorical`. For a draw matching another tensor, pass its shape and
+dtype to `rng_rand` or `rng_randn`. The state and weights must share a
+device. XLA CPU uses registered custom calls with the same draw order as
+the native generator. The existing eager generator API synchronizes the
+next state before advancing the caller's stream.
 
 ## Device-resident PJRT buffers
 

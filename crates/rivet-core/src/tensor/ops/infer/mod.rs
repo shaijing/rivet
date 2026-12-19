@@ -515,6 +515,29 @@ pub(crate) fn special(c: &Context) -> Result<Vec<InferredTensor>> {
                 c.dynamic(vec![count], DType::I64),
             ])
         }
+        RngRand | RngRandn | RngRandint | RngRandperm | RngMultinomial => {
+            c.require(
+                d.is_empty() && x.dtype == DType::I64,
+                "expected a scalar i64 RNG state",
+            )?;
+            let draw = match c.id {
+                RngRandperm => c.tensor(&[c.n()?], DType::I64),
+                RngMultinomial => {
+                    let mut shape = c.xs[1].dims().to_vec();
+                    *shape.last_mut().ok_or(c.err("expected a class axis"))? = c.n()?;
+                    c.tensor(&shape, DType::I64)
+                }
+                _ => {
+                    let dtype = c.dtype()?;
+                    c.require(
+                        dtype.is_int() == (c.id == RngRandint),
+                        "invalid random output dtype",
+                    )?;
+                    c.tensor(&c.sizes()?, dtype)
+                }
+            };
+            Ok(vec![draw, c.tensor(&[], DType::I64)])
+        }
         Categorical | Multinomial => {
             let mut out = d.to_vec();
             out.pop().ok_or(c.err("expected a class axis"))?;

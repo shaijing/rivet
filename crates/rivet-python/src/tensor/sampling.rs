@@ -131,3 +131,79 @@ impl PyTensor {
         })
     }
 }
+
+fn pair((values, state): (Tensor, Tensor)) -> (PyTensor, PyTensor) {
+    (values.into(), state.into())
+}
+
+#[pymethods]
+impl PyTensor {
+    /// Create a scalar state for pure draws returning (samples, next_state).
+    #[staticmethod]
+    #[pyo3(signature=(seed, *, device="cpu"))]
+    fn rng_state(py: Python<'_>, seed: u64, device: &str) -> PyResult<Self> {
+        let device = device_from_name(device)?;
+        py.detach(|| Tensor::rng_state(seed, &device))
+            .map(Self::from)
+            .map_err(input_error)
+    }
+
+    #[pyo3(signature=(shape, *, dtype="float32"))]
+    fn rng_rand(&self, py: Python<'_>, shape: Vec<usize>, dtype: &str) -> PyResult<(Self, Self)> {
+        let dtype = dtype_from_name(dtype)?;
+        py.detach(|| self.inner.rng_rand(shape, dtype))
+            .map(pair)
+            .map_err(input_error)
+    }
+
+    #[pyo3(signature=(shape, *, dtype="float32"))]
+    fn rng_randn(&self, py: Python<'_>, shape: Vec<usize>, dtype: &str) -> PyResult<(Self, Self)> {
+        let dtype = dtype_from_name(dtype)?;
+        py.detach(|| self.inner.rng_randn(shape, dtype))
+            .map(pair)
+            .map_err(input_error)
+    }
+
+    #[pyo3(signature=(low, high, shape, *, dtype="int64"))]
+    fn rng_randint(
+        &self,
+        py: Python<'_>,
+        low: i128,
+        high: i128,
+        shape: Vec<usize>,
+        dtype: &str,
+    ) -> PyResult<(Self, Self)> {
+        let dtype = dtype_from_name(dtype)?;
+        py.detach(|| self.inner.rng_randint(low, high, shape, dtype))
+            .map(pair)
+            .map_err(input_error)
+    }
+
+    fn rng_randperm(&self, py: Python<'_>, n: usize) -> PyResult<(Self, Self)> {
+        py.detach(|| self.inner.rng_randperm(n))
+            .map(pair)
+            .map_err(input_error)
+    }
+
+    #[pyo3(signature=(weights, num_samples, replacement=false))]
+    fn rng_multinomial(
+        &self,
+        py: Python<'_>,
+        weights: &Self,
+        num_samples: usize,
+        replacement: bool,
+    ) -> PyResult<(Self, Self)> {
+        py.detach(|| {
+            self.inner
+                .rng_multinomial(&weights.inner, num_samples, replacement)
+        })
+        .map(pair)
+        .map_err(input_error)
+    }
+
+    fn rng_categorical(&self, py: Python<'_>, weights: &Self) -> PyResult<(Self, Self)> {
+        py.detach(|| self.inner.rng_categorical(&weights.inner))
+            .map(pair)
+            .map_err(input_error)
+    }
+}

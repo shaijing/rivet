@@ -38,6 +38,16 @@ macro_rules! integer {
 }
 integer!(usize, isize, i32, i64, u32);
 
+// The exclusive high bound for an i64 draw may be i64::MAX + 1.
+impl Field for i128 {
+    fn write(&self, out: &mut Vec<u64>) {
+        out.extend([*self as u64, (*self >> 64) as u64]);
+    }
+    fn read(input: &mut Words<'_>) -> Result<Self> {
+        Ok(i128::from(word(input)?) | (i128::from(word(input)?) << 64))
+    }
+}
+
 impl Field for f64 {
     fn write(&self, out: &mut Vec<u64>) {
         out.push(self.to_bits());
@@ -332,6 +342,8 @@ macro_rules! parameters {
     }
 }
 parameters! {
+    RngFloat { shape, dtype }, RngInteger { low, high, shape, dtype },
+    Multinomial { samples, replacement },
     Affine { mul, add }, Stats { dims, keepdim, correction },
     PadAxis { dim, left, right }, DimsKeep { dims, keepdim }, Triangular { options },
     OneHotAs { num_classes, dim, dtype, ignore_index },

@@ -46,7 +46,12 @@ fn native_kernel(id: OpId) -> bool {
     use OpId::*;
     matches!(
         id,
-        SliceAssign
+        RngRand
+            | RngRandn
+            | RngRandint
+            | RngRandperm
+            | RngMultinomial
+            | SliceAssign
             | SliceFill
             | Take
             | GatherNd

@@ -469,3 +469,77 @@ def test_cpu_invalid_kernel_attributes():
         (ValueError, RuntimeError), match="unknown CPU kernel parameters"
     ):
         client.compile_stablehlo(bad)(x).numpy()
+
+
+def test_explicit_rng_matches_generator_and_reuses_compilation():
+    def draws(state, weights):
+        u, state = state.rng_rand((2, 3))
+        z, state = state.rng_randn((3,), dtype="float64")
+        i, state = state.rng_randint(-(2**63), 2**63, (5,))
+        p, state = state.rng_randperm(7)
+        m, state = state.rng_multinomial(weights, 2)
+        c, state = state.rng_categorical(weights)
+        return u, z, i, p, m, c, state
+
+    weights = T([[0.0, 2.0, 1.0], [1.0, 2.0, 3.0]])
+    run = rv.XlaClient.cpu().jit(draws)
+    for seed in (2**64 - 1, 0, 2**64 - 1):
+        g = rv.Generator(seed)
+        expected = (
+            T.rand((2, 3), generator=g),
+            T.randn((3,), dtype="float64", generator=g),
+            T.randint(-(2**63), 2**63, (5,), generator=g),
+            T.randperm(7, generator=g),
+            weights.multinomial(2, generator=g),
+            weights.categorical(generator=g),
+            T.rng_state(g.state),
+        )
+        inputs = T.rng_state(seed, device=CPU), weights.to_device(CPU)
+        for outputs in (draws(*inputs), run(*inputs)):
+            for y, ref in zip(outputs, expected, strict=True):
+                assert y.device == CPU and y.dtype == ref.dtype
+                np.testing.assert_array_equal(y.cpu().numpy(), ref.numpy())
+    assert run.cache_info().misses == 1
+
+
+def test_rng_drives_dynamic_outputs():
+    def sample(state, x):
+        mask, next_state = state.rng_randint(0, 2, (1, 8), dtype="uint8")
+        selected = x.mask_select(mask)
+        return selected, selected.argwhere(), *selected.unique_with_counts(), next_state
+
+    run = rv.XlaClient.cpu().jit(sample)
+    x = T([[0, -1, 2, 3, -1, 2, 4, 0]] * 2, dtype="int32")
+    sizes = set()
+    for seed in (42, 1, 2, 42):
+        expected = sample(T.rng_state(seed), x)
+        actual = run(T.rng_state(seed, device=CPU), x.to_device(CPU))
+        sizes.add(actual[0].shape)
+        for y, ref in zip(actual, expected, strict=True):
+            np.testing.assert_array_equal(y.cpu().numpy(), ref.numpy())
+    assert len(sizes) > 1
+
+
+def test_dynamic_primitive_cache_uses_result_extent():
+    rv.XlaClient.clear_primitive_cache()
+    for values in ([0.0, -2.0, float("nan")], [0.0, 0.0, 0.0], [-1.0, 3.0, 0.0]):
+        x = T(values, dtype="float32")
+        actual = x.to_device(CPU).argwhere()
+        np.testing.assert_array_equal(actual.cpu().numpy(), x.argwhere().numpy())
+    info = rv.XlaClient.primitive_cache_info()
+    assert (info.misses, info.hits) == (2, 1)
+
+
+def test_rng_state_is_transactional():
+    g = rv.Generator(42)
+    with pytest.raises(RuntimeError, match="positive weights"):
+        T([0.0, 0.0], device=CPU).multinomial(1, generator=g)
+    assert g.state == 42
+    assert T.rand((0,), device=CPU, generator=g).shape == (0,)
+    assert g.state == 42
+    actual = T.randn((5,), device=CPU, generator=g)
+    ref = rv.Generator(42)
+    np.testing.assert_array_equal(
+        actual.cpu().numpy(), T.randn((5,), generator=ref).numpy()
+    )
+    assert g.state == ref.state

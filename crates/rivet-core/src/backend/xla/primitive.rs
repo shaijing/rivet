@@ -108,6 +108,7 @@ struct Key {
     id: OpId,
     inputs: Vec<TensorSpec>,
     params: Params,
+    dynamic: Option<Vec<TensorSpec>>,
 }
 
 // Preserve signed zero, NaN payloads and full-width integers in cache keys.
@@ -222,39 +223,7 @@ fn execute(
         return Err(Error::DeviceMismatch);
     }
     check_dtype(id, x.dtype(), supported_dtypes(id, location))?;
-    // PJRT results have fixed shapes. Data-dependent eager calls cannot
-    // reuse an executable keyed only by the input specs.
-    if matches!(
-        id,
-        OpId::Nonzero
-            | OpId::Argwhere
-            | OpId::MaskSelect
-            | OpId::UniqueWithCounts
-            | OpId::RepeatInterleaveCounts
-            | OpId::AdvancedIndex
-            | OpId::LengthsToMask
-            | OpId::BinCount
-    ) {
-        let specs = xs.iter().map(|x| x.spec().clone()).collect::<Vec<_>>();
-        if id
-            .primitive()
-            .abstract_eval(&specs, &params.infer_options())?
-            .tensors
-            .iter()
-            .any(|v| v.shape.contains(&None))
-        {
-            let host = xs.iter().map(|t| t.cpu()).collect::<Result<Vec<_>>>()?;
-            let replay = id
-                .primitive()
-                .ir
-                .ok_or_else(|| crate::ir::invalid("missing primitive"))?
-                .replay;
-            return replay(&host.iter().collect::<Vec<_>>(), &params)?
-                .iter()
-                .map(|t| t.to_device(x.device()))
-                .collect();
-        }
-    }
+    let dynamic = crate::ir::dynamic_outputs(id, xs, &params)?;
     if let OpParams::Scalar(s) = params
         && !matches!(id, OpId::Powf | OpId::Elu | OpId::LeakyRelu)
         && s.dtype() != x.dtype()
@@ -272,6 +241,7 @@ fn execute(
         |key| {
             key.id == id
                 && key.params == options
+                && key.dynamic == dynamic
                 && key.inputs.len() == xs.len()
                 && specs().eq(&key.inputs)
         },
@@ -279,10 +249,11 @@ fn execute(
             id,
             inputs: specs().cloned().collect(),
             params: options.clone(),
+            dynamic: dynamic.clone(),
         },
         || -> Result<_> {
             let inputs = specs().cloned().collect::<Vec<_>>();
-            let plan = crate::ir::primitive_program(id, &inputs, params)?;
+            let plan = crate::ir::primitive_program(id, &inputs, params, dynamic.clone())?;
             let text = plan.stablehlo_ir_with(crate::LoweringContext::for_location(location))?;
             client(location)?
                 .compile_generated(

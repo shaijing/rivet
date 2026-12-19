@@ -103,3 +103,26 @@ fn integer_statistics_preserve_full_width_in_eager_and_jit() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn explicit_state_drives_value_specialization() -> Result<()> {
+    use rivet_core::{DType, Generator};
+    let client = XlaClient::cpu()?;
+    let sample = |xs: &[Tensor]| {
+        let (labels, next) = xs[0].rng_randint(0, 3, 12, DType::I64)?;
+        Ok((labels.argwhere()?, next))
+    };
+    let run = client.jit(sample);
+    for seed in [0, u64::MAX, 13, 0] {
+        let mut g = Generator::new(seed);
+        let labels = Tensor::randint(0, 3, 12, DType::I64, &Device::Cpu, &mut g)?;
+        let expected = labels.argwhere()?;
+        let state = Tensor::rng_state(seed, client.device())?;
+        for (indices, next) in [sample(std::slice::from_ref(&state))?, run.call(&[state])?] {
+            assert_eq!(indices.dims(), expected.dims());
+            assert_eq!(indices.cpu()?.to_vec::<i64>()?, expected.to_vec::<i64>()?);
+            assert_eq!(next.cpu()?.to_scalar::<i64>()? as u64, g.state());
+        }
+    }
+    Ok(())
+}

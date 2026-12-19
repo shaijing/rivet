@@ -5,6 +5,7 @@ mod creation;
 mod elementwise;
 mod float;
 mod indexing;
+pub(crate) use indexing::masks::count_hits;
 mod layout;
 pub(crate) mod linalg;
 mod reduction;

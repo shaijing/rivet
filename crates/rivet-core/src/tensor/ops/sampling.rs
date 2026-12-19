@@ -7,6 +7,11 @@ use crate::{DType, Device, Error, Generator, Result, Shape};
 use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Sampling;
+    382: RngRand => Tensor::rng_rand, Composite, Fixed(1) -> Pair [shape, dtype] => special, NoKernel jvp(Zero) ir(RngFloat "rivet.rng_rand");
+    383: RngRandn => Tensor::rng_randn, Composite, Fixed(1) -> Pair [shape, dtype] => special, NoKernel jvp(Zero) ir(RngFloat "rivet.rng_randn");
+    384: RngRandint => Tensor::rng_randint, Composite, Fixed(1) -> Pair [low, high, shape, dtype] => special, NoKernel jvp(Zero) ir(RngInteger "rivet.rng_randint");
+    385: RngRandperm => Tensor::rng_randperm, Composite, Fixed(1) -> Pair [n] => special, NoKernel jvp(Zero) ir(Count "rivet.rng_randperm");
+    386: RngMultinomial => Tensor::rng_multinomial, Composite, Fixed(2) -> Pair [samples, replacement] => special, NoKernel jvp(Zero) ir(Multinomial "rivet.rng_multinomial");
     114: RandPerm => Tensor::randperm, Factory, Fixed(0) -> Tensor [n, device, rng] => factory, random jvp(Independent);
     120: Categorical => Tensor::categorical, Composite, Fixed(1) -> Tensor [rng] => special, NoKernel jvp(Zero);
     121: Multinomial => Tensor::multinomial, Kernel, Fixed(1) -> Tensor [samples, replacement, rng] => special, random jvp(Zero);
@@ -432,5 +437,115 @@ impl Eager<[&Tensor; 1], (usize, bool, &mut Generator)> for primitives::Multinom
             },
             rng,
         )
+    }
+}
+
+/// Functional draws return (samples, next_state). All 64 bits travel as a
+/// scalar i64 tensor so the state is a runtime operand even inside JIT.
+impl Tensor {
+    pub fn rng_state(seed: u64, device: &Device) -> Result<Self> {
+        Self::from_slice(&[seed as i64], (), device)
+    }
+
+    pub fn rng_rand(&self, shape: impl Into<Shape>, dtype: DType) -> Result<(Self, Self)> {
+        bind(primitives::RngRand, [self], (shape.into().dims(), dtype))
+    }
+
+    pub fn rng_randn(&self, shape: impl Into<Shape>, dtype: DType) -> Result<(Self, Self)> {
+        bind(primitives::RngRandn, [self], (shape.into().dims(), dtype))
+    }
+
+    pub fn rng_randint(
+        &self,
+        low: i128,
+        high: i128,
+        shape: impl Into<Shape>,
+        dtype: DType,
+    ) -> Result<(Self, Self)> {
+        Self::randint_width(low, high, dtype)?;
+        bind(
+            primitives::RngRandint,
+            [self],
+            (low, high, shape.into().dims(), dtype),
+        )
+    }
+
+    pub fn rng_randperm(&self, n: usize) -> Result<(Self, Self)> {
+        bind(primitives::RngRandperm, [self], n)
+    }
+
+    pub fn rng_multinomial(
+        &self,
+        weights: &Self,
+        samples: usize,
+        replacement: bool,
+    ) -> Result<(Self, Self)> {
+        bind(
+            primitives::RngMultinomial,
+            [self, weights],
+            (samples, replacement),
+        )
+    }
+
+    pub fn rng_categorical(&self, weights: &Self) -> Result<(Self, Self)> {
+        let (draw, state) = self.rng_multinomial(weights, 1, true)?;
+        Ok((draw.squeeze(draw.rank() - 1)?, state))
+    }
+
+    fn draw_with_state(
+        &self,
+        draw: impl FnOnce(&mut Generator) -> Result<Self>,
+    ) -> Result<(Self, Self)> {
+        if self.rank() != 0 || self.dtype() != DType::I64 {
+            return Err(Error::InvalidArgument {
+                op: "rng_state",
+                reason: "expected a scalar i64 RNG state",
+            });
+        }
+        let mut stream = Generator::new(self.to_scalar::<i64>()? as u64);
+        let values = draw(&mut stream)?;
+        Ok((values, Self::rng_state(stream.state(), self.device())?))
+    }
+}
+
+macro_rules! state_draw {
+    ($op:ident, $params:ty, $args:pat, |$rng:ident| $draw:expr) => {
+        impl Eager<[&Tensor; 1], $params> for primitives::$op {
+            type Output = (Tensor, Tensor);
+            fn eager(self, [state]: [&Tensor; 1], $args: $params) -> Result<Self::Output> {
+                state.draw_with_state(|$rng| $draw)
+            }
+        }
+    };
+}
+state_draw!(RngRand, (&[usize], DType), (shape, dtype), |g| {
+    Tensor::cpu_rand(shape, dtype, &Device::Cpu, g)
+});
+state_draw!(RngRandn, (&[usize], DType), (shape, dtype), |g| {
+    Tensor::cpu_randn(shape, dtype, &Device::Cpu, g)
+});
+state_draw!(
+    RngRandint,
+    (i128, i128, &[usize], DType),
+    (low, high, shape, dtype),
+    |g| Tensor::cpu_randint(low, high, shape, dtype, &Device::Cpu, g)
+);
+state_draw!(RngRandperm, usize, n, |g| Tensor::cpu_randperm(
+    n,
+    &Device::Cpu,
+    g
+));
+
+impl Eager<[&Tensor; 2], (usize, bool)> for primitives::RngMultinomial {
+    type Output = (Tensor, Tensor);
+    fn eager(
+        self,
+        [state, weights]: [&Tensor; 2],
+        (samples, replacement): (usize, bool),
+    ) -> Result<Self::Output> {
+        if state.device() != weights.device() {
+            return Err(Error::DeviceMismatch);
+        }
+        state.draw_with_state(|g| weights.cpu_multinomial(samples, replacement, g))
     }
 }

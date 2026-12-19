@@ -42,6 +42,9 @@ macro_rules! fields {
 }
 
 fields! {
+    RngFloat { shape: &[usize] [slice], dtype: DType };
+    RngInteger { low: i128, high: i128, shape: &[usize] [slice], dtype: DType };
+    Multinomial { samples: usize, replacement: bool };
     OneHotAs { num_classes: usize, dim: isize, dtype: DType, ignore_index: Option<i64> };
     Pad { padding: &[(usize,usize)] [slice], mode: PadMode };
     SliceScatter { dim: usize [axis], start: usize };

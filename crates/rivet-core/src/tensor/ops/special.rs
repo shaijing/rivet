@@ -37,13 +37,11 @@ where
 {
     #[cfg(feature = "xla")]
     if *device == Device::xla_cpu() {
-        // Consume the same stream as native CPU, committing it only when
-        // both sampling and placement succeed.
-        let mut rng = stream.clone();
-        let out = match (Op::ID, xs, params) {
-            (OpId::RandPerm, [], OpParams::RandPerm { n, .. }) => {
-                Tensor::cpu_randperm(*n, &Device::Cpu, &mut rng)?.to_device(device)?
-            }
+        // Synchronize the new state before committing an external stream.
+        // A failed draw never advances the caller's generator.
+        let state = Tensor::rng_state(stream.state(), device)?;
+        let (out, next) = match (Op::ID, xs, params) {
+            (OpId::RandPerm, [], OpParams::RandPerm { n, .. }) => state.rng_randperm(*n)?,
             (
                 OpId::Multinomial,
                 [x],
@@ -51,20 +49,29 @@ where
                     samples,
                     replacement,
                 },
-            ) => x
-                .cpu()?
-                .cpu_multinomial(*samples, *replacement, &mut rng)?
-                .to_device(device)?,
-            _ => Op::run(
-                &Device::Cpu,
-                (
-                    xs.try_into().map_err(|_| invalid_params(Op::ID))?,
-                    params,
-                    &mut rng,
-                ),
-            )?,
+            ) => state.rng_multinomial(x, *samples, *replacement)?,
+            (OpId::Rand, [], OpParams::Factory { shape, dtype, .. }) => {
+                state.rng_rand(shape, *dtype)?
+            }
+            (OpId::Randn, [], OpParams::Factory { shape, dtype, .. }) => {
+                state.rng_randn(shape, *dtype)?
+            }
+            (OpId::RandLike, [x], OpParams::None) => state.rng_rand(x.shape(), x.dtype())?,
+            (OpId::RandnLike, [x], OpParams::None) => state.rng_randn(x.shape(), x.dtype())?,
+            (
+                OpId::RandInt,
+                [],
+                OpParams::RandInt {
+                    low,
+                    high,
+                    shape,
+                    dtype,
+                    ..
+                },
+            ) => state.rng_randint(*low, *high, shape, *dtype)?,
+            _ => return Err(invalid_params(Op::ID)),
         };
-        *stream = rng;
+        stream.set_state(next.cpu()?.to_scalar::<i64>()? as u64);
         return Ok(out);
     }
     let xs = xs.try_into().map_err(|_| invalid_params(Op::ID))?;
