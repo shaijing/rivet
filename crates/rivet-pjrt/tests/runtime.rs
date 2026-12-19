@@ -26,7 +26,10 @@ fn check(client: PjrtClient, device: PjrtDevice) -> Result<()> {
     let x = client.put_bytes(&bytes(-2, 3), spec)?;
     let y = exe.run_buffers(std::slice::from_ref(&x))?;
     let z = exe.run_buffers(&y)?;
+    assert!(std::ptr::eq(y[0].spec(), &exe.outputs()[0]));
+    assert!(std::ptr::eq(y[0].spec(), z[0].spec()));
     drop((client, exe, y));
+    assert_eq!(z[0].spec(), x.spec());
     assert_eq!(z[0].device(), device);
     assert_eq!(z[0].to_bytes()?, bytes(-8, 12));
     assert_eq!(x.to_bytes()?, bytes(-2, 3));

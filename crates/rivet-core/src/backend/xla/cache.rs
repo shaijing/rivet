@@ -70,7 +70,7 @@ impl<K: Eq + Clone, V> Cache<K, V> {
     }
 
     // Compare borrowed keys in place and only allocate an owned key on a miss.
-    fn get_by<E>(
+    pub(super) fn get_by<E>(
         &self,
         matches: impl Fn(&K) -> bool,
         own: impl FnOnce() -> K,

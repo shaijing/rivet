@@ -113,10 +113,11 @@ struct Key {
 // Preserve signed zero, NaN payloads and full-width integers in cache keys.
 #[derive(Clone, PartialEq, Eq)]
 enum Params {
-    Structured(String),
+    Structured(&'static str, Vec<u64>),
     None,
     Scalar(DType, u64),
     Affine(u64, u64),
+    Axis(isize, bool),
     Axes(Vec<isize>, bool),
     Pad(isize, usize, usize),
     Triangular(crate::TriangularOptions),
@@ -124,6 +125,13 @@ enum Params {
 }
 
 impl Params {
+    fn axes(dims: &[isize], keepdim: bool) -> Self {
+        match dims {
+            [axis] => Self::Axis(*axis, keepdim),
+            _ => Self::Axes(dims.to_vec(), keepdim),
+        }
+    }
+
     fn key(p: &OpParams) -> Result<Self> {
         Ok(match p {
             OpParams::None => Self::None,
@@ -135,12 +143,15 @@ impl Params {
                 keepdim,
                 correction,
             } => Self::Stats(dims.clone(), *keepdim, *correction),
-            OpParams::Offset(axis) => Self::Axes(vec![*axis], false),
+            OpParams::Offset(axis) | OpParams::Dim(axis) => Self::Axis(*axis, false),
             OpParams::PadAxis { dim, left, right } => Self::Pad(*dim, *left, *right),
-            OpParams::Dim(axis) => Self::Axes(vec![*axis], false),
-            OpParams::Dims(dims) => Self::Axes(dims.clone(), false),
-            OpParams::DimsKeep { dims, keepdim } => Self::Axes(dims.clone(), *keepdim),
-            _ => Self::Structured(crate::ir::pack(p)?),
+            OpParams::Dims(dims) => Self::axes(dims, false),
+            OpParams::DimsKeep { dims, keepdim } => Self::axes(dims, *keepdim),
+            _ => {
+                // Use the exact typed fields without formatting a custom-call string.
+                let mut words = Vec::new();
+                Self::Structured(crate::ir::write_fields(p, &mut words)?, words)
+            }
         })
     }
 }
@@ -253,22 +264,35 @@ fn execute(
             rhs: s.dtype(),
         });
     }
-    let key = Key {
-        id,
-        inputs: xs.iter().map(|x| x.spec().clone()).collect(),
-        params: Params::key(&params)?,
-    };
-    let program = PROGRAMS.get(&key, || -> Result<_> {
-        let plan = crate::ir::primitive_program(id, &key.inputs, params)?;
-        let text = plan.stablehlo_ir_with(crate::LoweringContext::for_location(location))?;
-        client(location)?
-            .compile_generated(
-                &text,
-                plan.outputs()
-                    .map(|s| s.shape.elem_count().saturating_mul(s.dtype.size_in_bytes())),
-            )
-            .map_err(Error::Pjrt)
-    })?;
+    // Keep the lookup borrowed. Neither tensor handles nor their views
+    // belong in the cache. Only a miss needs owned input specs.
+    let options = Params::key(&params)?;
+    let specs = || xs.iter().map(|x| x.spec());
+    let program = PROGRAMS.get_by(
+        |key| {
+            key.id == id
+                && key.params == options
+                && key.inputs.len() == xs.len()
+                && specs().eq(&key.inputs)
+        },
+        || Key {
+            id,
+            inputs: specs().cloned().collect(),
+            params: options.clone(),
+        },
+        || -> Result<_> {
+            let inputs = specs().cloned().collect::<Vec<_>>();
+            let plan = crate::ir::primitive_program(id, &inputs, params)?;
+            let text = plan.stablehlo_ir_with(crate::LoweringContext::for_location(location))?;
+            client(location)?
+                .compile_generated(
+                    &text,
+                    plan.outputs()
+                        .map(|s| s.shape.elem_count().saturating_mul(s.dtype.size_in_bytes())),
+                )
+                .map_err(Error::Pjrt)
+        },
+    )?;
     // Keep common arities on the stack, including mixed exact/view inputs.
     let buffers: &[_] = match xs {
         [a] => &[a.pjrt_input()?],
@@ -291,6 +315,31 @@ fn execute(
 mod tests {
     use super::*;
     use crate::{Device, IrKind, OpScalar};
+
+    #[test]
+    fn parameter_keys_preserve_axes_and_float_bits() -> Result<()> {
+        let axis = Params::key(&OpParams::Dim(-1))?;
+        assert!(axis == Params::key(&OpParams::Dims(vec![-1]))?);
+        assert!(
+            axis != Params::key(&OpParams::DimsKeep {
+                dims: vec![-1],
+                keepdim: true
+            })?
+        );
+        assert!(axis != Params::key(&OpParams::Dim(0))?);
+        let close = |rtol| {
+            Params::key(&OpParams::Close {
+                rtol,
+                atol: 0.,
+                equal_nan: false,
+            })
+        };
+        assert!(close(-0.)? != close(0.)?);
+        let nan = f64::from_bits(0x7ff8_0000_0000_0001);
+        assert!(close(nan)? == close(nan)?);
+        assert!(close(nan)? != close(f64::from_bits(nan.to_bits() + 1))?);
+        Ok(())
+    }
 
     #[test]
     fn shared_compiled_primitives_match_native_execution() -> Result<()> {

@@ -10,7 +10,7 @@ use ryft_pjrt::{
 };
 use std::{
     collections::HashMap,
-    sync::{LazyLock, OnceLock},
+    sync::{Arc, LazyLock, OnceLock},
 };
 mod buffer;
 mod pending;
@@ -204,7 +204,7 @@ impl PjrtClient {
             executable,
             destinations: vec![],
             inputs,
-            outputs,
+            outputs: outputs.into(),
         })
     }
 }
@@ -214,7 +214,7 @@ pub struct PjrtExecutable {
     target: PjrtClient,
     executable: LoadedExecutable<'static>,
     inputs: Vec<BufferSpec>,
-    outputs: Vec<BufferSpec>,
+    outputs: Arc<[BufferSpec]>,
     destinations: Vec<usize>,
 }
 impl PjrtExecutable {
@@ -319,10 +319,10 @@ impl PjrtExecutable {
         result
             .outputs
             .into_iter()
-            .zip(&self.outputs)
             .enumerate()
-            .map(|(i, (b, s))| {
-                let mut output = self.target.wrap(b, s.clone(), fence.clone())?;
+            .map(|(i, b)| {
+                let metadata = buffer::Metadata::Output(Arc::clone(&self.outputs), i);
+                let mut output = self.target.wrap(b, metadata, fence.clone())?;
                 output.recyclable = self.destinations.binary_search(&i).is_ok();
                 Ok(output)
             })
@@ -364,7 +364,7 @@ mod tests {
             .unwrap()
             .donate_with_control_dependency()?;
         let fence = ExecutionFence::new(vec![buffer.ready()?]);
-        let x = client.wrap(buffer, spec.clone(), fence)?;
+        let x = client.wrap(buffer, buffer::Metadata::Owned(spec.clone()), fence)?;
         assert!(!x.is_ready()?);
         let (tx, rx) = mpsc::channel();
         let worker = std::thread::spawn(move || {
@@ -399,7 +399,7 @@ mod tests {
         let (failed, release) = raw.donate_with_control_dependency()?;
         let fence = ExecutionFence::new(vec![failed.ready()?]);
         client.device().track(&fence);
-        let failed = client.wrap(failed, spec, fence)?;
+        let failed = client.wrap(failed, buffer::Metadata::Owned(spec), fence)?;
         release(Some(ryft_pjrt::Error::aborted("injected failure")));
         assert!(failed.block_until_ready().is_err());
         assert!(failed.to_bytes().is_err());

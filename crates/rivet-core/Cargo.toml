@@ -101,3 +101,8 @@ harness = false
 name = "xla_gemm"
 harness = false
 required-features = ["xla"]
+
+[[bench]]
+name = "xla_eager"
+harness = false
+required-features = ["xla"]

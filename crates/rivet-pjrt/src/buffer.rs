@@ -55,6 +55,23 @@ impl BufferSpec {
     }
 }
 
+// Keep static output metadata alive independently of the executable.
+// Uploads already own their spec and need no additional allocation.
+#[derive(Clone)]
+pub(super) enum Metadata {
+    Owned(BufferSpec),
+    Output(Arc<[BufferSpec]>, usize),
+}
+
+impl Metadata {
+    fn spec(&self) -> &BufferSpec {
+        match self {
+            Self::Owned(spec) => spec,
+            Self::Output(outputs, i) => &outputs[*i],
+        }
+    }
+}
+
 /// Clones share the same immutable PJRT allocation.
 #[derive(Clone)]
 pub struct PjrtBuffer {
@@ -62,7 +79,7 @@ pub struct PjrtBuffer {
     pub(super) recyclable: bool,
     fence: ExecutionFence,
     target: PjrtClient,
-    spec: BufferSpec,
+    metadata: Metadata,
 }
 
 impl Drop for PjrtBuffer {
@@ -71,7 +88,7 @@ impl Drop for PjrtBuffer {
             && let Some(buffer) = self.inner.take().and_then(Arc::into_inner)
             && matches!(self.is_ready(), Ok(true))
         {
-            crate::pool::recycle(&self.spec, buffer);
+            crate::pool::recycle(self.spec(), buffer);
         }
     }
 }
@@ -85,7 +102,7 @@ impl PjrtBuffer {
     }
 
     pub fn spec(&self) -> &BufferSpec {
-        &self.spec
+        self.metadata.spec()
     }
     pub fn device(&self) -> PjrtDevice {
         self.target.device()
@@ -111,10 +128,10 @@ impl PjrtBuffer {
     /// Download dense row-major bytes in native byte order.
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
         self.block_until_ready()?;
-        let order = (0..self.spec.dims.len() as u64).rev().collect();
+        let order = (0..self.spec().dims.len() as u64).rev().collect();
         let layout = Layout::Tiled(TiledLayout::new(order, vec![]));
         let bytes = self.inner().copy_to_host(Some(layout))?.r#await()?;
-        if bytes.len() != self.spec.byte_len()? {
+        if bytes.len() != self.spec().byte_len()? {
             return Err(Error::Output("wrong host payload size"));
         }
         Ok(bytes)
@@ -142,20 +159,25 @@ impl PjrtClient {
         )?;
         let fence = ExecutionFence::new(vec![buffer.ready()?]);
         self.device().track(&fence);
-        self.wrap(buffer, spec, fence)
+        self.wrap(buffer, Metadata::Owned(spec), fence)
     }
 
     pub(super) fn wrap(
         &self,
         buffer: Buffer<'static>,
-        spec: BufferSpec,
+        metadata: Metadata,
         fence: ExecutionFence,
     ) -> Result<PjrtBuffer> {
         if buffer.device()?.id()? != self.id {
             return Err(Error::Output("wrong device"));
         }
+        let spec = metadata.spec();
         if buffer.element_type()? != spec.dtype.element()
-            || buffer.dimensions()? != spec.dimensions()
+            || !buffer
+                .dimensions()?
+                .iter()
+                .copied()
+                .eq(spec.dims.iter().map(|&d| d as u64))
         {
             return Err(Error::Output("shape or dtype mismatch"));
         }
@@ -164,7 +186,7 @@ impl PjrtClient {
             recyclable: false,
             fence,
             target: self.clone(),
-            spec,
+            metadata,
         })
     }
 }

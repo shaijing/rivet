@@ -3,7 +3,7 @@
 mod captures;
 pub(crate) use dialect::options::pack;
 #[cfg(feature = "xla")]
-pub(crate) use dialect::options::unpack;
+pub(crate) use dialect::options::{unpack, write_fields};
 mod cpu;
 #[cfg(feature = "xla")]
 pub(crate) use cpu::cpu_extension;

@@ -289,7 +289,7 @@ fn equation(input: &mut Words<'_>) -> Result<String> {
 
 macro_rules! parameters {
     ($($name:ident { $($field:ident),+ }),+ ; $($single:ident),+ $(,)?) => {
-        fn write_fields(p: &OpParams, words: &mut Vec<u64>) -> Result<&'static str> {
+        pub(crate) fn write_fields(p: &OpParams, words: &mut Vec<u64>) -> Result<&'static str> {
             Ok(match p {
                 $(OpParams::$name { $($field),+ } => {
                     $($field.write(words);)+
