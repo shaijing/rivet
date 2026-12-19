@@ -35,22 +35,23 @@ pub(crate) trait Kernel<Op: KernelSpec> {
     fn run(args: Op::Args<'_>) -> Op::Return;
 }
 
-pub(crate) trait SupportedDTypes<Op: KernelSpec> {
-    const DTYPES: &'static [DType];
+impl<Op: crate::cpu_kernels::HostCall> Kernel<Op> for Op {
+    #[inline]
+    fn run(args: Op::Args<'_>) -> Op::Return {
+        Op::host_call(args)
+    }
 }
 
 /// The marker selects the validation order and concrete backend implementation.
 #[inline]
-pub(crate) fn execute_on<'a, Op: TensorOp, Backend>(
+pub(crate) fn execute_on<'a, Op: TensorOp, Call: Kernel<Op>>(
     inputs: Op::Inputs<'a>,
     params: Op::Params<'a>,
-) -> Result<Op::Output>
-where
-    Backend: Kernel<Op> + SupportedDTypes<Op>,
-{
+    dtypes: &'static [DType],
+) -> Result<Op::Output> {
     let xs = inputs.as_ref();
     let first = xs[0];
-    let check_dtype = || infer::check_dtype(Op::ID, first.dtype(), Backend::DTYPES);
+    let check_dtype = || infer::check_dtype(Op::ID, first.dtype(), dtypes);
     // Structured inference checks support first. Point and reduction
     // rules report operand or axis errors before backend support.
     let check_first = Op::MIXED_INPUTS
@@ -73,7 +74,7 @@ where
     }
     let plan = Op::infer(&inputs, &params)?;
     // An identity shortcut must not expose an operation absent from the registry.
-    if !Backend::DTYPES.is_empty()
+    if !dtypes.is_empty()
         && let Some(output) = Op::identity(&inputs, &plan)
     {
         return Ok(output);
@@ -81,7 +82,7 @@ where
     if !check_first {
         check_dtype()?;
     }
-    <Backend as Kernel<Op>>::run((inputs, params, plan))
+    Call::run((inputs, params, plan))
 }
 
 // Backend macros need only the operation name, independent of its frontend family.
@@ -225,7 +226,6 @@ macro_rules! declare {
     (@plan $rule:ident) => { () };
     (@op $out:ident $kind:ident $id:ident $n:literal [$($rule:ident)?] $params:ty, $plan:ty |$xs:ident, $p:pat_param| $body:expr $(; $extra:item)?) => {
         pub(crate) struct $id;
-        $crate::backend::dispatch::bind!($id);
         impl $crate::tensor::ops::typed::TensorOp for $id {
             const ID: $crate::OpId = $crate::OpId::$id;
             const SIGNATURE: $crate::KernelSignature = $crate::KernelSignature::$kind;

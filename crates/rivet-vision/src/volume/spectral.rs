@@ -1,7 +1,7 @@
 use super::{VolumeSample, resample::IntoVolumeFloat};
 use crate::errors::{RivetResult, invalid_argument};
 use crate::{Generator, transforms::degradation::frequency::Fft3};
-use rivet_core::{CpuStorageRef, DType, Tensor, TensorElement};
+use rivet_core::{DType, HostStorageRef, Tensor, TensorElement};
 use rustfft::num_complex::Complex64;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -79,10 +79,10 @@ fn spectral_filter(
 ) -> RivetResult<Tensor> {
     let input = input.contiguous()?;
     let count = input.elem_count();
-    input.with_cpu_storage(|storage, layout| {
+    input.with_host_storage(|storage, layout| {
         let start = layout.start_offset();
         Ok(match storage {
-            CpuStorageRef::U8(v) => reconstruct(
+            HostStorageRef::U8(v) => reconstruct(
                 &input,
                 &v[start..start + count],
                 shape,
@@ -90,7 +90,7 @@ fn spectral_filter(
                 filter,
                 |v| v.round() as u8,
             ),
-            CpuStorageRef::F32(v) => reconstruct(
+            HostStorageRef::F32(v) => reconstruct(
                 &input,
                 &v[start..start + count],
                 shape,
@@ -184,11 +184,11 @@ impl VolumeSample {
         order.swap(config.axis, 2);
         let input = self.volume.permute(&order)?.contiguous()?;
         let channels = input.dims().get(3).copied().unwrap_or(1);
-        let output = input.with_cpu_storage(|storage, layout| {
+        let output = input.with_host_storage(|storage, layout| {
             let start = layout.start_offset();
             let end = start + input.elem_count();
             match storage {
-                CpuStorageRef::U8(v) => ghost_lines(
+                HostStorageRef::U8(v) => ghost_lines(
                     &input,
                     &v[start..end],
                     length,
@@ -197,7 +197,7 @@ impl VolumeSample {
                     intensity,
                     |v| v.round() as u8,
                 ),
-                CpuStorageRef::F32(v) => ghost_lines(
+                HostStorageRef::F32(v) => ghost_lines(
                     &input,
                     &v[start..end],
                     length,

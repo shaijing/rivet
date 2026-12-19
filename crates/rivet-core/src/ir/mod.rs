@@ -2,21 +2,17 @@
 //! Context-bound handles never enter tensors or the frozen execution plan.
 mod captures;
 pub(crate) use dialect::options::pack;
-#[cfg(feature = "xla")]
 pub(crate) use dialect::options::{unpack, write_fields};
 mod cpu;
-#[cfg(feature = "xla")]
 pub(crate) use cpu::cpu_extension;
-pub(crate) use cpu::{CPU_KERNEL, cpu_kernel};
+pub(crate) use cpu::{CPU_KERNEL, cpu_kernel, precise_kernel};
 
 mod dialect;
 mod hlo;
-#[cfg(feature = "xla-cuda-13")]
+#[cfg(feature = "cuda-13")]
 pub(crate) use hlo::CUDA_TRSM_TARGET;
-#[cfg(feature = "xla")]
 pub(crate) use hlo::view_module;
 pub use hlo::{LoweringContext, LoweringTarget};
-#[cfg(feature = "xla")]
 pub(crate) use hlo::{TRSM_TARGET, factor_target};
 pub(crate) mod rules;
 use crate::{
@@ -148,12 +144,10 @@ pub fn trace_jit<O: DiffValue>(
     trace(TransformKind::Jit, f, inputs, None)?.freeze()
 }
 
-#[cfg(feature = "xla")]
 pub(crate) use dialect::scalar_bits;
 
 /// A value-dependent primitive can share its executable with other inputs
 /// yielding the same output signature. Static calls skip all device reads.
-#[cfg(feature = "xla")]
 pub(crate) fn dynamic_outputs(
     id: OpId,
     xs: &[&Tensor],
@@ -172,7 +166,6 @@ pub(crate) fn dynamic_outputs(
 
 /// A single typed call already has all its operands and parameters. Build
 /// the one-step plan directly, without a nested transform or tracer replay.
-#[cfg(feature = "xla")]
 pub(crate) fn primitive_program(
     id: OpId,
     inputs: &[TensorSpec],
@@ -209,7 +202,6 @@ pub(crate) fn primitive_program(
 
 /// Internal JIT entry. The boolean marks an invocation-specific plan which
 /// must never be reused by input signature alone.
-#[cfg(feature = "xla")]
 #[doc(hidden)]
 pub fn trace_cpu_call<O: DiffValue>(
     f: impl FnOnce(&[Tensor]) -> Result<O>,

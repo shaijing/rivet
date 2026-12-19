@@ -656,7 +656,7 @@ mod tests {
 }
 
 pub(in crate::transforms) fn random_gamma(input: &Tensor, exponent: f64) -> RivetResult<Tensor> {
-    use rivet_core::CpuStorageRef;
+    use rivet_core::HostStorageRef;
 
     if !matches!(input.dims(), [h, w, c] if *h > 0 && *w > 0 && *c > 0)
         || !matches!(input.dtype(), DType::U8 | DType::F32)
@@ -669,8 +669,8 @@ pub(in crate::transforms) fn random_gamma(input: &Tensor, exponent: f64) -> Rive
         return Ok(input.clone());
     }
     let input = input.contiguous()?;
-    Ok(input.with_cpu_storage(|storage, layout| match storage {
-        CpuStorageRef::U8(values) => {
+    Ok(input.with_host_storage(|storage, layout| match storage {
+        HostStorageRef::U8(values) => {
             let lut = GammaConfig::new(exponent, 1.0).lut();
             Tensor::from_exact_iter(
                 crate::transforms::contiguous_values(values, layout)?
@@ -680,7 +680,7 @@ pub(in crate::transforms) fn random_gamma(input: &Tensor, exponent: f64) -> Rive
                 input.device(),
             )
         }
-        CpuStorageRef::F32(values) => Tensor::from_exact_iter(
+        HostStorageRef::F32(values) => Tensor::from_exact_iter(
             crate::transforms::contiguous_values(values, layout)?
                 .iter()
                 .map(|&v| f64::from(v.clamp(0.0, 1.0)).powf(exponent) as f32),
@@ -698,7 +698,7 @@ pub(in crate::transforms) fn random_brightness_contrast(
     brightness_by_max: bool,
     safe: bool,
 ) -> RivetResult<Tensor> {
-    use rivet_core::CpuStorageRef;
+    use rivet_core::HostStorageRef;
     let [h, w, channels] = *input.dims() else {
         return Err(invalid_argument(
             "RandomBrightnessContrast expects HWC input",
@@ -724,8 +724,8 @@ pub(in crate::transforms) fn random_brightness_contrast(
         (gain, offset.clamp(0.0, 1.0 - gain))
     };
     let input = input.contiguous()?;
-    Ok(input.with_cpu_storage(|storage, layout| match storage {
-        CpuStorageRef::U8(values) => {
+    Ok(input.with_host_storage(|storage, layout| match storage {
+        HostStorageRef::U8(values) => {
             let pixels = crate::transforms::contiguous_values(values, layout)?;
             let mean = if brightness_by_max || contrast == 1.0 {
                 0
@@ -752,7 +752,7 @@ pub(in crate::transforms) fn random_brightness_contrast(
                 input.device(),
             )
         }
-        CpuStorageRef::F32(values) => {
+        HostStorageRef::F32(values) => {
             let pixels = crate::transforms::contiguous_values(values, layout)?;
             let mean = if brightness_by_max || contrast == 1.0 {
                 0.0
@@ -792,7 +792,7 @@ pub(in crate::transforms) fn hue_saturation_value(
     input: &Tensor,
     shifts: [f64; 3],
 ) -> RivetResult<Tensor> {
-    use rivet_core::CpuStorageRef;
+    use rivet_core::HostStorageRef;
 
     let [h, w, channels] = *input.dims() else {
         return Err(invalid_argument(
@@ -841,7 +841,7 @@ pub(in crate::transforms) fn hue_saturation_value(
         rgb.map(|v0| v0 + (v - c))
     };
     let input = input.contiguous()?;
-    Ok(input.with_cpu_storage(|storage, layout| {
+    Ok(input.with_host_storage(|storage, layout| {
         macro_rules! write_hsv {
             ($values:expr, $normalizer:expr, $finish:expr) => {{
                 let pixels = crate::transforms::contiguous_values($values, layout)?;
@@ -869,10 +869,10 @@ pub(in crate::transforms) fn hue_saturation_value(
             }};
         }
         match storage {
-            CpuStorageRef::U8(values) => {
+            HostStorageRef::U8(values) => {
                 write_hsv!(values, 1.0 / 255.0, |v: f64| (v * 255.0).round() as u8)
             }
-            CpuStorageRef::F32(values) => write_hsv!(values, 1.0, |v| v as f32),
+            HostStorageRef::F32(values) => write_hsv!(values, 1.0, |v| v as f32),
             _ => unreachable!(),
         }
     })?)
@@ -934,7 +934,7 @@ impl ColorizeConfig {
         input: &Tensor,
         rng: &mut Generator,
     ) -> RivetResult<Tensor> {
-        use rivet_core::CpuStorageRef;
+        use rivet_core::HostStorageRef;
 
         let [h, w, 1] = *input.dims() else {
             return Err(invalid_argument("Colorize requires HWC grayscale input"));
@@ -971,8 +971,8 @@ impl ColorizeConfig {
             std::array::from_fn::<_, 3, _>(|i| a[i] + t * (b[i] - a[i]))
         };
         let input = input.contiguous()?;
-        Ok(input.with_cpu_storage(|storage, layout| match storage {
-            CpuStorageRef::U8(values) => {
+        Ok(input.with_host_storage(|storage, layout| match storage {
+            HostStorageRef::U8(values) => {
                 let lut: [[u8; 3]; 256] =
                     std::array::from_fn(|v| map(v as f64).map(|c| c.round() as u8));
                 let values = crate::transforms::contiguous_values(values, layout)?;
@@ -985,7 +985,7 @@ impl ColorizeConfig {
                     Ok(())
                 })
             }
-            CpuStorageRef::F32(values) => {
+            HostStorageRef::F32(values) => {
                 let values = crate::transforms::contiguous_values(values, layout)?;
                 Tensor::from_exact_writer([h, w, 3], input.device(), |out| {
                     for &value in values {
@@ -1006,7 +1006,7 @@ pub(in crate::transforms) fn exposure_matching(
     target: f64,
     gain_range: Option<(f64, f64)>,
 ) -> RivetResult<Tensor> {
-    use rivet_core::CpuStorageRef;
+    use rivet_core::HostStorageRef;
     if !matches!(input.dims(), [h, w, c] if *h > 0 && *w > 0 && *c > 0)
         || !matches!(input.dtype(), DType::U8 | DType::F32)
     {
@@ -1019,8 +1019,8 @@ pub(in crate::transforms) fn exposure_matching(
         gain_range.map_or(ratio, |(lo, hi)| ratio.clamp(lo, hi))
     };
     let input = input.contiguous()?;
-    Ok(input.with_cpu_storage(|storage, layout| match storage {
-        CpuStorageRef::U8(values) => {
+    Ok(input.with_host_storage(|storage, layout| match storage {
+        HostStorageRef::U8(values) => {
             let pixels = crate::transforms::contiguous_values(values, layout)?;
             let sum: u64 = pixels.iter().map(|&v| u64::from(v)).sum();
             if sum == 0 {
@@ -1037,7 +1037,7 @@ pub(in crate::transforms) fn exposure_matching(
                 input.device(),
             )
         }
-        CpuStorageRef::F32(values) => {
+        HostStorageRef::F32(values) => {
             let pixels = crate::transforms::contiguous_values(values, layout)?;
             let sum = pixels.iter().map(|&v| f64::from(v)).sum::<f64>();
             if sum <= 0.0 {

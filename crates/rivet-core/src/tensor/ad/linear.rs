@@ -316,25 +316,11 @@ impl Tangent {
     }
 }
 
-// CUDA supports concatenation but has no general padding kernel. Build
-// basis directions and adjoints on the original device in either case.
 pub(super) fn zero_pad(x: &Tensor, axis: usize, left: usize, right: usize) -> Result<Tensor> {
     if left == 0 && right == 0 {
         return Ok(x.clone());
     }
-    if x.device().is_native_cpu() || x.device().backend() == crate::BackendKind::Xla {
-        return x.pad_with_zeros(axis, left, right);
-    }
-    let pad = |width| {
-        let mut shape = x.dims().to_vec();
-        shape[axis] = width;
-        Tensor::zeros(shape, x.dtype(), x.device())
-    };
-    match (left, right) {
-        (0, n) => Tensor::cat(&[x, &pad(n)?], axis),
-        (n, 0) => Tensor::cat(&[&pad(n)?, x], axis),
-        (l, r) => Tensor::cat(&[&pad(l)?, x, &pad(r)?], axis),
-    }
+    x.pad_with_zeros(axis, left, right)
 }
 
 pub(super) fn zeros(s: &TensorSpec) -> Result<Tensor> {

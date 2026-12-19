@@ -458,10 +458,6 @@ impl Eager<[&Tensor; 1], ()> for primitives::ArgMaxAbs {
     type Output = usize;
 
     fn eager(self, [this]: [&Tensor; 1], (): ()) -> Result<Self::Output> {
-        #[cfg(feature = "xla")]
-        if *this.device() == crate::Device::xla_cpu() {
-            return this.cpu()?.argmax_abs();
-        }
         crate::tensor::ops::special::output::<markers::ArgMaxAbs>(&[this], &OpParams::None)
     }
 }

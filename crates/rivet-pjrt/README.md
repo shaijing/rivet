@@ -1,7 +1,7 @@
 # rivet-pjrt
 
 Run static StableHLO modules on one CPU or CUDA 13 device through
-`ryft-pjrt`. The crate builds independently of Rivet tensors and CubeCL.
+`ryft-pjrt`. The crate builds independently of Rivet tensors.
 It handles PJRT initialization, device selection, signature validation,
 byte transfers and asynchronous execution. Use [rivet-xla](../rivet-xla)
 for Rivet Tensor conversion, tracing, JIT and compilation caches.

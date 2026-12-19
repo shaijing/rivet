@@ -72,7 +72,7 @@ for zero padding. Only `mode="constant"` accepts an explicit value.
 
 ## Device contract
 
-CPU is the only implemented device. The capability query checks a data dtype
+CPU computation uses XLA through PJRT. The capability query checks a data dtype
 on that device. Shape compatibility, index dtype, auxiliary masks and memory
 limits are checked by the operation itself.
 
@@ -100,7 +100,7 @@ assert y.is_contiguous() and not y.same_storage(x)
 | `Matmul`, `LogSumExp` | `matmul`, `log_sum_exp` | F16, BF16, F32, F64 |
 
 The [operation registry](../crates/rivet-core/src/tensor/ops/registry.rs) and
-[CPU registry](../crates/rivet-core/src/backend/native/registry/mod.rs) also cover
+[CPU registry](../crates/rivet-core/src/cpu_kernels/registry/mod.rs) also cover
 the [tensor processing operations](tensor-parity.md). Use the exact, case-sensitive registry
 names in `supports`. These identify backend operations, including operations
 invoked through Python operators such as `add` for `x + y`. A registered name
@@ -142,22 +142,21 @@ top-level modules `device`, `dtype`, `layout`, `shape`, `storage` and
 | Operation identities and scalar contracts | [registry](../crates/rivet-core/src/tensor/ops/registry.rs) and [element](../crates/rivet-core/src/tensor/ops/element.rs) |
 | Device selection and allocation | [tensor/device.rs](../crates/rivet-core/src/tensor/device.rs) |
 | Shared backend contracts | [device and storage](../crates/rivet-core/src/backend/mod.rs), [kernel metadata](../crates/rivet-core/src/backend/definition.rs), [fixed-arity kernels](../crates/rivet-core/src/tensor/ops/typed.rs) and [special contracts](../crates/rivet-core/src/tensor/ops/special.rs) |
-| CPU adapters | [storage and layouts](../crates/rivet-core/src/backend/native/adapter.rs), [whole operands](../crates/rivet-core/src/backend/native/kernels/linalg/matmul.rs), [factories](../crates/rivet-core/src/backend/native/kernels/creation/factory.rs), [mutations](../crates/rivet-core/src/backend/native/kernels/linalg/bindings.rs), [joins](../crates/rivet-core/src/backend/native/kernels/layout/join.rs), [indexing](../crates/rivet-core/src/backend/native/kernels/indexing/gather_scatter.rs) |
+| CPU adapters | [storage and layouts](../crates/rivet-core/src/cpu_kernels/adapter.rs), [whole operands](../crates/rivet-core/src/cpu_kernels/kernels/linalg/matmul.rs), [factories](../crates/rivet-core/src/cpu_kernels/kernels/creation/factory.rs), [mutations](../crates/rivet-core/src/cpu_kernels/kernels/linalg/bindings.rs), [joins](../crates/rivet-core/src/cpu_kernels/kernels/layout/join.rs), [indexing](../crates/rivet-core/src/cpu_kernels/kernels/indexing/gather_scatter.rs) |
 | Logical storage and device transfers | [tensor/storage](../crates/rivet-core/src/tensor/storage/mod.rs) |
-| Typed methods and scalar specialization | [internal contracts](../crates/rivet-core/src/tensor/ops/internal_kernel.rs), [linear](../crates/rivet-core/src/backend/native/kernels/linalg/adapter/mod.rs) |
-| Native allocation, typed views and kernels | [backend/native](../crates/rivet-core/src/backend/native/mod.rs) |
+| Typed methods and scalar specialization | [internal contracts](../crates/rivet-core/src/tensor/ops/internal_kernel.rs), [linear](../crates/rivet-core/src/cpu_kernels/kernels/linalg/adapter/mod.rs) |
+| Aligned host allocations and typed views | [rivet-host](../crates/rivet-host/README.md) |
+| CPU custom calls | [cpu_kernels](../crates/rivet-core/src/cpu_kernels/mod.rs) |
 
-Import `BackendDevice`, `BackendStorage` and `KernelDef` from `rivet_core::backend`.
-CPU types and constants such as `CpuDevice`, `CpuStorage` and `CPU_KERNELS`
-are exported by `rivet_core::backend::native` and the crate root.
+Use `rivet_core::HostStorage` and `rivet_core::HostBuffer` for host data.
 
 Use `rivet_core::tensor::ops` for operation identifiers and options. Each
 operation family owns its parameters. The [spatial inference rules](../crates/rivet-core/src/tensor/ops/infer/spatial.rs)
 validate ranks, channels and output dimensions before dispatch. The
-[spatial backend](../crates/rivet-core/src/backend/native/kernels/spatial/adapter.rs) creates
+[spatial backend](../crates/rivet-core/src/cpu_kernels/kernels/spatial/adapter.rs) creates
 batched NCHW views, calls the selected kernel and restores unbatched outputs.
 Keep operation dispatch in the backend and outside element loops. Use
-`Storage` for allocation access, materialization and transfers.
+`PjrtStorage` for allocation access, materialization and transfers.
 
 ### Logical primitives
 
@@ -415,7 +414,7 @@ declaration. Register new families in [registry.rs](../crates/rivet-core/src/ten
 Slots determine the order of `OpId::all()`, `PRIMITIVES` and Python queries.
 The compiler checks for missing definitions, unused registrations and
 duplicate keys. Register CPU support separately in the owning backend module.
-For example, the native spatial module includes `Conv2d` in the `FLOATS`
+For example, the CPU spatial module includes `Conv2d` in the `FLOATS`
 group of its `cpu_kernels!` declaration.
 
 Use `OpId::Matmul.primitive()` to inspect a single entry or iterate over
@@ -494,24 +493,21 @@ These declarations select static kernel contracts.
 70: Cumsum => Tensor::cumsum, Kernel, Fixed(1) -> Tensor [dim] => order, Typed(Axis) jvp(Linear);
 ```
 
-Every direct implementation uses `Kernel<Op>::run`. The operation's
+Typed CPU callbacks use `Kernel<Op>::run`. The operation's
 `KernelSpec` defines the borrowed argument tuple and return type. Random
 operations include a mutable generator and mutations borrow exclusive
 destinations. Internal primitives use the same contract for validated
 iterators, predicates and writers without adding public operation IDs.
 
 The [shared dispatch module](../crates/rivet-core/src/backend/dispatch.rs)
-selects the device at runtime. Each branch calls a statically bound
-`Kernel<Op>`. For public direct operations, `SupportedDTypes<Op>::DTYPES`
-describes the backend's dtype support. The CUDA registry generates both
-these lists and the metadata used by capability queries. Missing CUDA
-kernels get typed implementations that return `UnsupportedBackendOperation`
-and stay out of the capability table. Special operations and internal
-primitives pass borrowed arguments through `Dispatch` unchanged.
+routes compiled operations to PJRT. The [primitive compiler](../crates/rivet-core/src/backend/xla/primitive.rs)
+defines the dtypes supported by StableHLO and the CPU custom calls.
+Unsupported kernels return `UnsupportedBackendOperation`. Internal host
+helpers receive borrowed arguments through `Dispatch`.
 
 For these declarations, `define_ops!` generates a marker implementing
 `TensorOp`. Its associated types specify inputs, parameters, plan and output.
-`execute::<Op>()` selects the device, validates inputs and computes the plan.
+Inside a CPU callback, `execute::<Op>()` validates inputs and computes the plan.
 An identity rule can return the original storage, for example for a scalar
 cumulative sum. Otherwise the device runs its `Kernel<Op>` implementation.
 Reduction execution and metadata inference share a plan that resolves
@@ -547,7 +543,7 @@ The registry identifies mutations with `OpKind::InPlace`. Rust callers can trans
 `ExclusiveTensor::copy_from_tensor`. Both types expose borrowed metadata
 through `spec()` and `layout()`. Transferring ownership preserves the shape,
 strides and element offset. Rust's `ExclusiveTensor::into_parts()` returns
-`(Storage, StridedLayout, TensorSpec)` and consumes the handle.
+`(PjrtStorage, StridedLayout, TensorSpec)` and consumes the handle.
 
 The destination counts as the first operand in the schema. Named updates
 such as `axpy` borrow immutable tensors. `rotate` and `swap` require a
@@ -680,7 +676,7 @@ require a contiguous copy or fail its layout check.
 
 Use `T: WithDType` for the scalar-to-dtype mapping. Generic functions that
 construct or read tensors now require `T: TensorElement`. Move direct CPU
-storage conversions to `rivet_core::backend::native::CpuElement`.
+storage conversions to `rivet_core::cpu_kernels::CpuElement`.
 The built-in scalar types implement all three traits.
 
 ```rust
@@ -699,8 +695,8 @@ For a backed value, `Tensor::layout()?` returns a copyable `LayoutRef` that borr
 and the tensor's `StridedLayout` (element strides and start offset).
 The tensor node stores its identity and `TensorSpec` separately from
 `TensorRepr`. The `Concrete` variant pairs shared storage
-(`Arc<Storage>`) with a physical layout. An `ExclusiveTensor` always
-owns its storage directly through `ConcreteTensor<Storage>`.
+(`Arc<PjrtStorage>`) with a physical layout. An `ExclusiveTensor` always
+owns its storage directly through `ConcreteTensor<PjrtStorage>`.
 View transformations return an owned `Layout`. Call `layout.as_ref()` to
 pass it to a kernel or `tensor.layout()?.to_owned()` to retain a layout
 independently of the tensor.
@@ -719,120 +715,33 @@ assert view.storage_bounds() == (5, 10)
 view.validate_for_storage(11)  # The last element is at offset 10.
 ```
 
-## Native CPU backend
+## CPU execution
 
-Import the CPU device and storage types from `rivet_core::backend`.
-The [native backend](../crates/rivet-core/src/backend/native/mod.rs)
-exports the element traits directly, for example
-`rivet_core::backend::native::BinaryElement`. Its
-[device](../crates/rivet-core/src/backend/native/device.rs) handles
-allocation and capability queries. Its
-[storage](../crates/rivet-core/src/backend/native/storage/mod.rs) implements
-layout-aware copying and casting. The
-[kernels](../crates/rivet-core/src/backend/native/kernels/mod.rs)
-are internal to the crate.
+`Device::Cpu` (Python `cpu`) supports host reads and exclusive writes.
+`Device::Cuda(index)` (Python `cuda:N`) uses opaque PJRT storage.
 
-### Kernel registrations and capabilities
+A data writer initializes host storage directly. The first compiled use
+uploads it to PJRT. Subsequent operations reuse the shared buffer. A result
+starts with its PJRT allocation and materializes a host mirror on first CPU
+access. Exclusive writes discard the cached upload. A previously exported
+PJRT handle keeps its original immutable values.
 
-The native backend separates storage, binding and computation.
+The [primitive compiler](../crates/rivet-core/src/backend/xla/primitive.rs)
+selects StableHLO or a registered CPU custom call. CPU custom calls reuse
+[typed kernels](../crates/rivet-core/src/cpu_kernels/mod.rs) internally.
+Host access, factories and exclusive updates also use private helpers.
+The CPU device exposes no direct kernel registrations. Query
+`Device::supported_dtypes` or Python `Tensor.supported_dtypes` for operation
+support. The XLA CPU runtime is included in the default build.
 
-- [Storage](../crates/rivet-core/src/backend/native/storage/mod.rs) owns aligned
-  allocation, typed access and logical copies.
-- [Adapters](../crates/rivet-core/src/backend/native/adapter.rs) borrow tensor
-  inputs and validate finished outputs.
-- [Bindings](../crates/rivet-core/src/backend/native/bindings.rs) generate
-  `Kernel<Op>` implementations and metadata from `cpu_kernels!`.
-- [Kernel families](../crates/rivet-core/src/backend/native/kernels/mod.rs)
-  group implementations by operation. Add a new registration table to
-  `FAMILIES` here. A helper used only by one family stays in its directory.
+## PJRT devices
 
-The [CPU registry](../crates/rivet-core/src/backend/native/registry/mod.rs)
-assembles the backend modules' declarations into `CPU_KERNELS` at compile
-time. Each `KernelDef` records the operation ID and supported primary data
-types. Its slot is indexed by the same `OpId` as `PRIMITIVES`. This includes
-factories, transfers, exclusive operations and operations currently implemented
-by typed tensor methods over CPU storage. The same declarations generate trait
-implementations. `Device::kernel` exposes capability metadata.
-
-```rust,ignore
-Add: Point(|[(x, l), (y, r)]| pair!(x, l, y, r, Arithmetic::add)),
-Cumsum: Axis(|[(x, l)], axis| x.scan(l, axis, Scan::Sum)),
-Matmul: TypedStructured(|[x, y], shape| matmul(x, y, shape)),
-```
-
-The compiler checks each implementation against the frontend contract.
-Point kernels receive storage and layout pairs. Axis kernels also receive
-a normalized axis. Reduction kernels use a validated plan to select a
-single-axis, global or grouped implementation. Factory and exclusive
-contracts carry generator state and mutable destinations where required.
-Python exposes `kernel_signature` and `function_bound` through
-`Tensor.op_info()` and `Tensor.op_registry()`.
-
-Views and composites have empty kernel slots. CPU views support all storage
-types. Each family declares its composite dtype contracts alongside its
-kernels, for example `Mv: Composite` in the `FLOATS` group. The registry
-checks coverage at compile time and indexes dtype support by `OpId`.
-
-Rust callers constructing kernel metadata must pass the actual signature
-to `KernelDef::new(id, dtypes, signature)`. The former `Typed` placeholder
-has been removed. Python reports `None` for views and composites.
-Use `supports` or `supported_dtypes` to check whether an operation is available.
-Use `kernel` and `kernels` to inspect direct registrations.
-
-```rust
-use rivet_core::{CPU_KERNELS, DType, Device, OpId};
-
-let cpu = Device::Cpu;
-let kernel = cpu.kernel(OpId::Matmul).expect("registered CPU matrix product");
-assert_eq!(Some(kernel), CPU_KERNELS[OpId::Matmul as usize].as_ref());
-assert!(kernel.supports(DType::F32));
-assert!(cpu.kernel(OpId::Transpose).is_none());
-assert!(cpu.supported_dtypes(OpId::Transpose).contains(&DType::I64));
-```
-
-```python
-from rivet import Tensor
-
-x = Tensor.ones((1,))
-kernels = dict(x.kernel_definitions())
-assert "transpose" not in kernels
-assert "int64" in x.supported_dtypes("transpose")
-assert x.supported_dtypes("broadcast_matmul") == kernels["matmul"]
-```
-
-When adding a new kernel family, include its declaration in
-[`kernels::FAMILIES`](../crates/rivet-core/src/backend/native/kernels/mod.rs).
-Compilation checks that every direct CPU registration appears exactly once
-and every composite has a dtype rule. Views need no CPU registration.
-
-## Adding a backend
-
-1. Implement allocation, capability queries and synchronization on
-   [BackendDevice](../crates/rivet-core/src/backend/mod.rs). Implement `kernel` for direct
-   registrations and `supported_dtypes` to include views and composites.
-   Keep bindings and implementations in the backend’s own directory.
-   Implement `Kernel<Op>` for each supported operation and internal kernel.
-   Implement `SupportedDTypes<Op>` for direct public operations and add
-   the device to the enabled backend list in
-   [dispatch.rs](../crates/rivet-core/src/backend/dispatch.rs).
-   The default kernel lookup returns `None`. Synchronization must surface deferred errors.
-   CPU completes work synchronously.
-2. Implement [BackendStorage](../crates/rivet-core/src/backend/mod.rs) for
-   the concrete allocation. `try_clone` preserves the entire allocation for
-   `Tensor::copy`. A successful `copy_to` copies only the logical view in
-   row-major order, with independent destination storage. Explicitly
-   unsupported copy and synchronization hooks return
-   `UnsupportedBackendOperation`.
-3. Add explicit variants and dispatch in [Device](../crates/rivet-core/src/tensor/device.rs)
-   and [Storage](../crates/rivet-core/src/tensor/storage/mod.rs). Each source and target
-   combination needs a transport or an explicit unsupported-operation error.
-   Same-device `to_device` retains the handle. Cross-device `to_device` and
-   every `copy_to` use the transfer path. Keep CPU dispatch statically typed.
-4. Register the device in the [conformance suite](../crates/rivet-core/tests/backend_conformance.rs).
-   It checks views, copy ownership, casts, indexing, reductions, products,
-   capabilities, special floating-point values and empty reductions.
-   [Python tests](../tests/test_tensor_backend.py) compare the bindings with
-   NumPy, including offset, broadcast and overlapping inputs.
+Use `Device::Cpu` or `Device::Cuda(index)` in Rust and `cpu` or `cuda:N`
+in Python. Enable `cuda-13` to run on CUDA. All concrete tensors share
+the same [PJRT storage implementation](../crates/rivet-core/src/backend/xla/mod.rs).
+Same-device `to_device` shares storage. Cross-device `to_device` and every
+`copy_to` copy the logical view into independent contiguous storage.
+`copy` preserves the original layout and copies the entire allocation.
 
 ## Batch copies and execution
 
@@ -842,13 +751,8 @@ Every result owns an independent contiguous allocation, including repeated
 inputs. Python releases the GIL once for the batch. CPU copies complete
 before return. Empty batches produce an empty list.
 
-The CPU is the only device. A future device needs a concrete
-`BackendDevice` and `BackendStorage` pair, transfer implementations for
-both endpoints and tests for noncontiguous inputs and lifetime management.
-Asynchronous reads would need an owner that keeps source and destination
-storage alive through completion and reports deferred errors. Streams would
-also need ordering, synchronization and interoperability rules for DLPack.
-Current capability queries only advertise implemented operations. A
+Use `block_until_ready()` to wait for a producer and `synchronize()` to wait
+for outstanding work on the device. Current capability queries only advertise implemented operations. A
 successful dtype check still requires valid shapes and options. For example,
 integer interpolation supports nearest sampling, while linear sampling
 requires floating data.

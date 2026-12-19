@@ -1,6 +1,6 @@
 use crate::errors::{RivetResult, invalid_argument};
 use crate::transforms::{ReferenceImages, contiguous_values};
-use rivet_core::{CpuStorageRef, Generator, Tensor, TensorElement};
+use rivet_core::{Generator, HostStorageRef, Tensor, TensorElement};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,8 +77,8 @@ impl PixelDistributionAdaptationConfig {
         let source = statistics(input)?;
         let (gain, s0, t0) = affine(&source, target, self.mode);
         let input = input.contiguous()?;
-        Ok(input.with_cpu_storage(|storage, layout| match storage {
-            CpuStorageRef::U8(v) => write(
+        Ok(input.with_host_storage(|storage, layout| match storage {
+            HostStorageRef::U8(v) => write(
                 &input,
                 contiguous_values(v, layout)?,
                 gain,
@@ -89,7 +89,7 @@ impl PixelDistributionAdaptationConfig {
                 1.0 / 255.0,
                 |v| (v * 255.0).round() as u8,
             ),
-            CpuStorageRef::F32(v) => write(
+            HostStorageRef::F32(v) => write(
                 &input,
                 contiguous_values(v, layout)?,
                 gain,
@@ -118,13 +118,13 @@ fn channels(input: &Tensor) -> RivetResult<usize> {
 fn statistics(input: &Tensor) -> RivetResult<Statistics> {
     let channels = channels(input)?;
     let input = input.contiguous()?;
-    Ok(input.with_cpu_storage(|storage, layout| match storage {
-        CpuStorageRef::U8(v) => Ok(measure(
+    Ok(input.with_host_storage(|storage, layout| match storage {
+        HostStorageRef::U8(v) => Ok(measure(
             contiguous_values(v, layout)?,
             channels,
             1.0 / 255.0,
         )),
-        CpuStorageRef::F32(v) => Ok(measure(contiguous_values(v, layout)?, channels, 1.0)),
+        HostStorageRef::F32(v) => Ok(measure(contiguous_values(v, layout)?, channels, 1.0)),
         other => Err(rivet_core::Error::UnexpectedDType {
             expected: rivet_core::DType::F32,
             actual: other.dtype(),

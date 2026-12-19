@@ -45,9 +45,9 @@ impl XlaBuffer {
     pub fn to_device_tensor(&self) -> Result<Tensor> {
         Ok(Tensor::from_pjrt_buffer(self.buffer()?.clone())?)
     }
-    /// Materialize an independent native CPU tensor.
+    /// Materialize an independent CPU tensor.
     pub fn to_tensor(&self) -> Result<Tensor> {
-        Ok(self.to_device_tensor()?.cpu()?)
+        Ok(self.to_device_tensor()?.copy_to(&Device::Cpu)?)
     }
 
     pub(super) fn matches(&self, target: &Target) -> bool {
@@ -71,6 +71,11 @@ impl Target {
     }
 
     pub(super) fn put(&self, x: &Tensor) -> Result<XlaBuffer> {
+        // An explicit host upload creates an independently donatable buffer.
+        // Ordinary execution borrows the cached input instead.
+        if x.device().is_host_accessible() {
+            return Ok(x.copy_to(&self.device)?.to_pjrt_buffer()?.into());
+        }
         Ok(self.input(x)?.into_owned().into())
     }
 

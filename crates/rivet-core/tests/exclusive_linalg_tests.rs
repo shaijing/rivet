@@ -1,4 +1,4 @@
-use rivet_core::{CpuStorageRef, DType, Device, Error, ExclusiveTensor, Shape, Tensor};
+use rivet_core::{DType, Device, Error, ExclusiveTensor, HostStorageRef, Shape, Tensor};
 
 fn t(values: &[f64], shape: impl Into<Shape>, dtype: DType) -> Tensor {
     Tensor::from_vec(values.to_vec(), shape, &Device::Cpu)
@@ -54,13 +54,13 @@ fn finish(out: ExclusiveTensor, pointer: *const u8, offset: usize, expected: &[f
         offset
     );
     check(&out, expected);
-    out.with_cpu_storage(|storage, _| {
+    out.with_host_storage(|storage, _| {
         match storage {
-            CpuStorageRef::F32(v) => {
+            HostStorageRef::F32(v) => {
                 assert!(v[..offset].iter().all(|v| *v == 99.0));
                 assert_eq!(&v[offset + expected.len()..], &[99.0; 2]);
             }
-            CpuStorageRef::F64(v) => {
+            HostStorageRef::F64(v) => {
                 assert!(v[..offset].iter().all(|v| *v == 99.0));
                 assert_eq!(&v[offset + expected.len()..], &[99.0; 2]);
             }

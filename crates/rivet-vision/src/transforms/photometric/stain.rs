@@ -1,6 +1,6 @@
 use crate::errors::{RivetResult, invalid_argument};
 use crate::transforms::{contiguous_values, photometric::pca::diagonalize};
-use rivet_core::{CpuStorageRef, DType, Generator, Tensor, TensorElement};
+use rivet_core::{DType, Generator, HostStorageRef, Tensor, TensorElement};
 
 type Vector = [f64; 3];
 
@@ -201,13 +201,13 @@ impl HEStainConfig {
             ));
         }
         let input = input.contiguous()?;
-        Ok(input.with_cpu_storage(|storage, layout| match storage {
-            CpuStorageRef::U8(v) => {
+        Ok(input.with_host_storage(|storage, layout| match storage {
+            HostStorageRef::U8(v) => {
                 self.write(&input, contiguous_values(v, layout)?, 255.0, rng, |v| {
                     (255.0 * v).round() as u8
                 })
             }
-            CpuStorageRef::F32(v) => {
+            HostStorageRef::F32(v) => {
                 self.write(&input, contiguous_values(v, layout)?, 1.0, rng, |v| {
                     v as f32
                 })

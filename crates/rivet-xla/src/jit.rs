@@ -1,7 +1,7 @@
 //! Per-function specialization and composition with outer transforms.
 use crate::{CacheInfo, Error, Result, XlaBuffer, XlaClient, XlaExecutable, cache::Cache};
 use once_cell::sync::OnceCell;
-use rivet_core::{DeviceLocation, DiffValue, FrozenProgram, Tensor, TensorSpec, ir::trace_jit};
+use rivet_core::{Device, DiffValue, FrozenProgram, Tensor, TensorSpec, ir::trace_jit};
 use std::{cell::RefCell, sync::Arc};
 
 struct Specialization<M> {
@@ -23,7 +23,7 @@ impl Drop for TraceGuard {
 enum Clients {
     Fixed(XlaClient),
     // Keep compilation caches separate for each inferred PJRT target.
-    Automatic(Cache<DeviceLocation, XlaClient>),
+    Automatic(Cache<Device, XlaClient>),
 }
 
 impl Clients {
@@ -34,11 +34,11 @@ impl Clients {
                 let location = plan
                     .inputs()
                     .iter()
-                    .find(|s| !s.device.is_native_cpu())
-                    .map_or(DeviceLocation::Cpu, |s| s.device.location());
+                    .find(|s| !s.device.is_host_accessible())
+                    .map_or(Device::Cpu, |s| s.device);
                 let client = clients.get(&location, || match location {
-                    DeviceLocation::Cpu => XlaClient::cpu(),
-                    DeviceLocation::Cuda(i) => XlaClient::cuda(i),
+                    Device::Cpu => XlaClient::cpu(),
+                    Device::Cuda(i) => XlaClient::cuda(i),
                 })?;
                 client.compile_shared(Arc::clone(plan))
             }
@@ -85,13 +85,13 @@ impl<M: Clone> JitCache<M> {
         // Native host operands can be uploaded. Never silently move an
         // existing device allocation to a different PJRT target.
         let mut target = match &self.clients {
-            Clients::Fixed(c) => Some(c.device().location()),
+            Clients::Fixed(c) => Some(c.device().to_owned()),
             Clients::Automatic(_) => None,
         };
         let mut nested = false;
         for x in inputs {
-            if !x.device().is_native_cpu() {
-                let location = x.device().location();
+            if !x.device().is_host_accessible() {
+                let location = x.device().to_owned();
                 if *target.get_or_insert(location) != location {
                     return Err(Error::DeviceMismatch);
                 }
@@ -188,10 +188,8 @@ impl<M: Clone> JitCache<M> {
                 Ok(ys)
             };
             let cpu = !nested
-                && inputs
-                    .iter()
-                    .all(|x| spec(x).device.location() == DeviceLocation::Cpu)
-                && !matches!(&self.clients, Clients::Fixed(c) if c.device().location() != DeviceLocation::Cpu);
+                && inputs.iter().all(|x| spec(x).device == Device::Cpu)
+                && !matches!(&self.clients, Clients::Fixed(c) if c.device().to_owned() != Device::Cpu);
             let (plan, dynamic) = if cpu {
                 rivet_core::ir::trace_cpu_call(callback, &runtime()?)?
             } else {
@@ -235,7 +233,7 @@ pub struct Jit<F> {
 }
 
 /// Infer the PJRT target from the input devices for each specialization.
-/// Native CPU inputs default to CPU. Explicit clients pin the target.
+/// CPU inputs default to CPU. Explicit clients pin the target.
 pub fn jit<F, O>(f: F) -> Result<Jit<F>>
 where
     F: Fn(&[Tensor]) -> rivet_core::Result<O>,

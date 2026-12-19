@@ -1,59 +1,30 @@
-//! Select a device once and invoke its statically bound kernel.
-#[cfg(feature = "cuda")]
-use crate::CudaDevice;
-use crate::tensor::ops::typed::{Kernel, KernelSpec, SupportedDTypes, TensorOp};
-use crate::{CpuDevice, Device, Result, backend::EagerDevice};
+use crate::tensor::ops::typed::{KernelSpec, TensorOp, execute_on};
+use crate::{Device, Result, cpu_kernels::HostCall};
 
 /// Special and internal calls already have validated kernel arguments.
 pub(crate) trait Dispatch: KernelSpec {
     fn run(device: &Device, args: Self::Args<'_>) -> Self::Return;
 }
 
-// Generate both sets of bounds from the same list of enabled backends.
-// The typed entry point keeps validation and execution on the same device.
-macro_rules! devices {
-    ($($variant:pat => $backend:ty),+ $(,)?) => {
-        impl<T, Op: KernelSpec<Return = Result<T>>> Dispatch for Op
-        where
-            $($backend: Kernel<Op>,)+
-        {
-            #[inline]
-            fn run(device: &Device, args: Self::Args<'_>) -> Self::Return {
-                match device.eager()? {
-                    $($variant => <$backend as Kernel<Op>>::run(args),)+
-                }
-            }
+// Host helpers are statically bound for callback scratch, factories and
+// exclusive writes. They are never a fallback for a failed compilation.
+impl<T, Op: KernelSpec<Return = Result<T>> + HostCall> Dispatch for Op {
+    fn run(device: &Device, args: Self::Args<'_>) -> Self::Return {
+        if !device.is_cpu() {
+            return Err(crate::Error::UnsupportedBackendOperation { op: "host kernel" });
         }
-
-        #[inline]
-        pub(crate) fn execute<'a, Op: TensorOp>(
-            inputs: Op::Inputs<'a>,
-            params: Op::Params<'a>,
-        ) -> Result<Op::Output>
-        where
-            $($backend: Kernel<Op> + SupportedDTypes<Op>,)+
-        {
-            match inputs.as_ref()[0].device().eager()? {
-                $($variant => crate::tensor::ops::typed::execute_on::<Op, $backend>(inputs, params),)+
-            }
-        }
-    };
+        Op::host_call(args)
+    }
 }
-
-#[cfg(not(feature = "cuda"))]
-devices!(EagerDevice::Cpu => CpuDevice);
-#[cfg(feature = "cuda")]
-devices!(EagerDevice::Cpu => CpuDevice, EagerDevice::Cuda(_) => CudaDevice);
-
-// CPU bindings are exhaustive. Sparse backends generate missing implementations
-// when an operation marker is declared, including generic internal primitives.
-macro_rules! bind {
-    ($($spec:tt)*) => {
-        #[cfg(feature = "cuda")]
-        $crate::backend::cuda::bind!($($spec)*);
-    };
+pub(crate) fn execute<'a, Op: TensorOp + HostCall>(
+    inputs: Op::Inputs<'a>,
+    params: Op::Params<'a>,
+) -> Result<Op::Output> {
+    if !super::xla::in_cpu_call() || !inputs.as_ref()[0].device().is_cpu() {
+        return Err(crate::Error::UnsupportedBackendOperation { op: "host kernel" });
+    }
+    execute_on::<Op, Op>(inputs, params, crate::cpu_kernels::supported_dtypes(Op::ID))
 }
-pub(crate) use bind;
 
 // Concrete primitive calls enter here after transform selection. Keep native
 // arguments borrowed, including generators and exclusive destinations.
@@ -63,15 +34,6 @@ pub(crate) trait Execute<I, P>: Eager<I, P> {
     fn execute(self, inputs: I, params: P) -> Result<Self::Output>;
 }
 
-#[cfg(not(feature = "xla"))]
-impl<Op: Eager<I, P>, I, P> Execute<I, P> for Op {
-    #[inline]
-    fn execute(self, inputs: I, params: P) -> Result<Self::Output> {
-        self.eager(inputs, params)
-    }
-}
-
-#[cfg(feature = "xla")]
 impl<Op, I, P> Execute<I, P> for Op
 where
     Op: Eager<I, P> + crate::ir::IrRegistration,
@@ -81,19 +43,35 @@ where
     #[inline]
     fn execute(self, inputs: I, params: P) -> Result<Self::Output> {
         use super::xla::CompileRule;
-        if let Some(Device::Xla(location)) = inputs.primary_device() {
+        if let Some(device) = inputs.primary_device()
+            && !super::xla::in_cpu_call()
+        {
+            let location = *device;
             let id = self.id();
-            if super::xla::compiles(id, *location) {
-                return Op::Ir::compile_and_run(*location, self, inputs, params);
-            }
-            if *location == crate::DeviceLocation::Cpu
+            // Host joins only copy logical runs into a single aligned allocation.
+            // Decompose einsum so permutations and diagonals remain views.
+            if device.is_host_accessible()
                 && matches!(
                     id,
-                    crate::OpId::Multinomial
-                        | crate::OpId::AllClose
-                        | crate::OpId::ContainsNan
-                        | crate::OpId::ArgMaxAbs
+                    crate::OpId::Stack
+                        | crate::OpId::Cat
+                        | crate::OpId::Einsum
+                        | crate::OpId::Clamp
+                        | crate::OpId::ClampMin
+                        | crate::OpId::ClampMax
                 )
+            {
+                return self.eager(inputs, params);
+            }
+            if super::xla::compiles(id, location) {
+                return Op::Ir::compile_and_run(location, self, inputs, params);
+            }
+            if id == crate::OpId::Multinomial
+                || location == crate::Device::Cpu
+                    && matches!(
+                        id,
+                        crate::OpId::AllClose | crate::OpId::ContainsNan | crate::OpId::ArgMaxAbs
+                    )
             {
                 return self.eager(inputs, params);
             }
@@ -101,7 +79,7 @@ where
                 return Err(crate::Error::UnsupportedBackendOperation { op: id.name() });
             }
         }
-        // Native kernels, metadata, explicit transfers and decompositions
+        // Metadata, explicit transfers and decompositions
         // retain their typed implementations. Composite children reenter bind.
         self.eager(inputs, params)
     }

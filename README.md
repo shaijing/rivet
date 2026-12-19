@@ -424,7 +424,8 @@ operators, migrated augmentation policies and remaining interface gaps.
 
 ## Workspace crates
 
-- `rivet-core` — tensor storage, layouts, and operations.
+- [`rivet-host`](crates/rivet-host/README.md) — aligned host buffers, storage and dtypes.
+- `rivet-core` — tensor layouts, device transfers and operations.
 - `rivet-data` — dataset abstractions, sampling, caching, and runtime primitives.
 - `rivet-vision` — image datasets, transforms, batching, and data loaders.
 - `rivet-python` — Python bindings built with PyO3.
@@ -432,6 +433,10 @@ operators, migrated augmentation policies and remaining interface gaps.
 ## Rust
 
 ### Native build requirements
+
+The Rust and Python APIs include XLA CPU by default. The `cpu` device supports direct host
+access and caches uploads. The first build needs the Ryft archive.
+See the [XLA build guide](crates/rivet-xla/README.md#cpu) for offline builds.
 
 `rivet-core` requires `rivet-blas-sys` 0.1.5 and dynamically links LP64
 OpenBLAS with LAPACKE support. This applies to Rust, CLI and Python source builds even with
@@ -454,15 +459,9 @@ does so on import. Rust initializes on first use. Check the library model
 and configured count with `rivet_core::openblas_info()` or
 `rivet.linalg.openblas_info()`. Rayon and PJRT have separate thread budgets.
 
-Rust `gemm` handles CPU F32/F64 matrix multiplication, including offset,
-transposed, and padded views. A single output column (including `mv`)
-uses `sgemv`/`dgemv` when the layout permits it. F32/F64
-`dot` and `norm` use native vector reductions for supported layouts: `dot`
-accepts positive-stride vectors, while `norm` also accepts contiguous tensors
-of any rank. F32 `dot` uses `dsdot` to retain double-precision accumulation.
-Other dtypes, zero-stride broadcasts, and general strided norms use the
-existing kernels. BLAS reductions can differ in rounding; `nrm2` also avoids
-some overflow/underflow cases of a direct sum of squares.
+CPU matrix multiplication lowers to StableHLO. CPU custom calls retain
+specialized kernels for operations with stricter numeric contracts, including
+double-precision accumulation for eager F32 `dot` on `cpu`.
 
 ```bash
 cargo build -j 12 -p rivet-core --lib
@@ -471,7 +470,7 @@ maturin develop --release -j 12
 maturin build --release -j 12
 ```
 
-`rivet-core` requires Rust 1.100 or newer for the standard `Allocator` trait.
+`rivet-host` requires Rust 1.100 or newer for the standard `Allocator` trait.
 Its `TensorAllocator` uses the application's Rust global allocator by default.
 The optional `rivet-core/mimalloc` feature selects mimalloc for the aligned CPU
 tensor buffers. To enable it in Python, build with
@@ -502,34 +501,33 @@ elements/s here represents FLOP/s using the conventional `2*m*k*n` count.
 
 ### Matmul across devices
 
-Compare the same eager f32 `Tensor::matmul` operation on native CPU,
-CubeCL CUDA, XLA CPU and XLA CUDA. The full run requires CUDA 13 and
+Compare the same eager f32 `Tensor::matmul` operation on PJRT CPU and CUDA. The full run requires CUDA 13 and
 the [PJRT plugin setup](crates/rivet-xla/README.md).
 
 ```bash
 source crates/rivet-xla/cuda-env.sh
 RAYON_NUM_THREADS=12 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
   cargo bench -j 12 -p rivet-core --bench matmul_devices \
-  --features cuda,xla-cuda-13 -- --noplot
+  --features cuda-13 -- --noplot
 ```
 
 Each case uses resident inputs and verifies every output element against
-native CPU before timing. Shapes are `MxKxN` for `[M,K] @ [K,N]`.
+the default CPU placement before timing. Shapes are `MxKxN` for `[M,K] @ [K,N]`.
 `latency` synchronizes after every product. `queued` submits 16 independent
 products before synchronizing. Both report time per product and FLOP/s
 (Criterion elements/s, counting `2*M*K*N`). Timing includes dispatch,
 allocation and synchronization. Upload, compilation and readback are
 outside the timed region. Append a Criterion filter such as
-`latency/.*1024x1024x1024` to run one shape across all four backends.
+`latency/.*1024x1024x1024` to run one shape across both devices.
 
-For the Python frontend, `bench/compare_matmul.py` compares the four
-Rivet backends above with PyTorch and JAX on CPU and CUDA. Install the
+For the Python frontend, `bench/compare_matmul.py` compares the two
+Rivet devices above with PyTorch and JAX on CPU and CUDA. Install the
 `torch` and `jax` dependency groups and build the release extension.
 
 ```bash
 source .venv/bin/activate
 source crates/rivet-xla/cuda-env.sh
-maturin develop --release -j 12 --features cuda,xla-cuda-13
+maturin develop --release -j 12 --features cuda-13
 python bench/compare_matmul.py --csv matmul.csv
 ```
 
@@ -537,7 +535,7 @@ The benchmark runs each backend in a fresh process and checks all output
 elements against NumPy before measuring `a @ b`. The default report gives
 the median time per product and TFLOP/s over five samples for both modes.
 Use `--shapes 1024 128x768x3072 --modes latency` to select cases, or
-`--backends rivet_native_cpu rivet_xla_cpu torch_cpu jax_cpu` for CPU only.
+`--backends rivet_xla_cpu torch_cpu jax_cpu` for CPU only.
 The optional `--threads` setting controls BLAS, OpenMP, Rayon and PyTorch
 (default 12). XLA manages its own worker pools. PyTorch and JAX allow TF32
 on CUDA. Rivet uses its backend defaults. Inputs are exactly representable
@@ -567,15 +565,14 @@ any lazy compilation. The steady-state report uses the median of five
 samples of 30 synchronized steps after five warmups. Override these counts
 with `--repeats`, `--iters` and `--warmup`.
 
-### Experimental CUDA backend
+### PJRT CUDA
 
-The optional `cuda` feature uses CubeCL 0.10 and CubeK on NVIDIA GPUs.
-Install the native CPU prerequisites above, a compatible NVIDIA driver and
-the CUDA toolkit including NVRTC. Default builds keep CUDA disabled.
+Enable `cuda-13` and follow the [PJRT plugin setup](crates/rivet-xla/README.md).
+Default builds keep CUDA disabled.
 
 ```sh
-cargo test --locked -j 12 -p rivet-core --features cuda --test cuda
-maturin develop --locked -j 12 --features cuda
+cargo test --locked -j 12 -p rivet-core --features cuda-13 --test cuda
+maturin develop --locked -j 12 --features cuda-13
 ```
 
 CPU and CUDA use the same `Tensor` API and layout rules. Pass
@@ -588,7 +585,7 @@ while `copy_to` always allocates an independent copy.
 use rivet_core::{Device, Result, Tensor, cuda_device_count};
 
 fn example() -> Result<()> {
-    if cuda_device_count() > 0 {
+    if cuda_device_count()? > 0 {
         let gpu = Device::Cuda(0);
         let a = Tensor::from_slice(&[1f32, 2., 3., 4.], (2, 2), &gpu)?;
         let y = a.matmul(&a.t()?)?.add(&a)?;
@@ -604,7 +601,7 @@ from rivet import Tensor, cuda
 
 if cuda.is_available():
     a = Tensor([[1, 2], [3, 4]], dtype="float32", device="cuda:0")
-    bias = Tensor.ones((2,), device="cuda")
+    bias = Tensor.ones((2,), device="cuda:0")
     y = (a @ a.t()) + bias
     assert y.device == "cuda:0"
     print(y.cpu().numpy())
@@ -613,31 +610,12 @@ if cuda.is_available():
 CUDA storage supports all nine Rivet dtypes. Transfers, zeros, ones,
 views, copies and on-device casts preserve the requested dtype. Use
 `x.to_dtype(DType::F16)?` in Rust or `x.astype("float16")` in Python.
-Conversion to integers follows CPU saturation and maps NaN to zero.
-
-| CUDA operations | Supported dtypes |
-| --- | --- |
-| Storage, casts, concatenation, stacking, comparisons, min/max, selection, addition, subtraction, multiplication, affine, ReLU, sign, absolute value, negation | All nine |
-| Sum, product, extrema and their indices, cumulative sum and cumulative product | All nine |
-| Division, powers, elementary math, activations, softmax, log-softmax and masked softmax | BF16, F16, F32, F64 |
-| Mean, variance, standard deviation, joint statistics and log-sum-exp | BF16, F16, F32, F64 |
-| Matrix and broadcast matrix products, matrix-vector products, dot, outer, Gram matrices, L1 and L2 norms | BF16, F16, F32, F64 |
-| Bitwise AND, OR, XOR and NOT | U8, U32, I16, I32, I64 |
-| Logical operations, any, all and mask operands | U8 |
-
-For the complete list of direct kernels, call `x.kernel_definitions()` on
-a CUDA tensor. Operations missing a CUDA implementation report an error.
-Tensor results stay on the device. A host boolean such as `contains_nan()`
-requires reading the reduced result.
-
 Binary operands must have matching dtypes. Strided GPU views share storage. Kernels
 materialize dense inputs on the GPU when required. Use
-`Tensor.op_info("matmul", device="cuda")` or `Device::supports` to check
+`Tensor.op_info("matmul", device="cuda:0")` or `Device::supports` to check
 capabilities. Use `synchronize()` to wait for queued work.
 
-Each allocation must be smaller than 4 GiB. Cross-GPU copies, exclusive
-mutation and CUDA DLPack export are unavailable. Transfer tensors to CPU
-before NumPy conversion or CPU-only operations such as LAPACK.
+Transfer tensors to CPU for NumPy conversion or exclusive mutation.
 The default Python build reports `cuda.is_available() == False`.
 
 ### Dense LAPACK operations
@@ -713,6 +691,13 @@ array = c.numpy()
 NumPy inputs are copied into aligned storage. `tensor.numpy()` returns a
 read-only zero-copy view, and the tensor itself implements the NumPy and
 DLPack protocols. `rivet.linalg` returns a Tensor when any input is a Tensor.
+
+In Rust and Python, `x.host_buffer()` returns a shared, dense `HostBuffer`.
+It shares a complete contiguous CPU allocation. For other views it packs
+only the logical values, and for device tensors it downloads them to the host.
+Use `buffer.to_tensor(shape)` to create a CPU tensor sharing that allocation.
+The shape must cover the entire buffer. In Python, `len(buffer)` counts
+elements and `buffer.nbytes` counts bytes.
 
 Use `x[:, 1::2]` for a shared view and `x.view((-1,))` to flatten only
 when the strides allow it. See [slicing and ownership](docs/tensor-views.md),

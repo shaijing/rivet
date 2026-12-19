@@ -469,8 +469,8 @@ pub(crate) fn resize_rgb(
         })
     };
     match horizontal {
-        Some(tensor) => Ok(tensor.with_cpu_storage(|storage, _| {
-            let rivet_core::CpuStorageRef::U8(pixels) = storage else {
+        Some(tensor) => Ok(tensor.with_host_storage(|storage, _| {
+            let rivet_core::HostStorageRef::U8(pixels) = storage else {
                 unreachable!()
             };
             vertical(pixels)

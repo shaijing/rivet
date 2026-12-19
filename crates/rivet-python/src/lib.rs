@@ -48,6 +48,7 @@ fn _rivet(m: &Bound<'_, PyModule>) -> PyResult<()> {
     linalg::register(m)?;
     m.add_class::<dlpack::PyDLPackTensor>()?;
     m.add_class::<tensor::PyTensor>()?;
+    m.add_class::<tensor::PyHostBuffer>()?;
     tensor::ad::register(m)?;
     tensor::ir::register(m)?;
     m.add_class::<tensor::PyExclusiveTensor>()?;

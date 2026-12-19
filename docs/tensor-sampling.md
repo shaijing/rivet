@@ -42,28 +42,11 @@ assert_eq!(ids.dims(), &[16]);
 ## Device selection and replay
 
 Python factories `rand`, `randn`, `randint` and `randperm` default to
-`device="cpu"`. CUDA builds accept `device="cuda"` or an explicit index
-such as `device="cuda:1"`. In Rust pass `&Device::Cuda(1)`. Like operations
-and weighted sampling inherit the input device. Pass `generator=` to reuse a random stream across named calls.
-
-```python
-from rivet import Tensor
-
-x = Tensor.rand((1024,), device="cuda", seed=42)
-y = x.randn_like(seed=7)
-ids = Tensor.randint(0, 100, (32,), device="cuda", seed=9)
-```
-
-Replay a saved state on the same backend. CPU uses SplitMix64 and CUDA uses
-Philox4x32-10, so identical seeds produce different sequences across backends.
-CUDA reserves one generator step per output for uniform, normal, integer and
-weighted draws with replacement. Integer retries use a separate counter.
-A permutation reserves one step per swap. Nonempty sampling without
-replacement reserves one step per input weight, including zeros.
-
-CUDA generates values directly in device memory. Permutations use a serial
-Fisher–Yates loop. Weighted sampling parallelizes across rows and reads back
-one validation byte per row before advancing the generator.
+`device="cpu"`. Pass `device="cuda:0"` or Rust `&Device::Cuda(0)` to
+place results on CUDA. Mutable generator draws execute on PJRT CPU, then
+transfer results to the requested device. Weighted draws copy CUDA weights
+to CPU first. The generator advances only after a successful draw and
+transfer. Replay a saved generator state to reproduce a sequence.
 
 ## A single generator for all consumers
 

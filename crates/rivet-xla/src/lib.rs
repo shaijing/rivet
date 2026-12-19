@@ -26,7 +26,7 @@ pub enum Error {
     ByteLength { expected: usize, actual: usize },
     #[error("compiled tensor specs must be on CPU or on the selected CUDA device")]
     DeviceMismatch,
-    #[error("CUDA 13 support requires rivet-xla/cuda-13 (Python feature xla-cuda-13)")]
+    #[error("CUDA 13 support requires rivet-xla/cuda-13 (Python feature cuda-13)")]
     CudaDisabled,
     #[error("CUDA device index {0} is not addressable by PJRT")]
     InvalidDevice(usize),
@@ -157,7 +157,7 @@ impl XlaClient {
     }
 
     fn accepts(&self, spec: &TensorSpec) -> bool {
-        spec.device.is_native_cpu() || spec.device.same_location(&self.target.device)
+        spec.device.is_host_accessible() || spec.device.same_device(&self.target.device)
     }
 
     /// Upload a concrete Rivet tensor once to this PJRT device.
@@ -242,7 +242,7 @@ impl XlaClient {
             return Err(Error::DeviceMismatch);
         }
         let text = program.stablehlo_ir_with(rivet_core::LoweringContext::for_location(
-            self.device().location(),
+            self.device().to_owned(),
         ))?;
         let (module_key, executable) = self.compile_module(&text, Some(&program))?;
         Ok(XlaExecutable {
@@ -317,7 +317,7 @@ impl XlaExecutable {
     /// With tracer inputs, replay Rivet primitives into the enclosing transform
     /// so an outer JIT can compile the entire expression as one executable.
     /// Standalone StableHLO has no Rivet plan and requires concrete inputs.
-    /// XLA tensors share their PJRT buffers. CubeCL transfers stage through host memory.
+    /// CPU inputs are copied for donation. Exact CUDA inputs share their PJRT buffers.
     pub fn run(&self, inputs: &[Tensor]) -> Result<Vec<Tensor>> {
         if inputs.len() != self.inputs.len() {
             return Err(Error::Arity {
@@ -341,8 +341,16 @@ impl XlaExecutable {
     // The caller validated the signature directly or through the JIT cache.
     fn run_concrete(&self, inputs: &[Tensor]) -> Result<Vec<Tensor>> {
         let results = match inputs {
-            [a] if let Ok(x) = a.pjrt_buffer() => self.executable.run_refs([x].into_iter())?,
-            [a, b] if let (Ok(x), Ok(y)) = (a.pjrt_buffer(), b.pjrt_buffer()) => {
+            [a] if a.device().same_device(self.client.device())
+                && let Ok(x) = a.pjrt_buffer() =>
+            {
+                self.executable.run_refs([x].into_iter())?
+            }
+            [a, b]
+                if a.device().same_device(self.client.device())
+                    && b.device().same_device(self.client.device())
+                    && let (Ok(x), Ok(y)) = (a.pjrt_buffer(), b.pjrt_buffer()) =>
+            {
                 self.executable.run_refs([x, y].into_iter())?
             }
             _ => {

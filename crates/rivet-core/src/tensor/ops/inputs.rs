@@ -8,7 +8,6 @@ use std::borrow::Borrow;
 pub trait PrimitiveInputs {
     /// Operand placement for concrete execution. Factories with no inputs
     /// choose their destination from their typed parameters.
-    #[cfg(feature = "xla")]
     fn primary_device(&self) -> Option<&crate::Device> {
         None
     }
@@ -23,7 +22,6 @@ impl PrimitiveInputs for () {
 }
 
 impl PrimitiveInputs for &mut ExclusiveTensor {
-    #[cfg(feature = "xla")]
     fn primary_device(&self) -> Option<&crate::Device> {
         Some(self.device())
     }
@@ -34,7 +32,6 @@ impl PrimitiveInputs for &mut ExclusiveTensor {
 }
 
 impl PrimitiveInputs for &Tensor {
-    #[cfg(feature = "xla")]
     fn primary_device(&self) -> Option<&crate::Device> {
         Some(self.device())
     }
@@ -45,7 +42,6 @@ impl PrimitiveInputs for &Tensor {
 }
 
 impl<const N: usize> PrimitiveInputs for [&Tensor; N] {
-    #[cfg(feature = "xla")]
     fn primary_device(&self) -> Option<&crate::Device> {
         self.first().map(|x| x.device())
     }
@@ -58,7 +54,6 @@ impl<const N: usize> PrimitiveInputs for [&Tensor; N] {
 }
 
 impl<T: Borrow<Tensor>> PrimitiveInputs for &[T] {
-    #[cfg(feature = "xla")]
     fn primary_device(&self) -> Option<&crate::Device> {
         self.first().map(|x| x.borrow().device())
     }
@@ -70,7 +65,6 @@ impl<T: Borrow<Tensor>> PrimitiveInputs for &[T] {
 }
 
 impl PrimitiveInputs for Option<&Tensor> {
-    #[cfg(feature = "xla")]
     fn primary_device(&self) -> Option<&crate::Device> {
         self.map(Tensor::device)
     }
@@ -96,7 +90,6 @@ impl PrimitiveInputs for &[AdvancedIndex<'_>] {
 }
 
 impl<A: PrimitiveInputs, B: PrimitiveInputs> PrimitiveInputs for (A, B) {
-    #[cfg(feature = "xla")]
     fn primary_device(&self) -> Option<&crate::Device> {
         self.0.primary_device().or_else(|| self.1.primary_device())
     }
@@ -107,7 +100,6 @@ impl<A: PrimitiveInputs, B: PrimitiveInputs> PrimitiveInputs for (A, B) {
 }
 
 impl<A: PrimitiveInputs, B: PrimitiveInputs, C: PrimitiveInputs> PrimitiveInputs for (A, B, C) {
-    #[cfg(feature = "xla")]
     fn primary_device(&self) -> Option<&crate::Device> {
         self.0
             .primary_device()

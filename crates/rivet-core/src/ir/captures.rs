@@ -2,7 +2,7 @@
 //! Keep abstract evaluation storage-free and never fetch a device buffer just
 //! to trace a function. Freeze rechecks the same capture against the SSA type.
 use super::invalid;
-use crate::{CpuStorageRef, Error, OpId, OpParams, Result, Tensor, TensorSpec};
+use crate::{Error, HostStorageRef, OpId, OpParams, Result, Tensor, TensorSpec};
 
 /// Only this operand's values affect the output shape. All other operands
 /// contribute metadata, even when they are produced by expensive subgraphs.
@@ -37,7 +37,7 @@ pub(super) fn extent(
         }
         _ => {}
     }
-    let n = t.with_cpu_storage(|data, layout| {
+    let n = t.with_host_storage(|data, layout| {
         let (split, len, step) = layout.strided_suffix(0);
         let copies = if step == 0 { len } else { 1 };
         let mut total = 0usize;
@@ -45,14 +45,17 @@ pub(super) fn extent(
             for i in 0..len / copies {
                 let j = base + i * step;
                 let value = match data {
-                    CpuStorageRef::U8(a) => i64::from(a[j]),
-                    CpuStorageRef::I16(a) => i64::from(a[j]),
-                    CpuStorageRef::U32(a) => i64::from(a[j]),
-                    CpuStorageRef::I32(a) => i64::from(a[j]),
-                    CpuStorageRef::I64(a) => a[j],
+                    HostStorageRef::U8(a) => i64::from(a[j]),
+                    HostStorageRef::I16(a) => i64::from(a[j]),
+                    HostStorageRef::U32(a) => i64::from(a[j]),
+                    HostStorageRef::I32(a) => i64::from(a[j]),
+                    HostStorageRef::I64(a) => a[j],
                     _ => return Err(invalid("expected integer capture")),
                 };
-                let v = usize::try_from(value).map_err(|_| invalid("negative count or label"))?;
+                let v = usize::try_from(value).map_err(|_| Error::InvalidArgument {
+                    op: id.name(),
+                    reason: "negative count or label",
+                })?;
                 if id == OpId::LengthsToMask {
                     total = total.max(v);
                 } else if id == OpId::BinCount {
@@ -73,7 +76,10 @@ pub(super) fn extent(
             max_bins,
         } => {
             if n > *max_bins {
-                return Err(invalid("captured labels exceed max_bins"));
+                return Err(Error::InvalidArgument {
+                    op: id.name(),
+                    reason: "captured labels exceed max_bins",
+                });
             }
             n.max(*minlength)
         }

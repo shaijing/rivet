@@ -39,7 +39,7 @@ impl Tensor {
     pub(crate) fn nonzero_len(&self) -> Result<usize> {
         self.with_storage(|storage, layout| {
             numeric_type!(self.dtype(), |T| Ok(
-                crate::backend::native::kernels::count_hits(storage.as_slice::<T>()?, layout)
+                crate::cpu_kernels::kernels::count_hits(storage.as_slice::<T>()?, layout)
             ))
         })
     }
@@ -247,10 +247,6 @@ impl Eager<[&Tensor; 1], ()> for primitives::ContainsNan {
     type Output = bool;
 
     fn eager(self, [this]: [&Tensor; 1], (): ()) -> Result<Self::Output> {
-        #[cfg(feature = "xla")]
-        if *this.device() == crate::Device::xla_cpu() {
-            return this.cpu()?.contains_nan();
-        }
         internal_kernel::contains_nan(this)
     }
 }
@@ -479,10 +475,6 @@ impl Eager<[&Tensor; 2], (f64, f64, bool)> for primitives::AllClose {
         (rtol, atol, equal_nan): (f64, f64, bool),
     ) -> Result<Self::Output> {
         let (a, b, tol) = this.close_inputs(other, rtol, atol, equal_nan)?;
-        #[cfg(feature = "xla")]
-        if *this.device() == crate::Device::xla_cpu() {
-            return internal_kernel::compare_close(&a.cpu()?, &b.cpu()?, tol, None);
-        }
         internal_kernel::compare_close(&a, &b, tol, None)
     }
 }

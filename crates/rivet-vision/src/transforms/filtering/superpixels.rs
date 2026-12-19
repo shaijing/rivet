@@ -1,6 +1,6 @@
 use crate::errors::{RivetResult, invalid_argument};
 use crate::transforms::contiguous_values;
-use rivet_core::{CpuStorageRef, DType, Generator, Tensor, TensorElement};
+use rivet_core::{DType, Generator, HostStorageRef, Tensor, TensorElement};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SuperpixelsConfig {
@@ -42,8 +42,8 @@ impl SuperpixelsConfig {
         let (lo, hi) = self.n_segments_range;
         let segments = rng.gen_range_usize(lo as usize..hi as usize + 1)?;
         let input = input.contiguous()?;
-        Ok(input.with_cpu_storage(|storage, layout| match storage {
-            CpuStorageRef::U8(v) => write(
+        Ok(input.with_host_storage(|storage, layout| match storage {
+            HostStorageRef::U8(v) => write(
                 &input,
                 contiguous_values(v, layout)?,
                 1.0 / 255.0,
@@ -53,7 +53,7 @@ impl SuperpixelsConfig {
                 rng,
                 |v| v.round() as u8,
             ),
-            CpuStorageRef::F32(v) => write(
+            HostStorageRef::F32(v) => write(
                 &input,
                 contiguous_values(v, layout)?,
                 1.0,

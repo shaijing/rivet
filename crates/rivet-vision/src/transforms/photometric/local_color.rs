@@ -1,5 +1,5 @@
 use crate::errors::{RivetResult, invalid_argument};
-use rivet_core::{CpuStorageRef, DType, Generator, Tensor};
+use rivet_core::{DType, Generator, HostStorageRef, Tensor};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IlluminationMode {
@@ -123,8 +123,8 @@ pub(in crate::transforms) fn clahe(
     let (xs, x_weights) = tile_axis(width, grid.0 as usize);
     let (ys, y_weights) = tile_axis(height, grid.1 as usize);
     let tiles_x = xs.len() - 1;
-    Ok(input.with_cpu_storage(|storage, layout| {
-        let CpuStorageRef::U8(values) = storage else {
+    Ok(input.with_host_storage(|storage, layout| {
+        let HostStorageRef::U8(values) = storage else {
             unreachable!()
         };
         let pixels = crate::transforms::contiguous_values(values, layout)?;
@@ -219,7 +219,7 @@ pub(in crate::transforms) fn vignette(
     let (y_limit, ys) = axis(height, center.1);
     let scale = intensity / (x_limit + y_limit);
     let input = input.contiguous()?;
-    Ok(input.with_cpu_storage(|storage, layout| {
+    Ok(input.with_host_storage(|storage, layout| {
         macro_rules! write_pixels {
             ($values:expr, $scale_pixel:expr) => {{
                 let pixels = crate::transforms::contiguous_values($values, layout)?;
@@ -238,11 +238,11 @@ pub(in crate::transforms) fn vignette(
             }};
         }
         match storage {
-            CpuStorageRef::U8(values) => {
+            HostStorageRef::U8(values) => {
                 write_pixels!(values, |value, gain: f64| (f64::from(value) * gain).round()
                     as u8)
             }
-            CpuStorageRef::F32(values) => {
+            HostStorageRef::F32(values) => {
                 write_pixels!(values, |value, gain: f64| value * gain as f32)
             }
             _ => unreachable!(),
@@ -327,8 +327,8 @@ pub(in crate::transforms) fn planckian_jitter(input: &Tensor, kelvin: f64) -> Ri
         });
     }
     let input = input.contiguous()?;
-    Ok(input.with_cpu_storage(|storage, layout| {
-        let CpuStorageRef::F32(values) = storage else {
+    Ok(input.with_host_storage(|storage, layout| {
+        let HostStorageRef::F32(values) = storage else {
             unreachable!()
         };
         let pixels = crate::transforms::contiguous_values(values, layout)?;
@@ -407,7 +407,7 @@ fn apply_light_field(
     let input = input.contiguous()?;
     let dx = 1.0 / (width - 1).max(1) as f64;
     let dy = 1.0 / (height - 1).max(1) as f64;
-    Ok(input.with_cpu_storage(|storage, layout| {
+    Ok(input.with_host_storage(|storage, layout| {
         macro_rules! write_gain {
             ($values:expr, $max:expr, $finish:expr) => {{
                 let pixels = crate::transforms::contiguous_values($values, layout)?;
@@ -429,8 +429,8 @@ fn apply_light_field(
             }};
         }
         match storage {
-            CpuStorageRef::U8(values) => write_gain!(values, 255.0, |v: f64| v.round() as u8),
-            CpuStorageRef::F32(values) => {
+            HostStorageRef::U8(values) => write_gain!(values, 255.0, |v: f64| v.round() as u8),
+            HostStorageRef::F32(values) => {
                 write_gain!(values, 1.0, |v: f64| v.clamp(0.0, 1.0) as f32)
             }
             _ => unreachable!(),

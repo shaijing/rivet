@@ -1,4 +1,4 @@
-"""Compare CPU custom calls and StableHLO operations with typed native replay."""
+"""Compare CPU custom calls and StableHLO operations on both CPU placements."""
 
 import numpy as np
 import pytest
@@ -8,7 +8,7 @@ from rivet import Tensor as T
 from rivet import linalg as la
 
 pytestmark = pytest.mark.skipif(not hasattr(rv, "XlaClient"), reason="requires XLA")
-CPU = "xla:cpu"
+CPU = "cpu"
 
 
 def compare(fn, *inputs):
@@ -37,8 +37,8 @@ def test_integer_runtime_checks():
     with pytest.raises(ValueError, match="expected U8"):
         x.where_cond(x, x)
     divide = rv.XlaClient.cpu().jit(lambda a, b: a.div(b))
-    for fn in (T.div, divide):
-        with pytest.raises(RuntimeError, match="division by zero"):
+    for fn, error in ((T.div, ZeroDivisionError), (divide, RuntimeError)):
+        with pytest.raises(error, match="division by zero"):
             fn(x, x.zeros_like()).cpu()
         np.testing.assert_array_equal(fn(x, x).cpu().numpy(), [1, 1])
 
@@ -525,14 +525,14 @@ def test_dynamic_primitive_cache_uses_result_extent():
     for values in ([0.0, -2.0, float("nan")], [0.0, 0.0, 0.0], [-1.0, 3.0, 0.0]):
         x = T(values, dtype="float32")
         actual = x.to_device(CPU).argwhere()
-        np.testing.assert_array_equal(actual.cpu().numpy(), x.argwhere().numpy())
+        np.testing.assert_array_equal(actual.cpu().numpy(), np.argwhere(values))
     info = rv.XlaClient.primitive_cache_info()
     assert (info.misses, info.hits) == (2, 1)
 
 
 def test_rng_state_is_transactional():
     g = rv.Generator(42)
-    with pytest.raises(RuntimeError, match="positive weights"):
+    with pytest.raises(ValueError, match="positive weights"):
         T([0.0, 0.0], device=CPU).multinomial(1, generator=g)
     assert g.state == 42
     assert T.rand((0,), device=CPU, generator=g).shape == (0,)
@@ -543,3 +543,13 @@ def test_rng_state_is_transactional():
         actual.cpu().numpy(), T.randn((5,), generator=ref).numpy()
     )
     assert g.state == ref.state
+
+
+def test_host_buffer_downloads_only_logical_values():
+    x = T([[1, 2, 3], [4, 5, 6]], dtype="int32", device=CPU)
+    buffer = x[:, 1:].t().host_buffer()
+    assert len(buffer) == 4 and buffer.nbytes == 16
+    host = buffer.to_tensor((2, 2))
+    assert host.device == "cpu"
+    np.testing.assert_array_equal(host.numpy(), [[2, 5], [3, 6]])
+    np.testing.assert_array_equal(host.to_device(CPU).cpu().numpy(), host.numpy())

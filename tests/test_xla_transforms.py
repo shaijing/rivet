@@ -7,14 +7,10 @@ import pytest
 
 import rivet as rv
 
-pytestmark = pytest.mark.skipif(
-    not hasattr(rv, "XlaClient"), reason="requires the xla feature"
-)
 
-
-@pytest.fixture(params=["cpu", "xla:cpu", "xla:cuda:0"])
+@pytest.fixture(params=["cpu", "cuda:0"])
 def device(request):
-    if request.param == "xla:cuda:0" and not rv.XlaClient.cuda_device_count():
+    if request.param == "cuda:0" and not rv.XlaClient.cuda_device_count():
         pytest.skip("requires a PJRT CUDA device")
     return request.param
 

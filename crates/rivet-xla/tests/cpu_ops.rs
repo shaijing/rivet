@@ -57,7 +57,7 @@ fn custom_call_round_trip() -> Result<()> {
         std::slice::from_ref(x.spec()),
     )?;
     let module = p.stablehlo_ir_with(rivet_core::LoweringContext::for_location(
-        client.device().location(),
+        client.device().to_owned(),
     ))?;
     assert!(module.contains("rivet_cpu_kernel_v1"));
     let ys = client.compile_stablehlo(&module)?.run(&[x])?;

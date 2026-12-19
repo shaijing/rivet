@@ -13,9 +13,7 @@ path = "src/lib.rs"
 
 [features]
 bench-internals = ["rivet-core/bench-internals"]
-xla = ["dep:rivet-xla"]
-xla-cuda-13 = ["xla", "rivet-xla/cuda-13"]
-cuda = ["rivet-core/cuda"]
+cuda-13 = ["rivet-xla/cuda-13"]
 mimalloc = ["rivet-core/mimalloc"]
 
 [dependencies]
@@ -26,7 +24,7 @@ numpy = { version = "0.30.0", features = ["half"] }
 pyo3 = { version = "0.30.1", features = ["multiple-pymethods"] }
 rivet-cli = { path = "../rivet-cli" }
 rivet-core = { workspace = true, features = ["tensor-io"] }
-rivet-xla = { path = "../rivet-xla", optional = true }
+rivet-xla = { path = "../rivet-xla" }
 rivet-data.workspace = true
 rivet-text = { path = "../rivet-text" }
 rivet-vision = { path = "../rivet-vision" }

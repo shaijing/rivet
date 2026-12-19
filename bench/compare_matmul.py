@@ -1,6 +1,6 @@
 """Compare resident float32 Python matmul on Rivet, PyTorch and JAX.
 
-Build Rivet with maturin develop --release -j 12 --features cuda,xla-cuda-13.
+Build Rivet with maturin develop --release -j 12 --features cuda-13.
 Run each backend in a separate process to isolate runtimes and GPU allocators.
 Latency synchronizes every operation. Queued mode synchronizes every 16.
 """
@@ -16,10 +16,8 @@ import time
 from pathlib import Path
 
 RIVET_DEVICES = {
-    "rivet_native_cpu": "cpu",
-    "rivet_cubecl_cuda": "cuda:0",
-    "rivet_xla_cpu": "xla:cpu",
-    "rivet_xla_cuda": "xla:cuda:0",
+    "rivet_xla_cpu": "cpu",
+    "rivet_xla_cuda": "cuda:0",
 }
 BACKENDS = (*RIVET_DEVICES, "torch_cpu", "torch_cuda", "jax_cpu", "jax_cuda")
 SHAPES = ("64", "256", "1024", "2048", "128x768x3072")
@@ -54,7 +52,7 @@ def backend(name, threads):
 
         return (
             upload,
-            None if device == "cpu" else lambda outputs: outputs[0].synchronize(),
+            rv.block_until_ready,
             lambda x: x.cpu().numpy(),
             version("rivetml"),
         )

@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from . import _rivet
 from ._datasets import (
     ArrowDataset,
     Dataset,
@@ -57,6 +56,7 @@ if TYPE_CHECKING:
         ExclusiveTensor,
         FrozenProgram,
         Generator,
+        HostBuffer,
         JetSpec,
         LinearMap,
         Primitive,
@@ -84,6 +84,7 @@ else:
         ExclusiveTensor,
         FrozenProgram,
         Generator,
+        HostBuffer,
         JetSpec,
         LinearMap,
         Primitive,
@@ -118,6 +119,7 @@ __all__ = [
     "ExclusiveTensor",
     "FrozenProgram",
     "Generator",
+    "HostBuffer",
     "ImageFolder",
     "JetSpec",
     "LinearMap",
@@ -174,37 +176,36 @@ __all__ = [
 ]
 
 
-if TYPE_CHECKING or hasattr(_rivet, "XlaClient"):
-    if TYPE_CHECKING:
-        from ._tensor import (
-            CacheInfo,
-            Jit,
-            XlaBuffer,
-            XlaClient,
-            XlaExecutable,
-            block_until_ready,
-            jit,
-        )
-    else:
-        from ._rivet import (
-            CacheInfo,
-            Jit,
-            XlaBuffer,
-            XlaClient,
-            XlaExecutable,
-            block_until_ready,
-            jit,
-        )
+if TYPE_CHECKING:
+    from ._tensor import (
+        CacheInfo,
+        Jit,
+        XlaBuffer,
+        XlaClient,
+        XlaExecutable,
+        block_until_ready,
+        jit,
+    )
+else:
+    from ._rivet import (
+        CacheInfo,
+        Jit,
+        XlaBuffer,
+        XlaClient,
+        XlaExecutable,
+        block_until_ready,
+        jit,
+    )
 
-    __all__ += [
-        "CacheInfo",
-        "Jit",
-        "XlaBuffer",
-        "XlaClient",
-        "XlaExecutable",
-        "block_until_ready",
-        "jit",
-    ]
+__all__ += [
+    "CacheInfo",
+    "Jit",
+    "XlaBuffer",
+    "XlaClient",
+    "XlaExecutable",
+    "block_until_ready",
+    "jit",
+]
 
 
 def __getattr__(name: str) -> Any:

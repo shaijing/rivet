@@ -1,6 +1,5 @@
 //! Shared public Tensor contract. Add a device fixture at the bottom to run
 //! the same value, layout and error checks on a new backend.
-use rivet_core::backend::{BackendDevice, BackendStorage};
 use rivet_core::tensor::ops::{OpId, PadMode};
 use rivet_core::{DType, Device, Error, Layout, Result, Tensor};
 
@@ -225,31 +224,25 @@ macro_rules! tensor_contract {
     };
 }
 tensor_contract!(cpu, Device::Cpu);
-#[cfg(feature = "xla")]
-tensor_contract!(xla_cpu, Device::xla_cpu());
 
 #[test]
-fn cpu_storage_copy_preserves_large_integers_and_rejects_invalid_spans() -> Result<()> {
-    use rivet_core::{CpuDevice, CpuStorageRef};
+fn host_storage_copy_preserves_large_integers_and_rejects_invalid_spans() -> Result<()> {
+    use rivet_core::{HostStorageRef, cpu_kernels::CpuElement};
     let value = (1i64 << 53) + 1;
-    let storage = CpuDevice.storage_from_slice(&[0, value, 2, i64::MAX])?;
+    let storage = i64::into_host_storage(vec![0, value, 2, i64::MAX])?;
     let layout = Layout::new(2.into(), vec![2], 1)?;
-    for copy in [
-        storage.copy_to(layout.as_ref(), &CpuDevice)?,
-        BackendStorage::to_dtype(&storage, layout.as_ref(), DType::I64)?,
-    ] {
-        let CpuStorageRef::I64(values) = copy.as_ref() else {
-            panic!("wrong dtype")
-        };
-        assert_eq!(values, &[value, i64::MAX]);
-    }
+    let copy = storage.to_dtype(layout.as_ref(), DType::I64)?;
+    let HostStorageRef::I64(values) = copy.as_ref() else {
+        panic!("wrong dtype")
+    };
+    assert_eq!(values, &[value, i64::MAX]);
     let bad = Layout::contiguous_with_offset(2, 3);
     assert!(matches!(
-        storage.copy_to(bad.as_ref(), &CpuDevice),
+        storage.to_dtype(bad.as_ref(), DType::I64),
         Err(Error::StorageOutOfBounds)
     ));
     assert!(matches!(
-        storage.try_clone(bad.as_ref()),
+        storage.to_dtype(bad.as_ref(), DType::F32),
         Err(Error::StorageOutOfBounds)
     ));
     assert!(matches!(
@@ -327,21 +320,7 @@ fn cpu_registry_matches_execution() -> Result<()> {
     for (entry, def) in entries.iter().zip(&rivet_core::PRIMITIVES) {
         assert!(std::ptr::eq(entry.definition, def));
         assert_eq!(entry.supported_dtypes, device.supported_dtypes(def.id));
-        assert_eq!(
-            def.uses_kernel_dispatch(),
-            entry.kernel.is_some(),
-            "{}",
-            def.name
-        );
-        if let Some(kernel) = entry.kernel {
-            assert!(kernel.function_bound, "{}", def.name);
-            assert_eq!(
-                *kernel,
-                rivet_core::KernelDef::new(def.id, entry.supported_dtypes, kernel.signature)
-            );
-            assert_eq!(kernel.id, def.id);
-            assert_eq!(kernel.dtypes, entry.supported_dtypes);
-        }
+        assert!(entry.kernel.is_none(), "{}", def.name);
     }
     for dtype in DTYPES {
         assert!(
@@ -395,37 +374,14 @@ fn frontend_layout_validates_element_offsets() -> Result<()> {
 }
 
 #[test]
-fn native_kernel_registry_and_capabilities_agree() {
-    use rivet_core::{CPU_KERNELS, CpuDevice, OpKind};
-
+fn cpu_capabilities_come_from_xla() {
     let cpu = Device::Cpu;
-    assert!(cpu.kernels().eq(CPU_KERNELS.iter().flatten()));
+    assert_eq!(cpu.kernels().count(), 0);
     for &id in OpId::ALL {
-        let kernel = cpu.kernel(id);
-        assert_eq!(kernel, CpuDevice.kernel(id));
-        assert_eq!(
-            kernel.is_none(),
-            matches!(id.primitive().kind, OpKind::View | OpKind::Composite),
-            "{id}"
-        );
         let types = cpu.supported_dtypes(id);
         assert!(!types.is_empty(), "{id}");
-        assert_eq!(types, CpuDevice.supported_dtypes(id));
-        if let Some(k) = kernel {
-            assert_eq!(k.id, id);
-            assert_eq!(k.dtypes, types);
-            assert!(std::ptr::eq(
-                k,
-                CPU_KERNELS[id as usize].as_ref().expect("registered")
-            ));
-        }
         for dtype in DTYPES {
-            let enabled = types.contains(&dtype);
-            assert_eq!(cpu.supports(id, dtype), enabled, "{id} {dtype:?}");
-            assert_eq!(CpuDevice.supports(id, dtype), enabled);
-            if let Some(k) = kernel {
-                assert_eq!(k.supports(dtype), enabled);
-            }
+            assert_eq!(cpu.supports(id, dtype), types.contains(&dtype));
         }
     }
     assert_eq!(cpu.supported_dtypes(OpId::Swap), &[DType::F32, DType::F64]);
@@ -436,4 +392,26 @@ fn native_kernel_registry_and_capabilities_agree() {
     );
     assert!(cpu.kernel(OpId::Transpose).is_none());
     assert!(cpu.supports(OpId::Transpose, DType::I64));
+}
+
+#[test]
+fn cpu_submits_to_pjrt_and_invalidates_snapshots_after_mutation() -> Result<()> {
+    use rivet_pjrt::PjrtClient;
+    let x = Tensor::from_slice(&[1f32, 2.], 2, &Device::Cpu)?;
+    let before = PjrtClient::thread_execute_count();
+    let y = x.add(&x)?;
+    let z = y.mul(&x)?;
+    assert_eq!(PjrtClient::thread_execute_count() - before, 2);
+    assert_eq!(z.to_vec::<f32>()?, [2., 8.]);
+    assert!(y.pjrt_buffer()?.same_allocation(&y.to_pjrt_buffer()?));
+    let old = y.to_pjrt_buffer()?;
+    let mut write = y.try_into_exclusive().expect("private host mirror");
+    write.scale(3.)?;
+    let updated = write.into_tensor();
+    assert_eq!(updated.add(&x)?.to_vec::<f32>()?, [7., 14.]);
+    assert_eq!(
+        Tensor::from_pjrt_buffer(old)?.cpu()?.to_vec::<f32>()?,
+        [2., 4.]
+    );
+    Ok(())
 }

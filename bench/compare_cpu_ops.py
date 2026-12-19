@@ -1,19 +1,10 @@
-"""Compare CPU eager ops across native kernels or JAX and Rivet XLA dispatch modes.
+"""Compare JAX and Rivet XLA CPU dispatch.
 
-Build with maturin develop --release -j 12 --features xla,bench-internals
-Run with .venv/bin/python bench/compare_cpu_ops.py --threads 1
-
-For JAX vs Rivet XLA build with --features xla and run
-.venv/bin/python bench/compare_cpu_ops.py --dispatch-only --threads 1
+Build with maturin develop --release -j 12.
 Add --jit to compile each entire expression with explicit tensor inputs.
 Each framework and dispatch mode gets a separate process. Depth 1 waits on
 each output. Higher depths keep independent outputs alive and wait for the
 whole group. Report median microseconds per expression, including the wait.
-
-The default comparison uses Rust gemm, CBLAS, the single-threaded scalar
-fallback and Rivet XLA CPU in both dispatch modes. Scalar/default measures
-speedup relative to the fallback. Controls without @ measure other ops.
-Large K can make scalar runs slow.
 
 linear = A @ B + bias. full = tanh(linear). tail uses a precomputed A @ B.
 Sweep K at fixed M,N to vary only the matrix product workload. Timings include
@@ -42,10 +33,7 @@ def measure(op, wait, options, depth=1):
             for _ in range(count):
                 result = op()
                 if wait:
-                    if options.dispatch_only:
-                        result.block_until_ready()
-                    else:
-                        wait((result,))
+                    result.block_until_ready()
                 del result
         else:
             for _ in range(count):
@@ -141,10 +129,7 @@ def benchmark_shape(dims, upload, wait, download, options):
         np.testing.assert_allclose(
             actual, reference, rtol=1e-5, atol=1e-6, strict=True, err_msg=name
         )
-        if options.dispatch_only:
-            times[name] = [measure(op, wait, options, d) for d in options.depths]
-        else:
-            times[name] = measure(op, wait, options)
+        times[name] = [measure(op, wait, options, d) for d in options.depths]
     return times
 
 
@@ -155,32 +140,16 @@ def worker(options):
 
         jax.config.update("jax_cpu_enable_async_dispatch", options.worker == "jax")
         name = "jax_cpu"
-    elif options.worker.startswith("xla"):
+    else:
         import rivet as rv
 
         rv.XlaClient.set_cpu_async_dispatch(options.worker == "xla")
         name = "rivet_xla_cpu"
-    else:
-        name = "rivet_native_cpu"
     upload, wait, download, version = backend(name, options.threads)
-    if name == "rivet_xla_cpu" and options.dispatch_only:
+    if name == "rivet_xla_cpu":
         # Match jax.block_until_ready without draining unrelated launches.
         wait = rv.block_until_ready
-    if name == "rivet_native_cpu":
-        from rivet import _rivet
-
-        if not hasattr(_rivet, "_bench_set_matmul_kernel"):
-            raise RuntimeError(
-                "Rebuild with maturin develop --release -j 12 --features xla,bench-internals"
-            )
-        _rivet._bench_set_matmul_kernel(options.worker)
-        if options.worker == "blas":
-            from rivet import linalg
-
-            model, threads = linalg.openblas_info()
-            print(f"OpenBLAS {model} | configured threads={threads}", file=sys.stderr)
-    if options.dispatch_only:
-        print(f"{options.worker} {version}", file=sys.stderr)
+    print(f"{options.worker} {version}", file=sys.stderr)
     return [
         benchmark_shape(dims, upload, wait, download, options)
         for dims in options.shapes
@@ -239,29 +208,20 @@ def main():
     parser.add_argument("--repeats", type=int, default=5)
     parser.add_argument("--csv", type=Path)
     parser.add_argument(
-        "--dispatch-only",
-        action="store_true",
-        help="compare JAX CPU and Rivet XLA CPU in both dispatch modes",
-    )
-    parser.add_argument(
         "--depths",
         type=int,
         nargs="+",
-        help="group sizes for --dispatch-only (default 1 16)",
+        help="group sizes (default 1 16)",
     )
     parser.add_argument(
         "--worker",
-        choices=("default", "blas", "scalar", "xla", "xla_sync", "jax", "jax_sync"),
+        choices=("xla", "xla_sync", "jax", "jax_sync"),
         help=argparse.SUPPRESS,
     )
-    parser.add_argument(
-        "--jit", action="store_true", help="JIT each expression in --dispatch-only mode"
-    )
+    parser.add_argument("--jit", action="store_true", help="JIT each expression")
     opt = parser.parse_args()
-    if opt.jit and not opt.dispatch_only:
-        parser.error("--jit requires --dispatch-only")
-    if opt.depths and (not opt.dispatch_only or min(opt.depths) < 1):
-        parser.error("--depths needs --dispatch-only and positive group sizes")
+    if opt.depths and min(opt.depths) < 1:
+        parser.error("--depths needs positive group sizes")
     opt.depths = opt.depths or [1, 16]
     if min(opt.threads, opt.sample_ms, opt.repeats) < 1:
         parser.error("threads, sample-ms and repeats must be positive")
@@ -294,51 +254,12 @@ def main():
         )
         return json.loads(output.strip().splitlines()[-1])
 
-    rows = compare_dispatch(opt, run) if opt.dispatch_only else compare_native(opt, run)
+    rows = compare_dispatch(opt, run)
     if opt.csv:
         with opt.csv.open("w", newline="") as stream:
             writer = csv.DictWriter(stream, fieldnames=rows[0])
             writer.writeheader()
             writer.writerows(rows)
-
-
-def compare_native(opt, run):
-    print(
-        f"f32 eager | CPU budget={opt.threads} | median of {opt.repeats} | us/op | ratios > 1 favor native default",
-        flush=True,
-    )
-    native, blas, scalar, xla = run("default"), run("blas"), run("scalar"), run("xla")
-    sync = run("xla_sync")
-    rows = []
-    print(
-        f"{'MxKxN':18} {'op':10} {'default':>11} {'BLAS':>11} {'scalar':>11} {'XLA async':>11} {'XLA sync':>11} {'scalar/def':>11} {'XLA/def':>10}"
-    )
-    for dims, default, alternate, fallback, reference, synchronous in zip(
-        opt.shapes, native, blas, scalar, xla, sync, strict=True
-    ):
-        label = "x".join(map(str, dims))
-        for op, us in default.items():
-            b, s, x = alternate[op], fallback[op], reference[op]
-            rows.append(
-                {
-                    "shape": label,
-                    "op": op,
-                    "threads": opt.threads,
-                    "native_default_us": us,
-                    "native_scalar_us": s,
-                    "native_blas_us": b,
-                    "xla_us": x,
-                    "xla_sync_us": synchronous[op],
-                    "async_over_sync": x / synchronous[op],
-                    "xla_over_default": x / us,
-                    "scalar_over_default": s / us,
-                    "blas_over_default": b / us,
-                }
-            )
-            print(
-                f"{label:18} {op:10} {us:11.2f} {b:11.2f} {s:11.2f} {x:11.2f} {synchronous[op]:11.2f} {s / us:10.2f}x {x / us:9.2f}x"
-            )
-    return rows
 
 
 if __name__ == "__main__":

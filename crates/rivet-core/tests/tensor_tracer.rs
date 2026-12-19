@@ -93,7 +93,7 @@ fn traced_inputs_are_rejected_before_data_access_or_side_effects() -> Result<()>
         rejected!(t.to_vec::<f32>());
         rejected!(t.read_scalar_at::<f32>(0));
         rejected!(t.cpu_view());
-        rejected!(t.with_cpu_storage(|_, _| Ok(())));
+        rejected!(t.with_host_storage(|_, _| Ok(())));
         assert!(t.storage_base_ptr().is_null());
         assert!(t.weak_storage().upgrade().is_none());
         assert!(!t.is_uniquely_owned());

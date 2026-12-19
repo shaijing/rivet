@@ -1,7 +1,7 @@
 use crate::errors::{RivetResult, invalid_argument};
 use crate::sample::image::ImageAxisOrder;
 use crate::transforms::contiguous_values;
-use rivet_core::{CpuStorageRef, DType, Tensor};
+use rivet_core::{DType, HostStorageRef, Tensor};
 
 pub(crate) fn webp(input: &Tensor, axis: ImageAxisOrder, quality: u8) -> RivetResult<Tensor> {
     if input.dtype() != DType::U8 || input.rank() != 3 || !(1..=100).contains(&quality) {
@@ -24,8 +24,8 @@ pub(crate) fn webp(input: &Tensor, axis: ImageAxisOrder, quality: u8) -> RivetRe
     }
     let hwc = hwc.contiguous()?;
     let encoded = hwc
-        .with_cpu_storage(|storage, layout| {
-            let CpuStorageRef::U8(values) = storage else {
+        .with_host_storage(|storage, layout| {
+            let HostStorageRef::U8(values) = storage else {
                 unreachable!()
             };
             let pixels = contiguous_values(values, layout)?;

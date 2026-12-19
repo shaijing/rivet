@@ -2,7 +2,7 @@
 
 The [Rust Tensor methods](../crates/rivet-core/src/tensor/ops/spatial.rs) and
 [Python bindings](../crates/rivet-python/src/tensor/spatial.rs) use the same
-[CPU kernels](../crates/rivet-core/src/backend/native/kernels/spatial/mod.rs). They read
+[CPU kernels](../crates/rivet-core/src/cpu_kernels/kernels/spatial/mod.rs). They read
 strided views directly and return contiguous results of the input dtype.
 Batch dimensions are optional. Empty batches are supported. Input spatial
 dimensions must be positive.

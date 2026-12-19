@@ -1,6 +1,6 @@
 use super::StructuredSample;
 use crate::errors::{RivetResult, invalid_argument, invalid_shape};
-use rivet_core::{CpuStorageRef, Generator, Tensor};
+use rivet_core::{Generator, HostStorageRef, Tensor};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct CropNonEmptyMaskConfig {
@@ -88,7 +88,7 @@ fn mask_point(
     if chosen.is_empty() {
         return Ok(None);
     }
-    let point = mask.with_cpu_storage(|storage, layout| {
+    let point = mask.with_host_storage(|storage, layout| {
         let [sn, sy, sx] = *layout.stride() else {
             unreachable!()
         };
@@ -117,8 +117,8 @@ fn mask_point(
         }
         let eligible = |v| v != 0 && !config.ignore_values.contains(&v);
         Ok(match storage {
-            CpuStorageRef::U8(values) => sample!(|i| eligible(i64::from(values[i]))),
-            CpuStorageRef::I64(values) => sample!(|i| eligible(values[i])),
+            HostStorageRef::U8(values) => sample!(|i| eligible(i64::from(values[i]))),
+            HostStorageRef::I64(values) => sample!(|i| eligible(values[i])),
             _ => unreachable!("validated masks"),
         })
     })?;

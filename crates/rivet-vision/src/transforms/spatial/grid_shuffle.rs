@@ -1,6 +1,6 @@
 use crate::errors::{RivetResult, invalid_argument};
 use crate::sample::image::ImageAxisOrder;
-use rivet_core::{CpuStorageRef, Generator, Tensor, TensorElement};
+use rivet_core::{Generator, HostStorageRef, Tensor, TensorElement};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -186,7 +186,7 @@ impl GridShuffleMap {
                 Ok(())
             })
         }
-        Ok(input.with_cpu_storage(|storage, layout| {
+        Ok(input.with_host_storage(|storage, layout| {
             let strides = [
                 layout.stride()[ay],
                 layout.stride()[ax],
@@ -207,9 +207,9 @@ impl GridShuffleMap {
                 };
             }
             match storage {
-                CpuStorageRef::U8(v) => run!(v),
-                CpuStorageRef::F32(v) => run!(v),
-                CpuStorageRef::I64(v) => run!(v),
+                HostStorageRef::U8(v) => run!(v),
+                HostStorageRef::F32(v) => run!(v),
+                HostStorageRef::I64(v) => run!(v),
                 other => Err(rivet_core::Error::UnexpectedDType {
                     expected: rivet_core::DType::U8,
                     actual: other.dtype(),

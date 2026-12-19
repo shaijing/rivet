@@ -2,7 +2,7 @@
 
 use crate::errors::{RivetResult, invalid_argument};
 use crate::sample::image::ImageAxisOrder;
-use rivet_core::{CpuStorageRef, DType, Tensor};
+use rivet_core::{DType, HostStorageRef, Tensor};
 
 pub(in crate::transforms) fn permute(
     input: &Tensor,
@@ -15,7 +15,7 @@ pub(in crate::transforms) fn permute(
         ImageAxisOrder::Chw => (dims[1], dims[2]),
     };
     input
-        .with_cpu_storage(|storage, layout| {
+        .with_host_storage(|storage, layout| {
             macro_rules! run {
                 ($values:expr,$t:ty) => {{
                     let src = $values;
@@ -56,8 +56,8 @@ pub(in crate::transforms) fn permute(
                 }};
             }
             match storage {
-                CpuStorageRef::U8(v) => run!(v, u8),
-                CpuStorageRef::F32(v) => run!(v, f32),
+                HostStorageRef::U8(v) => run!(v, u8),
+                HostStorageRef::F32(v) => run!(v, f32),
                 _ => Err(rivet_core::Error::UnexpectedDType {
                     expected: DType::U8,
                     actual: input.dtype(),
@@ -88,7 +88,7 @@ pub(in crate::transforms) fn convert_rgb(
         ImageAxisOrder::Chw => [3, height, width],
     };
     input
-        .with_cpu_storage(|storage, layout| {
+        .with_host_storage(|storage, layout| {
             macro_rules! convert {
                 ($values:expr, $dtype:ty) => {{
                     let values = $values;
@@ -143,8 +143,8 @@ pub(in crate::transforms) fn convert_rgb(
                 }};
             }
             match storage {
-                CpuStorageRef::U8(values) => convert!(values, u8),
-                CpuStorageRef::F32(values) => convert!(values, f32),
+                HostStorageRef::U8(values) => convert!(values, u8),
+                HostStorageRef::F32(values) => convert!(values, f32),
                 _ => unreachable!("validated RGB dtype"),
             }
         })

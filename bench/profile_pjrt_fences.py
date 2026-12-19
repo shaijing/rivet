@@ -1,6 +1,6 @@
 """Measure CPU submission and completion latency with periodic PJRT waits.
 
-Build with maturin develop --release -j 12 --features xla.
+Build with maturin develop --release -j 12.
 Run each dispatch mode in a fresh process, e.g.
 taskset -c 0-3 .venv/bin/python bench/profile_pjrt_fences.py --dispatch async
 
@@ -64,7 +64,7 @@ def main():
     rv.XlaClient.set_cpu_async_dispatch(args.dispatch == "async")
     client = rv.XlaClient.cpu()
     data = np.ones((args.size, args.size), dtype=np.float32)
-    x = rv.Tensor.from_numpy(data).to_device("xla:cpu")
+    x = rv.Tensor.from_numpy(data).to_device("cpu")
     mul = client.compile(rv.make_ir(lambda a, b: a * b, [x, x]))
     add = client.compile(rv.make_ir(lambda a, b: a + b, [x, x]))
 

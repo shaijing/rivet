@@ -8,24 +8,21 @@ repository.workspace = true
 description = "Core tensor types, storage, layouts, and operations for Rivet"
 
 [dependencies]
-once_cell = { version = "1", optional = true }
-rivet-pjrt = { workspace = true, optional = true }
+rivet-host.workspace = true
+once_cell = { version = "1" }
+rivet-pjrt = { workspace = true }
 pliron = "=0.20.0"
 stablehlo = { version = "=0.4.0", features = ["mlir-interop"] }
 cudarc = { version = "0.19.10", default-features = false, features = ["std", "cusolver", "nvrtc", "cuda-13040", "fallback-dynamic-loading"], optional = true }
-cubecl = { version = "0.10", features = ["cuda"], optional = true }
-cubek-matmul = { version = "0.2", optional = true }
-cubek-std = { version = "0.2", optional = true }
-bytemuck = { version = "1", optional = true }
+bytemuck = { version = "1" }
 py_literal = { version = "0.4", optional = true }
 safetensors = { version = "0.8", optional = true }
 tempfile = { version = "3", optional = true }
 zip = { version = "9.8", default-features = false, features = ["deflate"], optional = true }
 gemm = { version = "0.19.0", default-features = false, features = ["std", "rayon", "f16"] }
 getrandom = "0.4"
-half.workspace = true
+half = { workspace = true, features = ["bytemuck"] }
 libm = "0.2"
-mimalloc = { version = "0.1", optional = true }
 rayon = "1"
 rustfft = "6.4.1"
 rivet-blas-sys = { version = "0.1.5", features = ["lapacke"] }
@@ -39,12 +36,10 @@ criterion.workspace = true
 tempfile = "3"
 
 [features]
-xla = ["dep:once_cell", "dep:rivet-pjrt", "dep:bytemuck", "half/bytemuck"]
-xla-cuda-13 = ["xla", "rivet-pjrt/cuda-13", "dep:cudarc"]
-cuda = ["dep:cubecl", "dep:cubek-matmul", "dep:cubek-std"]
+cuda-13 = ["rivet-pjrt/cuda-13", "dep:cudarc"]
 default = []
-tensor-io = ["dep:bytemuck", "half/bytemuck", "dep:py_literal", "dep:safetensors", "dep:tempfile", "dep:zip"]
-mimalloc = ["dep:mimalloc"]
+tensor-io = ["dep:py_literal", "dep:safetensors", "dep:tempfile", "dep:zip"]
+mimalloc = ["rivet-host/mimalloc"]
 
 # Makes narrowly scoped internal measurement helpers available to Criterion
 # targets without committing them to the normal public API.
@@ -71,7 +66,7 @@ harness = false
 [[bench]]
 name = "matmul_devices"
 harness = false
-required-features = ["cuda", "xla-cuda-13"]
+required-features = ["cuda-13"]
 
 [[bench]]
 name = "batch_matmul"
@@ -100,9 +95,7 @@ harness = false
 [[bench]]
 name = "xla_gemm"
 harness = false
-required-features = ["xla"]
 
 [[bench]]
 name = "xla_eager"
 harness = false
-required-features = ["xla"]

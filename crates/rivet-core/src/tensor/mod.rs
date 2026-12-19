@@ -45,7 +45,7 @@ pub(crate) mod transform;
 
 pub use transform::{TraceId, TransformContext, TransformFrame, TransformKind};
 
-pub use device::{BackendKind, Device, DeviceLocation};
+pub use device::Device;
 pub use dtype::{DType, TensorElement, WithDType};
 pub use layout::{Layout, LayoutRef, StorageLayout, StridedLayout};
 pub use ops::{
@@ -57,15 +57,15 @@ pub use output::ExactOutput;
 pub use random::Generator;
 pub use shape::Shape;
 pub use spec::{InferredTensor, TensorSpec};
-pub use storage::Storage;
+pub use storage::PjrtStorage;
 pub use strided_index::StridedIndex;
 
-pub use ops::access::CpuTensorView;
+pub use ops::access::{CpuTensorView, HostBuffer};
 pub use ops::construction::RangeElement;
 pub use ops::slice::TensorIndex;
 
-pub(crate) use dtype::{apply_each_dtype, for_each_dtype};
 pub(crate) use layout::ValidatedValues;
+pub(crate) use rivet_host::for_each_dtype;
 pub(crate) use shape::checked_element_count;
 
 /// Unique identifier for a logical tensor node.
@@ -82,7 +82,7 @@ impl TensorId {
 /// The allocation and element addressing for one concrete view.
 /// Views share an allocation but keep independent strides and offsets.
 #[derive(Debug)]
-struct ConcreteTensor<S = Arc<Storage>> {
+struct ConcreteTensor<S = Arc<PjrtStorage>> {
     storage: S,
     layout: StridedLayout,
 }
@@ -93,7 +93,7 @@ impl<S> ConcreteTensor<S> {
     }
 }
 
-impl ConcreteTensor<Storage> {
+impl ConcreteTensor<PjrtStorage> {
     fn into_shared(self) -> ConcreteTensor {
         ConcreteTensor {
             storage: Arc::new(self.storage),
@@ -123,7 +123,7 @@ impl TensorRepr {
         }
     }
 
-    fn try_into_exclusive(self) -> std::result::Result<ConcreteTensor<Storage>, Self> {
+    fn try_into_exclusive(self) -> std::result::Result<ConcreteTensor<PjrtStorage>, Self> {
         let Self::Concrete(ConcreteTensor { storage, layout }) = self else {
             return Err(self);
         };
@@ -154,45 +154,18 @@ pub struct Tensor(Arc<Tensor_>);
 #[derive(Debug)]
 pub struct ExclusiveTensor {
     spec: TensorSpec,
-    value: ConcreteTensor<Storage>,
+    value: ConcreteTensor<PjrtStorage>,
 }
 
 impl ExclusiveTensor {
-    #[cfg(feature = "xla")]
-    pub(crate) fn private_copy(&self, device: Device) -> crate::Result<Self> {
-        let storage = self.value.storage.to_device(self.layout(), &device)?;
-        let mut spec = self.spec.clone();
-        spec.device = device;
-        Ok(Self {
-            spec,
-            value: ConcreteTensor {
-                storage,
-                layout: Layout::contiguous(self.shape()).into_parts().1,
-            },
-        })
-    }
-
     /// Copy CPU elements into a private contiguous allocation. Call
     /// Tensor::try_into_exclusive to transfer unique storage without copying.
     pub fn copy_from_tensor(source: &Tensor) -> crate::Result<Self> {
         source.require_concrete()?;
-        #[cfg(feature = "xla")]
-        if *source.device() == Device::xla_cpu() {
-            let storage = source
-                .storage()?
-                .to_device(source.layout()?, source.device())?;
-            return Ok(Self {
-                spec: source.spec().clone(),
-                value: ConcreteTensor {
-                    storage,
-                    layout: Layout::contiguous(source.shape()).into_parts().1,
-                },
-            });
-        }
         if !source.storage()?.can_transfer_exclusively() {
             return Err(crate::Error::InvalidArgument {
                 op: "copy_from_tensor",
-                reason: "exclusive access requires native CPU storage (call cpu() first)",
+                reason: "exclusive access requires host-accessible CPU storage (call cpu() first)",
             });
         }
         source
@@ -228,12 +201,7 @@ impl ExclusiveTensor {
         self.value.layout(&self.spec)
     }
 
-    /// PJRT updates replace a private opaque allocation after success.
     pub fn storage_layout(&self) -> StorageLayout<'_> {
-        #[cfg(feature = "xla")]
-        if *self.device() == Device::xla_cpu() {
-            return StorageLayout::Opaque;
-        }
         StorageLayout::Strided(self.layout())
     }
 
@@ -242,7 +210,7 @@ impl ExclusiveTensor {
     }
 
     /// Borrow the addressing metadata independently from the writable allocation.
-    pub(crate) fn storage_and_layout_mut(&mut self) -> (&mut Storage, LayoutRef<'_>) {
+    pub(crate) fn storage_and_layout_mut(&mut self) -> (&mut PjrtStorage, LayoutRef<'_>) {
         (
             &mut self.value.storage,
             LayoutRef::from_parts(&self.spec.shape, &self.value.layout),
@@ -250,7 +218,7 @@ impl ExclusiveTensor {
     }
 
     /// Transfers the allocation, physical layout and logical specification.
-    pub fn into_parts(self) -> (Storage, StridedLayout, TensorSpec) {
+    pub fn into_parts(self) -> (PjrtStorage, StridedLayout, TensorSpec) {
         (self.value.storage, self.value.layout, self.spec)
     }
 

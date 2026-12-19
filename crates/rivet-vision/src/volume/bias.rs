@@ -4,7 +4,7 @@ use super::{
 };
 use crate::errors::{RivetResult, invalid_argument};
 use crate::{Generator, transforms::degradation::noise::normal_pair};
-use rivet_core::{CpuStorageRef, DType, Tensor};
+use rivet_core::{DType, HostStorageRef, Tensor};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BiasFieldConfig {
@@ -66,7 +66,7 @@ impl BiasFieldConfig {
         }
         let [zs, ys, xs] = std::array::from_fn(|i| axis_samples(coarse[i], shape[i]));
         let input = input.contiguous()?;
-        Ok(input.with_cpu_storage(|storage, layout| {
+        Ok(input.with_host_storage(|storage, layout| {
             let lerp = |a: f64, b: f64, t: f64| a + (b - a) * t;
             let gain = |z: &AxisSample, y: &AxisSample, x: &AxisSample, f| {
                 let read = |zz, yy, xx| {
@@ -104,8 +104,8 @@ impl BiasFieldConfig {
                 }};
             }
             match storage {
-                CpuStorageRef::U8(v) => write!(v, |v: f64| v.round() as u8),
-                CpuStorageRef::F32(v) => write!(v, |v: f64| v.clamp(0.0, 1.0) as f32),
+                HostStorageRef::U8(v) => write!(v, |v: f64| v.round() as u8),
+                HostStorageRef::F32(v) => write!(v, |v: f64| v.clamp(0.0, 1.0) as f32),
                 _ => unreachable!("validated BiasField dtype"),
             }
         })?)

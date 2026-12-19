@@ -1,6 +1,6 @@
 use crate::errors::{RivetResult, invalid_argument};
 use crate::sample::image::ImageAxisOrder;
-use rivet_core::{CpuStorageRef, DType, Generator, Tensor, TensorElement};
+use rivet_core::{DType, Generator, HostStorageRef, Tensor, TensorElement};
 
 pub(crate) fn apply(
     input: &Tensor,
@@ -28,7 +28,7 @@ pub(crate) fn apply(
         ImageAxisOrder::Hwc => replacement(y, x),
         ImageAxisOrder::Chw => mask[y * width + x],
     };
-    Ok(input.with_cpu_storage(|storage, layout| {
+    Ok(input.with_host_storage(|storage, layout| {
         let [s0, s1, s2] = *layout.stride() else {
             return Err(rivet_core::Error::StorageOutOfBounds);
         };
@@ -73,7 +73,7 @@ pub(crate) fn apply(
             })
         }
         match storage {
-            CpuStorageRef::U8(values) => write(
+            HostStorageRef::U8(values) => write(
                 input,
                 values,
                 axis,
@@ -82,7 +82,7 @@ pub(crate) fn apply(
                 &mut replace,
                 fills.map(|fill| fill.trunc().rem_euclid(256.0) as u8),
             ),
-            CpuStorageRef::F32(values) => write(
+            HostStorageRef::F32(values) => write(
                 input,
                 values,
                 axis,
@@ -319,7 +319,7 @@ impl PixelDropoutConfig {
                 .collect()
         });
         let mut record = record;
-        let result = hwc.with_cpu_storage(|storage, layout| {
+        let result = hwc.with_host_storage(|storage, layout| {
             let [sy, sx, sc] = *layout.stride() else {
                 unreachable!()
             };
@@ -355,8 +355,8 @@ impl PixelDropoutConfig {
                 }};
             }
             match storage {
-                CpuStorageRef::U8(values) => write_dropout!(values, |v: f32| v.round() as u8),
-                CpuStorageRef::F32(values) => write_dropout!(values, |v| v),
+                HostStorageRef::U8(values) => write_dropout!(values, |v: f32| v.round() as u8),
+                HostStorageRef::F32(values) => write_dropout!(values, |v| v),
                 _ => unreachable!(),
             }
         })?;
@@ -444,7 +444,7 @@ impl ChannelDropoutConfig {
             eligible.swap(i, j);
         }
         let selected = &eligible[..count];
-        let result = hwc.with_cpu_storage(|storage, layout| {
+        let result = hwc.with_host_storage(|storage, layout| {
             let [sy, sx, sc] = *layout.stride() else {
                 unreachable!()
             };
@@ -484,8 +484,8 @@ impl ChannelDropoutConfig {
                 }};
             }
             match storage {
-                CpuStorageRef::U8(values) => write_channels!(values, |v: f64| v.round() as u8),
-                CpuStorageRef::F32(values) => write_channels!(values, |v| v as f32),
+                HostStorageRef::U8(values) => write_channels!(values, |v: f64| v.round() as u8),
+                HostStorageRef::F32(values) => write_channels!(values, |v| v as f32),
                 _ => unreachable!(),
             }
         })?;

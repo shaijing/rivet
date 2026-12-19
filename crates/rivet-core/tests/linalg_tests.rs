@@ -1,4 +1,4 @@
-use rivet_core::{CpuStorageRef, DType, Device, Error, Shape, Tensor};
+use rivet_core::{DType, Device, Error, HostStorageRef, Shape, Tensor};
 
 fn tensor(values: &[f64], shape: impl Into<Shape>, dtype: DType) -> Tensor {
     Tensor::from_vec(values.to_vec(), shape, &Device::Cpu)
@@ -216,10 +216,10 @@ fn exclusive_axpy_scale_preserve_allocation_offsets_and_ownership() {
         assert_eq!(output.layout().expect("concrete result").start_offset(), 1);
         check(&output, &[3.5, 5.0]);
         output
-            .with_cpu_storage(|storage, _| {
+            .with_host_storage(|storage, _| {
                 match storage {
-                    CpuStorageRef::F32(values) => assert_eq!(values, &[99.0, 3.5, 5.0, 99.0]),
-                    CpuStorageRef::F64(values) => assert_eq!(values, &[99.0, 3.5, 5.0, 99.0]),
+                    HostStorageRef::F32(values) => assert_eq!(values, &[99.0, 3.5, 5.0, 99.0]),
+                    HostStorageRef::F64(values) => assert_eq!(values, &[99.0, 3.5, 5.0, 99.0]),
                     _ => unreachable!(),
                 }
                 Ok(())

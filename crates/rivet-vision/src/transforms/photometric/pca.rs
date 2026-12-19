@@ -1,6 +1,6 @@
 use crate::errors::{RivetResult, invalid_argument};
 use crate::transforms::contiguous_values;
-use rivet_core::{CpuStorageRef, DType, Generator, Tensor, TensorElement};
+use rivet_core::{DType, Generator, HostStorageRef, Tensor, TensorElement};
 
 pub(in crate::transforms) fn fancy_pca(
     input: &Tensor,
@@ -23,8 +23,8 @@ pub(in crate::transforms) fn fancy_pca(
         return Ok(input.clone());
     }
     let input = input.contiguous()?;
-    Ok(input.with_cpu_storage(|storage, layout| match storage {
-        CpuStorageRef::U8(values) => apply(
+    Ok(input.with_host_storage(|storage, layout| match storage {
+        HostStorageRef::U8(values) => apply(
             &input,
             contiguous_values(values, layout)?,
             channels,
@@ -33,7 +33,7 @@ pub(in crate::transforms) fn fancy_pca(
             rng,
             |value| (value * 255.0).round() as u8,
         ),
-        CpuStorageRef::F32(values) => apply(
+        HostStorageRef::F32(values) => apply(
             &input,
             contiguous_values(values, layout)?,
             channels,

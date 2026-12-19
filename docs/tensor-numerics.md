@@ -2,7 +2,7 @@
 
 The [Rust API](../crates/rivet-core/src/tensor/ops/numerics.rs) and
 [Python methods](../crates/rivet-python/src/tensor/numerics.rs) use the same
-[CPU kernels](../crates/rivet-core/src/backend/native/kernels/elementwise/numerics.rs). Operations
+[CPU kernels](../crates/rivet-core/src/cpu_kernels/kernels/elementwise/numerics.rs). Operations
 preserve the left operand's dtype and return fresh contiguous storage. They
 accept offset, transposed and broadcast views. The floating-point functions
 in this guide evaluate in F64 and round the final result to the storage dtype.

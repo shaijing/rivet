@@ -1,6 +1,6 @@
 use crate::errors::{RivetResult, invalid_argument};
 use crate::transforms::contiguous_values;
-use rivet_core::{CpuStorageRef, DType, Generator, Tensor, TensorElement};
+use rivet_core::{DType, Generator, HostStorageRef, Tensor, TensorElement};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ArtifactElement {
@@ -252,15 +252,15 @@ impl AnnotationArtifactsConfig {
             }
         }
         let input = input.contiguous()?;
-        Ok(input.with_cpu_storage(|storage, layout| match storage {
-            CpuStorageRef::U8(v) => write(
+        Ok(input.with_host_storage(|storage, layout| match storage {
+            HostStorageRef::U8(v) => write(
                 &input,
                 contiguous_values(v, layout)?,
                 &raster.marks,
                 c,
                 |v| v,
             ),
-            CpuStorageRef::F32(v) => write(
+            HostStorageRef::F32(v) => write(
                 &input,
                 contiguous_values(v, layout)?,
                 &raster.marks,

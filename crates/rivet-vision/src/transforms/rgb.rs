@@ -1,7 +1,7 @@
 use crate::errors::{RivetResult, invalid_argument, invalid_shape};
 use crate::sample::image::DecodedSample;
 use image::RgbImage;
-use rivet_core::{CpuStorageRef, DType, Device, LayoutRef, Tensor};
+use rivet_core::{DType, Device, HostStorageRef, LayoutRef, Tensor};
 
 pub(crate) fn logical_offset(layout: LayoutRef<'_>, coords: &[usize]) -> rivet_core::Result<usize> {
     if coords.len() != layout.dims().len() {
@@ -78,8 +78,8 @@ pub(crate) fn with_rgb_pixels<T>(
         packed = input.contiguous()?;
         &packed
     };
-    input.with_cpu_storage(|storage, layout| {
-        let CpuStorageRef::U8(values) = storage else {
+    input.with_host_storage(|storage, layout| {
+        let HostStorageRef::U8(values) = storage else {
             return Err(rivet_core::Error::UnexpectedDType {
                 expected: DType::U8,
                 actual: input.dtype(),
@@ -111,8 +111,8 @@ pub(crate) fn into_rgb_image(sample: DecodedSample, op_name: &str) -> RivetResul
     // sample as a contiguous view with a storage offset; copying its range
     // directly keeps that hot path a bulk memcpy. Non-contiguous views still
     // need logical traversal to preserve their element order.
-    let values = sample.image.with_cpu_storage(|storage, layout| {
-        let CpuStorageRef::U8(values) = storage else {
+    let values = sample.image.with_host_storage(|storage, layout| {
+        let HostStorageRef::U8(values) = storage else {
             return Err(rivet_core::Error::UnexpectedDType {
                 expected: DType::U8,
                 actual: sample.image.dtype(),

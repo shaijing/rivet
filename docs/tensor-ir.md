@@ -157,7 +157,7 @@ Inspect `OpId::Sin.primitive().ir_kind` or `rv.Primitive("sin").ir_kind`.
 `make_ir` and `trace_jit` require statically known result shapes. For example,
 `lengths_to_mask(8)` specifies its width, and `bincount(8, max_bins=8)`
 fixes its bin count. An empty input fixes the result length of `nonzero`.
-A captured native CPU mask, repeat-count vector or label vector can
+A captured CPU mask, repeat-count vector or label vector can
 also determine a result length. Tracing never downloads a device buffer
 for this purpose. If inference still depends on runtime values, tracing reports
 `data-dependent shape`. StableHLO export separately requires a lowering

@@ -42,6 +42,40 @@ pub(crate) fn cpu_kernel(id: OpId, dtype: crate::DType) -> bool {
     native_kernel(id) || (dtype.is_int() && integer_kernel(id))
 }
 
+// These eager operations have stricter rounding, signed-zero or domain
+// contracts than the corresponding StableHLO instructions.
+pub(crate) fn precise_kernel(id: OpId) -> bool {
+    use OpId::*;
+    matches!(
+        id,
+        Minimum
+            | MinimumScalar
+            | BroadcastMinimum
+            | Maximum
+            | MaximumScalar
+            | BroadcastMaximum
+            | Silu
+            | Gelu
+            | GeluErf
+            | Powi
+            | Cumsum
+            | Dot
+            | Norm
+            | Var
+            | VarDims
+            | VarKeepdim
+            | VarWithCorrection
+            | VarMean
+            | VarMeanDims
+            | Std
+            | StdDims
+            | StdKeepdim
+            | StdWithCorrection
+            | StdMean
+            | StdMeanDims
+    )
+}
+
 fn native_kernel(id: OpId) -> bool {
     use OpId::*;
     matches!(
@@ -168,7 +202,6 @@ fn native_kernel(id: OpId) -> bool {
             | Diagonal
     )
 }
-#[cfg(feature = "xla")]
 pub(crate) fn cpu_extension(id: OpId) -> bool {
     use OpId::*;
     native_kernel(id)

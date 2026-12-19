@@ -40,21 +40,21 @@
 ]
 
 |group#storage| "Storage & devices" { cell: 2 2; } [
-  |box#storage_trait| "tensor::Storage\nbackend dispatch" .storage
-  |box#cpu| "CpuStorage / CpuDevice\naligned CPU buffers" .storage
-  |box#device| "Device + DeviceLocation\nCPU placement contract" .storage
+  |box#storage_trait| "PjrtStorage\nshared buffer and host mirror" .storage
+  |box#cpu| "HostStorage\naligned CPU buffers" .storage
+  |box#device| "Device\nPJRT CPU or CUDA ordinal" .storage
 
-  storage_trait -> cpu "dispatches"
-  device -> cpu "allocates"
+  storage_trait -> cpu "mirrors"
+  device -> storage_trait "places"
 ]
 
 |group#ops| "Operations & backends" { cell: 1 3; } [
   |box#ops_api| "tensor::ops\npublic operations" .compute
-  |box#backend| "tensor::storage\noperation dispatch" .compute
-  |box#cpu_math| "backend::native::kernels\nindexing, math, matmul" .compute
+  |box#backend| "backend::xla\nPJRT execution" .compute
+  |box#cpu_math| "cpu_kernels\nindexing, math, matmul" .compute
 
   ops_api -> backend "dispatches"
-  backend -> cpu_math "CPU implementation"
+  backend -> cpu_math "CPU custom calls"
 ]
 
 |group#validation| "Validation & support" { cell: 2 3; } [

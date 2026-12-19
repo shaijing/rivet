@@ -1,5 +1,5 @@
 use rivet_core::{
-    CPU_STORAGE_ALIGNMENT, CpuStorageRef, DType, Device, Error, Layout, Shape, Tensor,
+    DType, Device, Error, HOST_STORAGE_ALIGNMENT, HostStorageRef, Layout, Shape, Tensor,
 };
 
 #[test]
@@ -165,13 +165,13 @@ fn tensor_exclusive_transfer_requires_unique_mutable_storage() {
 }
 
 #[test]
-fn borrowed_cpu_storage_exposes_view_layout_without_materializing() {
+fn borrowed_host_storage_exposes_view_layout_without_materializing() {
     let tensor = Tensor::from_vec(vec![0u8, 1, 2, 3, 4, 5], (2, 3), &Device::Cpu).unwrap();
     let transpose = tensor.transpose(0, 1).unwrap();
 
     let values = transpose
-        .with_cpu_storage(|storage, layout| {
-            let CpuStorageRef::U8(storage) = storage else {
+        .with_host_storage(|storage, layout| {
+            let HostStorageRef::U8(storage) = storage else {
                 panic!("expected uint8 storage");
             };
             Ok(layout
@@ -905,7 +905,7 @@ fn phase_gemm_rank2_f32_produces_fresh_contiguous_output() {
         Tensor::from_vec(vec![1.0f32, 0.0, 0.0, 1.0, 1.0, 1.0], (3, 2), &Device::Cpu).unwrap();
     assert_eq!(
         offset_lhs.storage_alignment().expect("concrete tensor"),
-        CPU_STORAGE_ALIGNMENT
+        HOST_STORAGE_ALIGNMENT
     );
     assert_eq!(offset_lhs.effective_alignment().unwrap(), 4);
     assert_eq!(
@@ -922,7 +922,7 @@ fn phase_gemm_rank2_f32_produces_fresh_contiguous_output() {
     );
 
     let empty = Tensor::zeros((0, 3), DType::F32, &Device::Cpu).unwrap();
-    assert_eq!(empty.effective_alignment().unwrap(), CPU_STORAGE_ALIGNMENT);
+    assert_eq!(empty.effective_alignment().unwrap(), HOST_STORAGE_ALIGNMENT);
 }
 
 #[test]

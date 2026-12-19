@@ -3,8 +3,8 @@
 //! This module is feature-gated so the low-level paths being compared do not
 //! become part of Rivet's supported public API.
 
-use crate::backend::native::kernels::linalg::{self, Input};
-use crate::backend::native::{AlignedBuffer, AlignedBufferBuilder};
+use crate::cpu_kernels::kernels::linalg::{self, Input};
+use crate::cpu_kernels::{AlignedBuffer, AlignedBufferBuilder};
 use crate::tensor::ValidatedValues;
 
 use crate::{Error, Layout, LayoutRef, Result};
@@ -130,7 +130,7 @@ impl MatmulCase {
         fn pack(buffer: &[f32], layout: LayoutRef<'_>) -> Result<AlignedBuffer<f32>> {
             let mut out = AlignedBufferBuilder::new(layout.checked_elem_count()?)?;
             out.extend_exact(layout.strided_index().map(|index| buffer[index]))?;
-            out.finish()
+            out.finish().map_err(Into::into)
         }
         let lhs = pack(&self.lhs, self.lhs_layout.as_ref())?;
         let rhs = pack(&self.rhs, self.rhs_layout.as_ref())?;

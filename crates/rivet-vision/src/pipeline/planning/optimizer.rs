@@ -1107,7 +1107,7 @@ pub(super) fn vision_kernel_capabilities() -> KernelCapabilities {
 
     let mut caps = KernelCapabilities::default();
     let cpu = DeviceClass::Cpu;
-    let cpu_alignment = rivet_core::CPU_STORAGE_ALIGNMENT;
+    let cpu_alignment = rivet_core::HOST_STORAGE_ALIGNMENT;
     let mut register = |operator: &str,
                         node_kind,
                         class,

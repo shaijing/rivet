@@ -1,6 +1,6 @@
 use crate::errors::{RivetResult, invalid_argument, invalid_shape};
 use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageSample};
-use rivet_core::{CpuStorageRef, DType, Device, ExactOutput, Tensor};
+use rivet_core::{DType, Device, ExactOutput, HostStorageRef, Tensor};
 
 fn affine_params(mean: &[f32], std: &[f32], channel_count: usize) -> (Vec<f32>, Vec<f32>) {
     let mut scale = Vec::with_capacity(channel_count);
@@ -493,8 +493,8 @@ fn normalize_u8_batch_to_f32_impl(
     let dims = input.dims().to_vec();
     let device = input.device().clone();
 
-    Ok(input.with_cpu_storage(|storage, layout| {
-        let CpuStorageRef::U8(values) = storage else {
+    Ok(input.with_host_storage(|storage, layout| {
+        let HostStorageRef::U8(values) = storage else {
             return Err(rivet_core::Error::UnexpectedDType {
                 expected: DType::U8,
                 actual: input.dtype(),
@@ -621,8 +621,8 @@ fn normalize_u8_batch_to_nchw_f32_impl(
     let (scale, bias) = affine_params(mean, std, *channels);
     let dims = [*batch, *channels, *height, *width];
     let device = input.device().clone();
-    Ok(input.with_cpu_storage(|storage, layout| {
-        let CpuStorageRef::U8(values) = storage else {
+    Ok(input.with_host_storage(|storage, layout| {
+        let HostStorageRef::U8(values) = storage else {
             return Err(rivet_core::Error::UnexpectedDType {
                 expected: DType::U8,
                 actual: input.dtype(),
@@ -781,8 +781,8 @@ fn normalize_u8_to_f32_impl(
     let (scale, bias) = affine_params(mean, std, channel_count);
     let dims = input.dims().to_vec();
     let device = input.device().clone();
-    Ok(input.with_cpu_storage(|storage, layout| {
-        let CpuStorageRef::U8(values) = storage else {
+    Ok(input.with_host_storage(|storage, layout| {
+        let HostStorageRef::U8(values) = storage else {
             return Err(rivet_core::Error::UnexpectedDType {
                 expected: DType::U8,
                 actual: input.dtype(),

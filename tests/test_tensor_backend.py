@@ -232,22 +232,16 @@ def test_operation_schema_signatures():
 def test_kernel_definitions_and_inverse_capabilities():
     x = Tensor.ones((1,))
     kernels = dict(x.kernel_definitions())
-    assert list(kernels) == [
-        op
-        for op in Tensor.op_names()
-        if Tensor.op_schema(op)["kind"] not in {"view", "composite"}
-    ]
-    assert kernels["matmul"] == ["bfloat16", "float16", "float32", "float64"]
-    assert kernels["axpy"] == ["float32", "float64"]
-    assert kernels["logical_and"] == ["uint8"]
-    assert x.supported_dtypes("broadcast_matmul") == kernels["matmul"]
+    assert kernels == {}
+    assert x.supported_dtypes("matmul") == ["bfloat16", "float16", "float32", "float64"]
+    assert x.supported_dtypes("axpy") == ["float32", "float64"]
+    assert x.supported_dtypes("logical_and") == ["uint8"]
+    assert x.supported_dtypes("broadcast_matmul") == x.supported_dtypes("matmul")
     assert set(x.supported_dtypes("transpose")) == set(DTYPES)
     for op in Tensor.op_names():
         types = x.supported_dtypes(op)
         assert len(types) == len(set(types))
         assert set(types) == {dtype for dtype in DTYPES if x.supports(op, dtype)}
-        if op in kernels:
-            assert kernels[op] == types
     with pytest.raises(ValueError):
         x.supported_dtypes("unknown_op")
 
@@ -279,44 +273,13 @@ def test_registry_capabilities_and_signatures():
         Tensor.op_registry(dtype="missing")
 
 
-def test_kernel_function_bindings():
-    rows = {row["name"]: row for row in Tensor.op_registry()}
-    for row in rows.values():
-        assert (row["kernel_signature"] is not None) == row["has_kernel"]
-        assert row["function_bound"] == row["uses_kernel_dispatch"] == row["has_kernel"]
-    assert {r["kernel_signature"] for r in rows.values() if r["has_kernel"]} == {
-        "point",
-        "axis",
-        "reduction",
-        "structured",
-        "factory",
-        "exclusive",
-        "join",
-    }
-    assert rows["cumsum"]["function_bound"]
-    for name in (
-        "cumsum",
-        "cumprod",
-        "cummin",
-        "cummax",
-        "softmax",
-        "log_softmax",
-        "masked_softmax",
-    ):
-        assert rows[name]["kernel_signature"] == "axis", name
-    for name in ("where_cond", "powi", "leaky_relu", "add_scalar"):
-        assert rows[name]["kernel_signature"] == "point", name
-    for name in ("mean_all", "sum_dims", "var_mean_dims", "argmin", "log_sum_exp"):
-        assert rows[name]["kernel_signature"] == "reduction", name
-    assert rows["matmul"]["kernel_signature"] == "structured"
-    assert rows["add"]["kernel_signature"] == "point"
-    assert rows["sum"]["kernel_signature"] == "reduction"
-    for row in rows.values():
-        if row["kind"] == "factory":
-            assert row["kernel_signature"] == "factory", row["name"]
-        elif row["kind"] == "in_place":
-            assert row["kernel_signature"] == "exclusive", row["name"]
-    assert rows["histogram"]["kernel_signature"] == "structured"
+def test_cpu_registry_uses_xla_lowering():
+    assert Tensor.op_registry(device="cpu") == Tensor.op_registry()
+    for row in Tensor.op_registry():
+        assert row["kernel_signature"] is None
+        assert not row["has_kernel"]
+        assert not row["function_bound"]
+        assert row["supported_dtypes"], row["name"]
 
 
 def test_structured_kernel_routes():
@@ -334,9 +297,8 @@ def test_structured_kernel_routes():
     ):
         entry = Tensor.op_info(name)
         assert entry["kind"] == "kernel", name
-        assert entry["has_kernel"] and entry["uses_kernel_dispatch"], name
-        expected = "join" if name in {"cat", "stack"} else "structured"
-        assert entry["kernel_signature"] == expected, name
+        assert not entry["has_kernel"], name
+        assert entry["supported_dtypes"], name
 
     x = Tensor.arange(6, dtype="int32").reshape((2, 3)).transpose(0, 1)
     with pytest.raises(ValueError, match="duplicate axis"):
@@ -363,3 +325,9 @@ def test_op_aliases_share_one_definition():
                 name, [x.spec()], **kwargs
             )
             assert Primitive(alias).name == name
+
+
+@pytest.mark.parametrize("device", ["xla:cpu", "xla:cuda", "xla:cuda:0", "cuda"])
+def test_reject_legacy_device_names(device):
+    with pytest.raises(ValueError, match="unsupported device"):
+        Tensor.ones((1,), device=device)

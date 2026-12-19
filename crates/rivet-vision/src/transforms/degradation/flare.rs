@@ -1,5 +1,5 @@
 use crate::errors::{RivetResult, invalid_argument};
-use rivet_core::{CpuStorageRef, DType, Generator, Tensor};
+use rivet_core::{DType, Generator, HostStorageRef, Tensor};
 
 type FlareRoi = (f64, f64, f64, f64);
 
@@ -211,7 +211,7 @@ fn render_flare(
     };
     let input = input.contiguous()?;
     let width = input.dims()[1];
-    Ok(input.with_cpu_storage(|storage, layout| {
+    Ok(input.with_host_storage(|storage, layout| {
         macro_rules! write_flare {
             ($values:expr, $scale:expr, $finish:expr) => {{
                 let values = crate::transforms::contiguous_values($values, layout)?;
@@ -236,10 +236,10 @@ fn render_flare(
             }};
         }
         match storage {
-            CpuStorageRef::U8(values) => {
+            HostStorageRef::U8(values) => {
                 write_flare!(values, 1.0 / 255.0, |v: f64| (v * 255.0).round() as u8)
             }
-            CpuStorageRef::F32(values) => write_flare!(values, 1.0, |v| v as f32),
+            HostStorageRef::F32(values) => write_flare!(values, 1.0, |v| v as f32),
             _ => unreachable!(),
         }
     })?)

@@ -1,4 +1,4 @@
-"""Experimental CubeCL support. Use Tensor.cuda() to upload tensors."""
+"""PJRT CUDA support. Use Tensor.cuda() to upload tensors."""
 
 from . import _rivet
 

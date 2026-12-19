@@ -7,7 +7,7 @@ use crate::transforms::{
     InvertConfig, PosterizeConfig, SaturationConfig, SharpnessConfig, SolarizeConfig,
     with_rgb_pixels,
 };
-use rivet_core::{CpuStorageRef, Device, Generator, Tensor};
+use rivet_core::{Device, Generator, HostStorageRef, Tensor};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AugmentOp {
@@ -647,8 +647,8 @@ impl AugMixConfig {
             }
             let aug = aug.into_decoded()?;
             mix = with_rgb_pixels(&aug.image, "AugMix", |pixels, _, _| {
-                Ok(mix.with_cpu_storage(|storage, _| {
-                    let CpuStorageRef::F32(values) = storage else {
+                Ok(mix.with_host_storage(|storage, _| {
+                    let HostStorageRef::F32(values) = storage else {
                         unreachable!()
                     };
                     Tensor::from_exact_iter(
@@ -662,8 +662,8 @@ impl AugMixConfig {
                 })?)
             })?;
         }
-        let image = mix.with_cpu_storage(|storage, _| {
-            let CpuStorageRef::F32(values) = storage else {
+        let image = mix.with_host_storage(|storage, _| {
+            let HostStorageRef::F32(values) = storage else {
                 unreachable!()
             };
             Tensor::from_exact_iter(

@@ -1,6 +1,6 @@
 use crate::errors::{RivetResult, invalid_argument, invalid_shape};
 use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageBatch};
-use rivet_core::{CpuStorageRef, DType, Device, Error, Shape, Tensor};
+use rivet_core::{DType, Device, Error, HostStorageRef, Shape, Tensor};
 use rivet_data::dataset::MemoryDataset;
 use rivet_data::dataset::source::{Dataset, validate_indices};
 use rivet_data::errors::{DataError, DataResult};
@@ -338,8 +338,8 @@ impl PackedImageMemoryBuilder {
         };
         let pixels = Tensor::from_exact_writer::<u8, _, _>(slab_shape, &Device::Cpu, |output| {
             for sample in &samples {
-                sample.image.with_cpu_storage(|storage, layout| {
-                    let CpuStorageRef::U8(values) = storage else {
+                sample.image.with_host_storage(|storage, layout| {
+                    let HostStorageRef::U8(values) = storage else {
                         return Err(Error::UnexpectedDType {
                             expected: DType::U8,
                             actual: storage.dtype(),

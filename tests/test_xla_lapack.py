@@ -19,7 +19,7 @@ ROUTINES = {
 def tensor(request):
     if request.param == "cuda" and not rv.XlaClient.cuda_device_count():
         pytest.skip("requires CUDA PJRT")
-    device = "xla:cpu" if request.param == "cpu" else "xla:cuda:0"
+    device = "cpu" if request.param == "cpu" else "cuda:0"
     return lambda a: rv.Tensor.from_numpy(np.ascontiguousarray(a)).to_device(device)
 
 
@@ -88,7 +88,7 @@ def test_factor_derivatives(op, tensor):
 
         # GPU decompositions may use opposite signs for individual vectors.
         # Finite differences must follow the same local branch as the primal.
-        oracle = rv.Tensor.from_numpy if seeds[0].device == "xla:cpu" else tensor
+        oracle = rv.Tensor.from_numpy if seeds[0].device == "cpu" else tensor
 
         def reference(x, weights=weights, oracle=oracle):
             return sum(

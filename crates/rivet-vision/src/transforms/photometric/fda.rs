@@ -1,6 +1,6 @@
 use crate::errors::{RivetResult, invalid_argument};
 use crate::transforms::{ReferenceImages, contiguous_values, degradation::frequency::Fft2};
-use rivet_core::{CpuStorageRef, DType, Generator, Tensor, TensorElement};
+use rivet_core::{DType, Generator, HostStorageRef, Tensor, TensorElement};
 use rustfft::num_complex::Complex64;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -69,15 +69,15 @@ impl FdaConfig {
         let [rh, rw] = [reference.dims()[0], reference.dims()[1]];
         let input = input.contiguous()?;
         let reference = reference.contiguous()?;
-        let result = reference.with_cpu_storage(|storage, layout| match storage {
-            CpuStorageRef::U8(v) => Ok(adapt(
+        let result = reference.with_host_storage(|storage, layout| match storage {
+            HostStorageRef::U8(v) => Ok(adapt(
                 &input,
                 contiguous_values(v, layout)?,
                 1.0 / 255.0,
                 [rh, rw],
                 beta,
             )),
-            CpuStorageRef::F32(v) => Ok(adapt(
+            HostStorageRef::F32(v) => Ok(adapt(
                 &input,
                 contiguous_values(v, layout)?,
                 1.0,
@@ -116,8 +116,8 @@ fn adapt<T: Copy + Into<f64>>(
         let lower = b0 + (value(r, b) - b0) * fx;
         upper + (lower - upper) * fy
     };
-    Ok(input.with_cpu_storage(|storage, layout| match storage {
-        CpuStorageRef::U8(v) => write(
+    Ok(input.with_host_storage(|storage, layout| match storage {
+        HostStorageRef::U8(v) => write(
             input,
             contiguous_values(v, layout)?,
             1.0 / 255.0,
@@ -125,7 +125,7 @@ fn adapt<T: Copy + Into<f64>>(
             target,
             |v| (v * 255.0).round() as u8,
         ),
-        CpuStorageRef::F32(v) => write(
+        HostStorageRef::F32(v) => write(
             input,
             contiguous_values(v, layout)?,
             1.0,

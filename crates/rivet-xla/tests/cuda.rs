@@ -14,10 +14,7 @@ fn cuda_compile_and_execute() -> Result<()> {
         Err(Error::InvalidDevice(_))
     ));
     let a = Tensor::from_vec(vec![1f32, 2., 3., 4., 5., 6.], (2, 3), &Device::Cpu)?;
-    #[cfg(feature = "cubecl-cuda")]
     let inputs = [a.clone(), a.cuda(0)?];
-    #[cfg(not(feature = "cubecl-cuda"))]
-    let inputs = [a];
     for x in inputs {
         let w = Tensor::ones((3, 4), DType::F32, x.device())?;
         let p = make_ir(

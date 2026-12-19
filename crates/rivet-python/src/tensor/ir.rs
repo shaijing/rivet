@@ -11,7 +11,6 @@ use pyo3::{
 };
 use rivet_core as core;
 
-#[cfg(feature = "xla")]
 mod xla;
 
 #[pyclass(module = "rivet", unsendable, frozen)]
@@ -168,7 +167,6 @@ impl FrozenProgram {
 }
 
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    #[cfg(feature = "xla")]
     xla::register(m)?;
     m.add_class::<Program>()?;
     m.add_class::<FrozenProgram>()?;

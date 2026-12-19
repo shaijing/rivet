@@ -63,21 +63,16 @@ fn lapack_shapes_and_empty_matrices() -> Result<()> {
 
 #[test]
 fn lu_uses_inverse_row_permutation_and_accepts_singular_inputs() -> Result<()> {
-    for device in [
-        Device::Cpu,
-        #[cfg(feature = "xla")]
-        Device::xla_cpu(),
+    let device = Device::Cpu;
+    for values in [
+        [0., 1., 0., 0., 0., 2., 3., 0., 0.],
+        [1., 2., 3., 2., 4., 6., 0., 0., 0.],
     ] {
-        for values in [
-            [0., 1., 0., 0., 0., 2., 3., 0., 0.],
-            [1., 2., 3., 2., 4., 6., 0., 0., 0.],
-        ] {
-            let a = Tensor::from_slice(&values, (3, 3), &device)?;
-            let (p, l, u) = a.lu()?;
-            let y = p.matmul(&l)?.matmul(&u)?;
-            assert_eq!(y.cpu()?.to_vec::<f64>()?, values);
-            assert_eq!(a.cpu()?.to_vec::<f64>()?, values);
-        }
+        let a = Tensor::from_slice(&values, (3, 3), &device)?;
+        let (p, l, u) = a.lu()?;
+        let y = p.matmul(&l)?.matmul(&u)?;
+        assert_eq!(y.cpu()?.to_vec::<f64>()?, values);
+        assert_eq!(a.cpu()?.to_vec::<f64>()?, values);
     }
     Ok(())
 }

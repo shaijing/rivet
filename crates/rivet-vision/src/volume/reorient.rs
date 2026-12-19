@@ -1,6 +1,6 @@
 use super::VolumeSample;
 use crate::errors::{RivetResult, invalid_argument, invalid_shape};
-use rivet_core::{CpuStorageRef, Tensor};
+use rivet_core::{HostStorageRef, Tensor};
 
 impl VolumeSample {
     /// Reorient output DHW axes by permuting input axes and then reflecting
@@ -181,7 +181,7 @@ fn shuffle_volume(
     let channels = input.dims().get(3).copied().unwrap_or(1);
     let height = input.dims()[1];
     let width = input.dims()[2];
-    Ok(input.with_cpu_storage(|storage, layout| {
+    Ok(input.with_host_storage(|storage, layout| {
         macro_rules! copy_rows {
             ($values:expr) => {
                 Tensor::from_exact_writer(input.dims(), input.device(), |out| {
@@ -207,9 +207,9 @@ fn shuffle_volume(
             };
         }
         match storage {
-            CpuStorageRef::U8(v) => copy_rows!(v),
-            CpuStorageRef::F32(v) => copy_rows!(v),
-            CpuStorageRef::I64(v) => copy_rows!(v),
+            HostStorageRef::U8(v) => copy_rows!(v),
+            HostStorageRef::F32(v) => copy_rows!(v),
+            HostStorageRef::I64(v) => copy_rows!(v),
             _ => unreachable!("validated volume grid dtype"),
         }
     })?)

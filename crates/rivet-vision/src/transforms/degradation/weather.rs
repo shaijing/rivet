@@ -1,6 +1,6 @@
 use crate::errors::{RivetResult, invalid_argument};
 use crate::transforms::contiguous_values;
-use rivet_core::{CpuStorageRef, DType, Generator, Tensor};
+use rivet_core::{DType, Generator, HostStorageRef, Tensor};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RainType {
@@ -82,7 +82,7 @@ pub(in crate::transforms) fn random_rain(
         }
     }
     let input = input.contiguous()?;
-    let streaks = input.with_cpu_storage(|storage, layout| {
+    let streaks = input.with_host_storage(|storage, layout| {
         macro_rules! overlay {
             ($values:expr, $scale:expr, $finish:expr) => {{
                 let pixels = contiguous_values($values, layout)?;
@@ -103,8 +103,8 @@ pub(in crate::transforms) fn random_rain(
             }};
         }
         match storage {
-            CpuStorageRef::U8(values) => overlay!(values, 1.0, |v: f64| v.round() as u8),
-            CpuStorageRef::F32(values) => {
+            HostStorageRef::U8(values) => overlay!(values, 1.0, |v: f64| v.round() as u8),
+            HostStorageRef::F32(values) => {
                 overlay!(values, 1.0 / 255.0, |v: f64| v.clamp(0.0, 1.0) as f32)
             }
             _ => unreachable!(),
@@ -199,7 +199,7 @@ pub(in crate::transforms) fn write_weather_rgb(
 ) -> RivetResult<Tensor> {
     let width = input.dims()[1];
     let input = input.contiguous()?;
-    Ok(input.with_cpu_storage(|storage, layout| {
+    Ok(input.with_host_storage(|storage, layout| {
         macro_rules! write_pixels {
             ($values:expr, $scale:expr, $finish:expr) => {{
                 let values = contiguous_values($values, layout)?;
@@ -218,10 +218,10 @@ pub(in crate::transforms) fn write_weather_rgb(
             }};
         }
         match storage {
-            CpuStorageRef::U8(values) => {
+            HostStorageRef::U8(values) => {
                 write_pixels!(values, 1.0 / 255.0, |v: f64| (v * 255.0).round() as u8)
             }
-            CpuStorageRef::F32(values) => write_pixels!(values, 1.0, |v| v as f32),
+            HostStorageRef::F32(values) => write_pixels!(values, 1.0, |v| v as f32),
             _ => unreachable!(),
         }
     })?)

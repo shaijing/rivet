@@ -53,7 +53,7 @@ impl OpScalar {
             reason: "unsupported scalar type",
         })
     }
-    fn integer(self) -> Option<i64> {
+    pub(crate) fn integer(self) -> Option<i64> {
         Some(match self {
             Self::U8(x) => x.into(),
             Self::U32(x) => x.into(),

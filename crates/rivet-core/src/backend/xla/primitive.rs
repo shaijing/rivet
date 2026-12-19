@@ -2,7 +2,7 @@
 //! buffer identities or views. Packing a view has its own compilation cache.
 use super::{cache::Cache, client};
 use crate::tensor::ops::{Eager, infer::check_dtype};
-use crate::{DType, DeviceLocation, Error, OpId, OpKind, OpParams, Result, Tensor, TensorSpec};
+use crate::{DType, Device, Error, OpId, OpKind, OpParams, Result, Tensor, TensorSpec};
 use rivet_pjrt::PjrtExecutable;
 use std::sync::LazyLock;
 
@@ -15,13 +15,14 @@ const ALL: &[DType] = &[U8, U32, I16, I32, I64, BF16, F16, F32, F64];
 fn shared_compiled_dtypes(id: OpId) -> &'static [DType] {
     use OpId::*;
     match id {
-        Tril | Triu | PadWithZeros | Add | AddScalar | BroadcastAdd | Sub | SubScalar
-        | BroadcastSub | Mul | MulScalar | BroadcastMul | Square | Minimum | MinimumScalar
-        | BroadcastMinimum | Maximum | MaximumScalar | BroadcastMaximum | Sum | SumDims
-        | SumKeepdim | SumAll | Prod | ProdDims | ProdKeepdim | ProdAll | Max | MaxAll
-        | MaxDims | MaxKeepdim | Min | MinAll | MinDims | MinKeepdim | Eq | Ne | Lt | Le | Gt
-        | Ge | EqScalar | NeScalar | LtScalar | LeScalar | GtScalar | GeScalar | Cumsum
-        | Cumprod | Cummin | Cummax | ArgMin | ArgMax | ArgMinKeepdim | ArgMaxKeepdim => ALL,
+        Cat | Stack | IsFinite | IsInf | IsNan | Abs | Tril | Triu | PadWithZeros | Add
+        | AddScalar | BroadcastAdd | Sub | SubScalar | BroadcastSub | Mul | MulScalar
+        | BroadcastMul | Square | Minimum | MinimumScalar | BroadcastMinimum | Maximum
+        | MaximumScalar | BroadcastMaximum | Sum | SumDims | SumKeepdim | SumAll | Prod
+        | ProdDims | ProdKeepdim | ProdAll | Max | MaxAll | MaxDims | MaxKeepdim | Min | MinAll
+        | MinDims | MinKeepdim | Eq | Ne | Lt | Le | Gt | Ge | EqScalar | NeScalar | LtScalar
+        | LeScalar | GtScalar | GeScalar | Cumsum | Cumprod | Cummin | Cummax | ArgMin | ArgMax
+        | ArgMinKeepdim | ArgMaxKeepdim => ALL,
         Cholesky
         | Lu
         | Qr
@@ -43,7 +44,7 @@ fn shared_compiled_dtypes(id: OpId) -> &'static [DType] {
         | BitwiseXorScalar
         | BitwiseLeftShiftScalar
         | BitwiseRightShiftScalar => &[U8, U32, I16, I32, I64],
-        Neg | Abs => &[I16, I32, I64, BF16, F16, F32, F64],
+        Neg => &[I16, I32, I64, BF16, F16, F32, F64],
         Matmul | BroadcastMatmul | Dot | Mv | Sin | Cos | Tan | Tanh | Sigmoid | Exp | Log
         | Log1p | Expm1 | Sqrt | Rsqrt | Ceil | Floor | Relu | Recip | Silu | Gelu | Affine
         | Div | DivScalar | BroadcastDiv | Pow | Powf | BroadcastPow | Atan2 | Atan2Scalar
@@ -57,24 +58,27 @@ fn shared_compiled_dtypes(id: OpId) -> &'static [DType] {
     }
 }
 
-pub(crate) fn compiles(id: OpId, location: DeviceLocation) -> bool {
-    if matches!(location, DeviceLocation::Cuda(_)) && !cfg!(feature = "xla-cuda-13") {
+pub(crate) fn compiles(id: OpId, location: Device) -> bool {
+    if matches!(location, Device::Cuda(_)) && !cfg!(feature = "cuda-13") {
         return false;
     }
     !shared_compiled_dtypes(id).is_empty()
-        || (location == DeviceLocation::Cpu
+        || (location == Device::Cpu
             && crate::ir::cpu_extension(id)
             && !matches!(id.primitive().kind, OpKind::View | OpKind::Transfer)
             && id != OpId::Slice)
 }
 
-pub(crate) fn supported_dtypes(id: OpId, location: DeviceLocation) -> &'static [DType] {
+pub(crate) fn supported_dtypes(id: OpId, location: Device) -> &'static [DType] {
     use OpId::*;
     match id {
         Arange | ArangeStep | Zeros | Ones | Full | ZerosLike | OnesLike | FullLike | Slice
         | Flatten | FlattenAll | FlattenFrom | FlattenTo | Reshape | ReshapeInfer => ALL,
         _ if matches!(id.primitive().kind, OpKind::View | OpKind::Transfer) => ALL,
-        _ if location == DeviceLocation::Cpu
+        Rand | Randn | RandLike | RandnLike | RandInt | RandPerm | Multinomial | Categorical => {
+            crate::cpu_kernels::supported_dtypes(id)
+        }
+        _ if location == Device::Cpu
             && (id.primitive().kind == OpKind::InPlace
                 || crate::ir::cpu_extension(id)
                 || matches!(
@@ -83,20 +87,12 @@ pub(crate) fn supported_dtypes(id: OpId, location: DeviceLocation) -> &'static [
                         | Logspace
                         | TrilMask
                         | TriuMask
-                        | RandPerm
-                        | Categorical
-                        | Multinomial
-                        | RandInt
-                        | Rand
-                        | Randn
-                        | RandLike
-                        | RandnLike
                         | ContainsNan
                         | AllClose
                         | ArgMaxAbs
                 )) =>
         {
-            crate::Device::Cpu.supported_dtypes(id)
+            crate::cpu_kernels::supported_dtypes(id)
         }
         _ if compiles(id, location) => shared_compiled_dtypes(id),
         _ => &[],
@@ -173,22 +169,17 @@ pub fn clear_primitive_cache() {
 // The IR registration already describes how to encode each typed signature.
 // Only compiled primitives pay for encoding, lowering and buffer conversion.
 pub(crate) trait CompileRule<Op: Eager<I, P>, I, P> {
-    fn compile_and_run(
-        location: DeviceLocation,
-        op: Op,
-        inputs: I,
-        params: P,
-    ) -> Result<Op::Output>;
+    fn compile_and_run(location: Device, op: Op, inputs: I, params: P) -> Result<Op::Output>;
 }
 
 impl<Op: Eager<I, P>, I, P> CompileRule<Op, I, P> for crate::ir::rules::Composite {
-    fn compile_and_run(_: DeviceLocation, op: Op, inputs: I, p: P) -> Result<Op::Output> {
+    fn compile_and_run(_: Device, op: Op, inputs: I, p: P) -> Result<Op::Output> {
         op.eager(inputs, p)
     }
 }
 
 impl<Op: Eager<I, P>, I, P> CompileRule<Op, I, P> for crate::ir::rules::Unsupported {
-    fn compile_and_run(_: DeviceLocation, op: Op, _: I, _: P) -> Result<Op::Output> {
+    fn compile_and_run(_: Device, op: Op, _: I, _: P) -> Result<Op::Output> {
         Err(Error::UnsupportedBackendOperation { op: op.id().name() })
     }
 }
@@ -199,12 +190,7 @@ where
     Op::Output: crate::DiffValue,
     C: crate::ir::rules::Encode<P>,
 {
-    fn compile_and_run(
-        location: DeviceLocation,
-        op: Op,
-        inputs: I,
-        params: P,
-    ) -> Result<Op::Output> {
+    fn compile_and_run(location: Device, op: Op, inputs: I, params: P) -> Result<Op::Output> {
         use crate::DiffValue;
         Op::Output::from_tensors(inputs.with_args(C::encode(params)?, |xs, p| {
             execute(location, op.id(), xs, p)
@@ -212,17 +198,23 @@ where
     }
 }
 
-fn execute(
-    location: DeviceLocation,
-    id: OpId,
-    xs: &[&Tensor],
-    params: OpParams,
-) -> Result<Vec<Tensor>> {
+fn execute(location: Device, id: OpId, xs: &[&Tensor], params: OpParams) -> Result<Vec<Tensor>> {
     let x = xs[0];
     if xs.iter().any(|t| t.device() != x.device()) {
         return Err(Error::DeviceMismatch);
     }
+    if matches!(id, OpId::Any | OpId::All | OpId::AnyDim | OpId::AllDim) && x.dtype() != U8 {
+        return Err(Error::UnexpectedDType {
+            expected: U8,
+            actual: x.dtype(),
+        });
+    }
     check_dtype(id, x.dtype(), supported_dtypes(id, location))?;
+    if x.device().is_host_accessible() {
+        if let Some(values) = super::preflight::check(id, xs, &params)? {
+            return Ok(values);
+        }
+    }
     let dynamic = crate::ir::dynamic_outputs(id, xs, &params)?;
     if let OpParams::Scalar(s) = params
         && !matches!(id, OpId::Powf | OpId::Elu | OpId::LeakyRelu)
@@ -254,7 +246,10 @@ fn execute(
         || -> Result<_> {
             let inputs = specs().cloned().collect::<Vec<_>>();
             let plan = crate::ir::primitive_program(id, &inputs, params, dynamic.clone())?;
-            let text = plan.stablehlo_ir_with(crate::LoweringContext::for_location(location))?;
+            let text = plan.lower_module(
+                crate::LoweringContext::for_location(location),
+                x.device().is_host_accessible(),
+            )?;
             client(location)?
                 .compile_generated(
                     &text,
@@ -274,12 +269,35 @@ fn execute(
             .map(|x| x.pjrt_input())
             .collect::<Result<Vec<_>>>()?,
     };
-    program
+    let results = program
         .run_refs(buffers.iter().map(|b| b.as_ref()))
-        .map_err(Error::Pjrt)?
-        .into_iter()
-        .map(Tensor::from_pjrt_buffer)
-        .collect()
+        .map_err(|e| {
+            if x.device().is_host_accessible() {
+                super::diagnostic::restore(e, id, x.dtype())
+            } else {
+                Error::Pjrt(e)
+            }
+        })?;
+    // Input validation inside FFI can fail asynchronously. Surface the
+    // producer error at the operation boundary for host-accessible tensors.
+    if x.device().is_host_accessible()
+        && (crate::ir::cpu_kernel(id, x.dtype())
+            || matches!(
+                id,
+                OpId::Powi
+                    | OpId::Cholesky
+                    | OpId::TriangularSolve
+                    | OpId::TriangularSolveWithOptions
+                    | OpId::BatchTriangularSolve
+                    | OpId::BatchTriangularSolveVector
+            ))
+    {
+        for b in &results {
+            b.block_until_ready()
+                .map_err(|e| super::diagnostic::restore(e, id, x.dtype()))?;
+        }
+    }
+    results.into_iter().map(Tensor::from_pjrt_buffer).collect()
 }
 
 #[cfg(test)]
@@ -313,10 +331,10 @@ mod tests {
     }
 
     #[test]
-    fn shared_compiled_primitives_match_native_execution() -> Result<()> {
-        check_device(Device::xla_cpu())?;
+    fn shared_compiled_primitives_on_available_devices() -> Result<()> {
+        check_device(Device::Cpu)?;
         if rivet_pjrt::PjrtClient::cuda_device_count().map_err(Error::Pjrt)? > 0 {
-            check_device(Device::xla_cuda(0))?;
+            check_device(Device::Cuda(0))?;
         }
         Ok(())
     }
@@ -326,9 +344,10 @@ mod tests {
         // This fixture supplies the homogeneous 2x2 signatures of the
         // shared CPU/CUDA set. Structured CPU calls have per-op fixtures in
         // rivet-xla/tests/cpu_ops.rs and tests/test_xla_cpu_ops.py.
-        for &id in OpId::all().iter().filter(|&&id| {
-            !shared_compiled_dtypes(id).is_empty() && compiles(id, device.location())
-        }) {
+        for &id in OpId::all()
+            .iter()
+            .filter(|&&id| !shared_compiled_dtypes(id).is_empty() && compiles(id, device))
+        {
             let op = id.primitive();
             assert_eq!(op.ir_kind, IrKind::Direct, "{id}");
             let integer = !shared_compiled_dtypes(id).contains(&F32) && id != WhereCond;
@@ -339,6 +358,7 @@ mod tests {
                 | BatchTriangularSolveVector => OpParams::Triangular {
                     options: Default::default(),
                 },
+                Cat | Stack => OpParams::Dim(1),
                 Tril | Triu => OpParams::Offset(0),
                 PadWithZeros => OpParams::PadAxis {
                     dim: 1,
@@ -408,7 +428,8 @@ mod tests {
                 let replay = op.ir.expect("direct IR rule").replay;
                 replay(&xs.iter().collect::<Vec<_>>(), &params)
             };
-            let expected = run(&Device::Cpu).map_err(|e| Error::Ir(format!("native {id}: {e}")))?;
+            let expected = super::super::kernel::host_reference(|| run(&Device::Cpu))
+                .map_err(|e| Error::Ir(format!("cpu {id}: {e}")))?;
             let actual = run(&device).map_err(|e| Error::Ir(format!("PJRT {id}: {e}")))?;
             assert_eq!(actual.len(), expected.len(), "{id}");
             // Eigenvectors and singular vectors are unique up to sign for

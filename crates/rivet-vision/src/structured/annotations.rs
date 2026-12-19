@@ -482,7 +482,7 @@ fn select_instances(input: &Tensor, keep: &[usize]) -> RivetResult<Tensor> {
     dims[0] = keep.len();
     let item = input.dims()[1..].iter().product::<usize>();
     input
-        .with_cpu_storage(|storage, layout| {
+        .with_host_storage(|storage, layout| {
             macro_rules! select {
                 ($v:expr,$ty:ty) => {{
                     let v = $v;
@@ -509,9 +509,9 @@ fn select_instances(input: &Tensor, keep: &[usize]) -> RivetResult<Tensor> {
             }
             let _ = layout;
             match storage {
-                rivet_core::CpuStorageRef::U8(v) => select!(v, u8),
-                rivet_core::CpuStorageRef::I64(v) => select!(v, i64),
-                rivet_core::CpuStorageRef::F32(v) => select!(v, f32),
+                rivet_core::HostStorageRef::U8(v) => select!(v, u8),
+                rivet_core::HostStorageRef::I64(v) => select!(v, i64),
+                rivet_core::HostStorageRef::F32(v) => select!(v, f32),
                 _ => unreachable!(),
             }
         })

@@ -1,6 +1,6 @@
 """Profile the lifetime of independent Rivet XLA CPU square outputs on Linux.
 
-Build with maturin develop --release -j 12 --features xla.
+Build with maturin develop --release -j 12.
 Run with taskset -c 0-3 .venv/bin/python bench/profile_pjrt_buffers.py
 Use --pool-bytes 0 to disable retention. To test glibc heap retention, prefix with
 MALLOC_MMAP_THRESHOLD_=1048576 MALLOC_TRIM_THRESHOLD_=16777216

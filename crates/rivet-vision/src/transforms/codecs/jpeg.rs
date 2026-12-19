@@ -3,7 +3,7 @@ use crate::errors::{RivetResult, invalid_argument};
 use crate::sample::image::ImageAxisOrder;
 use crate::transforms::contiguous_values;
 use mozjpeg::{ColorSpace, Compress, Decompress};
-use rivet_core::{CpuStorageRef, DType, Tensor};
+use rivet_core::{DType, HostStorageRef, Tensor};
 
 pub(in crate::transforms) fn jpeg(
     input: &Tensor,
@@ -75,8 +75,8 @@ fn jpeg_inner(
         .start_compress(Vec::new())
         .map_err(invalid_argument)?;
     let mut io_error = None;
-    input.with_cpu_storage(|storage, layout| {
-        let CpuStorageRef::U8(values) = storage else {
+    input.with_host_storage(|storage, layout| {
+        let HostStorageRef::U8(values) = storage else {
             unreachable!()
         };
         if axis == ImageAxisOrder::Hwc && layout.is_contiguous() {

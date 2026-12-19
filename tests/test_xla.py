@@ -1,4 +1,4 @@
-"""Native PJRT integration tests. Build with the xla or xla-cuda-13 feature."""
+"""PJRT integration tests. Enable cuda-13 for GPU coverage."""
 
 from concurrent.futures import ThreadPoolExecutor
 
@@ -6,10 +6,6 @@ import numpy as np
 import pytest
 
 import rivet as rv
-
-pytestmark = pytest.mark.skipif(
-    not hasattr(rv, "XlaClient"), reason="requires the xla feature"
-)
 
 
 def test_cpu_compile_and_reuse():
@@ -301,9 +297,9 @@ def test_jit_cuda():
         assert y.device == t.device
         assert y.cpu().numpy() == t.cpu().square().sum().numpy()
     buf = f.run_buffers(client.put(x))
-    assert buf.device == "xla:cuda:0"
+    assert buf.device == "cuda:0"
     assert buf.to_tensor().numpy() == 4
-    assert f.cache_info().size == len({t.device for t in inputs}) + 1
+    assert f.cache_info().size == len({t.device for t in inputs})
     assert client.cache_info().misses == 1
     assert client.cache_info().hits == f.cache_info().size - 1
 
@@ -333,7 +329,7 @@ def test_jit_captures_and_compilation_failure():
 @pytest.mark.parametrize("platform", ["cpu", "cuda"])
 def test_resident_buffers(platform):
     client = rv.XlaClient.cpu() if platform == "cpu" else cuda_client()
-    device = "xla:cpu" if platform == "cpu" else "xla:cuda:0"
+    device = "cpu" if platform == "cpu" else "cuda:0"
     x = rv.Tensor.from_numpy(np.arange(6, dtype=np.float32).reshape(3, 2)).t()
     pair = client.compile(rv.make_ir(lambda a, b: (a + b, a.square()), [x, x]))
     buf = client.put(x)
@@ -393,29 +389,29 @@ def test_pjrt_bytes(platform):
 @pytest.mark.parametrize("platform", ["cpu", "cuda"])
 def test_xla_tensor_storage(platform):
     client = rv.XlaClient.cpu() if platform == "cpu" else cuda_client()
-    location = "cpu" if platform == "cpu" else "cuda:0"
-    device = f"xla:{location}"
+    device = client.device
     x = rv.Tensor([[1, 2], [3, 4]], dtype="float32", device=device)
-    assert (x.device, x.backend, x.location) == (device, "xla", location)
+    assert x.device == device
     assert client.device == x.device
     assert x.device_index == (None if platform == "cpu" else 0)
     assert x.same_device(x.to_device(device))
-    assert x.same_storage(client.put(x).to_device_tensor())
+    assert x.same_storage(client.put(x).to_device_tensor()) == (platform == "cuda")
     assert x.same_storage(x.to_pjrt_buffer().to_device_tensor())
     assert not x.same_storage(x.copy_to(device))
     host = x.cpu()
-    assert host.backend == "native"
-    assert x.storage_layout == "opaque"
+    assert host.is_host_accessible
+    assert x.is_host_accessible == (platform == "cpu")
+    assert x.storage_layout == ("strided" if platform == "cpu" else "opaque")
     assert x.is_provably_non_overlapping()
-    assert not x.supports_exclusive()
+    assert x.supports_exclusive() == (platform == "cpu")
     if platform == "cpu":
         y = rv.ExclusiveTensor(x)
-        assert y.storage_layout == "opaque"
+        assert y.storage_layout == "strided"
         y.scale(alpha=2)
         np.testing.assert_array_equal(y.into_tensor().cpu().numpy(), host.numpy() * 2)
         np.testing.assert_array_equal(x.cpu().numpy(), host.numpy())
     else:
-        with pytest.raises(ValueError, match="native CPU"):
+        with pytest.raises(ValueError, match="host-accessible CPU"):
             rv.ExclusiveTensor(x)
     assert host.storage_layout == "strided"
     assert host.supports_exclusive()
@@ -423,16 +419,13 @@ def test_xla_tensor_storage(platform):
     repeated = host.narrow(0, 0, 1).broadcast_to((3, 2))
     assert not repeated.is_provably_non_overlapping()
     assert not repeated.supports_exclusive()
-    assert not x.same_device(host)
-    assert x.same_location(host) == (platform == "cpu")
-    if platform == "cuda" and rv.cuda.is_available():
-        eager = x.to_device("cuda:0")
-        assert eager.backend == "cubecl"
-        assert eager.same_location(x) and not eager.same_device(x)
-        np.testing.assert_array_equal(eager.cpu().numpy(), host.numpy())
+    assert x.same_device(host) == (platform == "cpu")
     np.testing.assert_array_equal(x.t().cpu().numpy(), host.numpy().T)
-    with pytest.raises(ValueError):
-        x.__dlpack_device__()
+    if platform == "cuda":
+        with pytest.raises(ValueError):
+            x.__dlpack_device__()
+    else:
+        assert x.__dlpack_device__() == (1, 0)
 
     square = client.jit(lambda t: t.square())
     y = square(x)
@@ -442,7 +435,7 @@ def test_xla_tensor_storage(platform):
     np.testing.assert_array_equal(z.cpu().numpy(), host.numpy() ** 4)
     np.testing.assert_array_equal(square(x.t()).cpu().numpy(), host.numpy().T ** 2)
     assert square(host).device == "cpu"
-    assert square.cache_info().size == 2
+    assert square.cache_info().size == (1 if platform == "cpu" else 2)
     view = x.narrow(0, 1, 1).broadcast_to((3, 2))
     expected = np.tile(host.numpy()[1], (3, 1))
     for packed in [
@@ -484,8 +477,10 @@ def test_xla_primitive_dispatch(platform):
     else:
         with pytest.raises(RuntimeError, match="flip"):
             x.flip([0])
-    with pytest.raises((RuntimeError, ValueError), match="device"):
-        x + x.cpu()
+        with pytest.raises((RuntimeError, ValueError), match="device"):
+            x + x.cpu()
+    if platform == "cpu":
+        np.testing.assert_array_equal((x + x.cpu()).numpy(), 2 * a)
 
 
 @pytest.mark.parametrize("platform", ["cpu", "cuda"])
@@ -537,8 +532,8 @@ def test_default_jit_follows_pjrt_tensors(platform):
     np.testing.assert_array_equal(z.cpu().numpy(), [[1, 81], [16, 256]])
     buffers = pair.run_buffers(x.to_pjrt_buffer())
     assert buffers[0].device == buffers[1].device == x.device
-    assert traces == ["cpu", x.device]
-    assert pair.cache_info().hits == 2
+    assert traces == (["cpu"] if platform == "cpu" else ["cpu", x.device])
+    assert pair.cache_info().hits == (3 if platform == "cpu" else 2)
 
     @rv.jit
     def energy(t):
@@ -554,15 +549,13 @@ def test_default_jit_follows_pjrt_tensors(platform):
 
 def test_jit_rejects_conflicting_resident_targets_before_trace():
     client = cuda_client()
-    cpu = rv.Tensor.ones((2,), device="xla:cpu")
+    cpu = rv.Tensor.ones((2,), device="cpu")
     gpu = cpu.to_device(client.device)
 
     def unexpected(*args):
         pytest.fail("unexpected trace")
 
     for f, args in [
-        (rv.jit(unexpected), (cpu, gpu)),
-        (client.jit(unexpected), (cpu,)),
         (rv.XlaClient.cpu().jit(unexpected), (gpu,)),
     ]:
         with pytest.raises(ValueError, match="device"):
@@ -571,7 +564,7 @@ def test_jit_rejects_conflicting_resident_targets_before_trace():
 
 
 def test_xla_direct_primitive_coverage():
-    x = rv.Tensor(1.0, device="xla:cpu")
+    x = rv.Tensor(1.0, device="cpu")
     # Tensor IR replay is backend-independent. Keep the existing XLA coverage
     # as a minimum without requiring every new dialect op to have a lowering.
     # fmt: off
@@ -783,8 +776,8 @@ def test_xla_triangular_solve(platform, dtype):
 
 
 def test_cpu_trsm_diagonal():
-    a = rv.Tensor([[0.0, 0.0], [2.0, 0.0]], device="xla:cpu")
-    b = rv.Tensor([1.0, 4.0], device="xla:cpu")
+    a = rv.Tensor([[0.0, 0.0], [2.0, 0.0]], device="cpu")
+    b = rv.Tensor([1.0, 4.0], device="cpu")
     np.testing.assert_array_equal(
         rv.linalg.triangular_solve(a, b, unit_diagonal=True).cpu().numpy(), [1.0, 2.0]
     )
@@ -900,7 +893,7 @@ def test_cpu_pool_reuses_only_released_outputs():
     client = rv.XlaClient.cpu()
     original = client.cpu_pool_info()["capacity_bytes"]
     data = np.arange(128 * 128, dtype=np.float32).reshape(128, 128)
-    x = rv.Tensor.from_numpy(data).to_device("xla:cpu")
+    x = rv.Tensor.from_numpy(data).to_device("cpu")
     try:
         client.set_cpu_pool_capacity(0)
         client.set_cpu_pool_capacity(data.nbytes)
@@ -930,7 +923,7 @@ def test_cpu_jit_donates_private_temporaries_only():
     client = rv.XlaClient.cpu()
     data = np.arange(128 * 128, dtype=np.float32).reshape(128, 128)
     host = rv.Tensor.from_numpy(data)
-    resident = host.to_device("xla:cpu")
+    resident = host.to_device("cpu")
     step = client.jit(lambda a, b: (a + b, a.square(), b.mean(-1)))
     before = client.cpu_pool_info()["donations"]
     for a, b, expected in [
@@ -942,7 +935,8 @@ def test_cpu_jit_donates_private_temporaries_only():
         np.testing.assert_array_equal(added.cpu().numpy(), expected + data)
         np.testing.assert_array_equal(squared.cpu().numpy(), expected**2)
         np.testing.assert_allclose(mean.cpu().numpy(), data.mean(-1))
-    assert client.cpu_pool_info()["donations"] == before + 3
+    # Host inputs now retain their uploaded buffer. Only the packed transpose is private.
+    assert client.cpu_pool_info()["donations"] == before + 1
     np.testing.assert_array_equal(host.numpy(), data)
     np.testing.assert_array_equal(resident.cpu().numpy(), data)
 
@@ -953,7 +947,7 @@ def test_cpu_pool_concurrent_chains_keep_independent_results():
 
     def chain(i):
         data = np.full((128, 128), i, dtype=np.float32)
-        x = rv.Tensor.from_numpy(data).to_device("xla:cpu")
+        x = rv.Tensor.from_numpy(data).to_device("cpu")
         y, z = step(x)
         saved = y.to_pjrt_buffer()
         del y
@@ -972,7 +966,7 @@ def test_cpu_pool_concurrent_chains_keep_independent_results():
 def test_jit_fuses_compiled_stages_and_eager_ops():
     client = rv.XlaClient.cpu()
     data = np.array([-2, 3], dtype=np.float32)
-    x = rv.Tensor.from_numpy(data).to_device("xla:cpu")
+    x = rv.Tensor.from_numpy(data).to_device("cpu")
     stage = client.compile(rv.make_ir(lambda t: [t.square(), t + t], x))
     finish = client.compile_frozen(rv.make_ir(lambda a, b: a + b, [x, x]).freeze())
 
@@ -1006,7 +1000,7 @@ def test_raw_stablehlo_requires_concrete_operands():
 def test_block_until_ready_returns_original_outputs():
     client = rv.XlaClient.cpu()
     host = rv.Tensor.from_numpy(np.arange(4096, dtype=np.float32).reshape(64, 64))
-    x = host.to_device("xla:cpu")
+    x = host.to_device("cpu")
     step = client.jit(lambda t: (t.square(), t + t))
     outputs = step(x)
     view = outputs[0].t()
@@ -1019,3 +1013,13 @@ def test_block_until_ready_returns_original_outputs():
     np.testing.assert_array_equal(view.cpu().numpy(), host.numpy().T ** 2)
     with pytest.raises(TypeError):
         rv.block_until_ready([x, None])
+
+
+def test_default_cpu_submits_to_pjrt():
+    client = rv.XlaClient.cpu()
+    x = rv.Tensor([1.0, 2.0])
+    before = client.thread_execute_count()
+    y = (x + x) * x
+    assert client.thread_execute_count() - before == 2
+    assert y.device == "cpu"
+    np.testing.assert_array_equal(y.numpy(), [2.0, 8.0])

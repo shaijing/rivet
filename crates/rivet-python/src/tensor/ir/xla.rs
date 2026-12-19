@@ -25,11 +25,7 @@ fn error(err: xla::Error) -> PyErr {
 struct XlaBuffer(xla::XlaBuffer);
 
 fn wait_tensor(py: Python<'_>, tensor: &rivet_core::Tensor) -> PyResult<()> {
-    // Only detach when a wait can actually block. Other backends may
-    // support synchronization without supporting a producer readiness poll.
-    if matches!(tensor.device(), rivet_core::Device::Xla(_))
-        && tensor.is_ready().map_err(input_error)?
-    {
+    if tensor.is_ready().map_err(input_error)? {
         return Ok(());
     }
     py.detach(|| tensor.block_until_ready())

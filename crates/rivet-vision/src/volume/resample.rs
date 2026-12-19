@@ -1,6 +1,6 @@
 use super::{VolumeSample, volume_axis_mask};
 use crate::errors::{RivetResult, invalid_argument, invalid_shape};
-use rivet_core::{CpuStorageRef, Tensor, TensorElement};
+use rivet_core::{HostStorageRef, Tensor, TensorElement};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VolumeInterpolation {
@@ -54,7 +54,7 @@ fn resample(
         shape.push(channels);
     }
     let input = input.contiguous()?;
-    Ok(input.with_cpu_storage(|storage, layout| {
+    Ok(input.with_host_storage(|storage, layout| {
         let start = layout.start_offset();
         let read = |z: usize, y: usize, x: usize, c: usize| {
             start + ((z * old[1] + y) * old[2] + x) * channels + c
@@ -74,9 +74,9 @@ fn resample(
             }};
         }
         match storage {
-            CpuStorageRef::U8(v) => run!(v, |p: f64| p.round() as u8),
-            CpuStorageRef::F32(v) => run!(v, |p: f64| p as f32),
-            CpuStorageRef::I64(v) => run!(v, |p: f64| p as i64),
+            HostStorageRef::U8(v) => run!(v, |p: f64| p.round() as u8),
+            HostStorageRef::F32(v) => run!(v, |p: f64| p as f32),
+            HostStorageRef::I64(v) => run!(v, |p: f64| p as i64),
             _ => unreachable!("validated volume dtype"),
         }
     })?)
@@ -256,7 +256,7 @@ fn area_downsample(input: &Tensor, old: [usize; 3], new: [usize; 3]) -> RivetRes
     dims[..3].copy_from_slice(&new);
     let channels = dims.get(3).copied().unwrap_or(1);
     let input = input.contiguous()?;
-    Ok(input.with_cpu_storage(|storage, layout| {
+    Ok(input.with_host_storage(|storage, layout| {
         macro_rules! sample {
             ($data:expr, $cast:expr) => {
                 Tensor::from_exact_writer(dims.as_slice(), input.device(), |out| {
@@ -287,8 +287,8 @@ fn area_downsample(input: &Tensor, old: [usize; 3], new: [usize; 3]) -> RivetRes
             };
         }
         match storage {
-            CpuStorageRef::U8(v) => sample!(v, |v: f64| v.round() as u8),
-            CpuStorageRef::F32(v) => sample!(v, |v: f64| v as f32),
+            HostStorageRef::U8(v) => sample!(v, |v: f64| v.round() as u8),
+            HostStorageRef::F32(v) => sample!(v, |v: f64| v as f32),
             _ => unreachable!("validated volume dtype"),
         }
     })?)

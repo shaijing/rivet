@@ -1,5 +1,5 @@
 use rivet_core::{
-    CpuStorageRef, DType, Device, Error, MatrixSide, Shape, Tensor, TriangularOptions,
+    DType, Device, Error, HostStorageRef, MatrixSide, Shape, Tensor, TriangularOptions,
 };
 
 fn t(v: &[f64], shape: impl Into<Shape>, dtype: DType) -> Tensor {
@@ -34,13 +34,13 @@ fn guarded(v: &[f64], shape: impl Into<Shape>, dtype: DType) -> (Tensor, *const 
 fn check_guards(out: &Tensor, pointer: *const u8) {
     assert_eq!(out.storage_base_ptr(), pointer);
     assert_eq!(out.layout().expect("concrete result").start_offset(), 1);
-    out.with_cpu_storage(|s, _| {
+    out.with_host_storage(|s, _| {
         match s {
-            CpuStorageRef::F32(v) => {
+            HostStorageRef::F32(v) => {
                 assert_eq!(v[0], 99.);
                 assert_eq!(*v.last().unwrap(), 99.);
             }
-            CpuStorageRef::F64(v) => {
+            HostStorageRef::F64(v) => {
                 assert_eq!(v[0], 99.);
                 assert_eq!(*v.last().unwrap(), 99.);
             }

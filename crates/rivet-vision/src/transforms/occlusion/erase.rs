@@ -1,7 +1,7 @@
 use crate::errors::{RivetResult, invalid_argument, invalid_shape};
 use crate::sample::image::{ImageAxisOrder, ImageSample};
 use crate::transforms::logical_offset;
-use rivet_core::{CpuStorageRef, DType, Generator, Tensor};
+use rivet_core::{DType, Generator, HostStorageRef, Tensor};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EraseRegion {
@@ -57,7 +57,7 @@ impl EraseConfig {
                 "erase fill count must be one or match the channel count",
             ));
         }
-        let image = sample.image.with_cpu_storage(|storage, layout| {
+        let image = sample.image.with_host_storage(|storage, layout| {
             let run_u8 = |values: &[u8]| {
                 erase_values(
                     values,
@@ -74,8 +74,8 @@ impl EraseConfig {
                 )
             };
             match storage {
-                CpuStorageRef::U8(v) => run_u8(v),
-                CpuStorageRef::F32(v) => erase_values(
+                HostStorageRef::U8(v) => run_u8(v),
+                HostStorageRef::F32(v) => erase_values(
                     v,
                     layout,
                     sample.image.device(),
@@ -327,8 +327,8 @@ impl RandomErasingConfig {
                     ErasingValue::Random => Vec::new(),
                 };
                 let random = matches!(&self.value, ErasingValue::Random);
-                sample.image.with_cpu_storage(|storage, layout| {
-                    let CpuStorageRef::U8(pixels) = storage else {
+                sample.image.with_host_storage(|storage, layout| {
+                    let HostStorageRef::U8(pixels) = storage else {
                         return Err(rivet_core::Error::UnexpectedDType {
                             expected: DType::U8,
                             actual: sample.image.dtype(),
@@ -359,8 +359,8 @@ impl RandomErasingConfig {
                     ErasingValue::Random => Vec::new(),
                 };
                 let random = matches!(&self.value, ErasingValue::Random);
-                sample.image.with_cpu_storage(|storage, layout| {
-                    let CpuStorageRef::F32(pixels) = storage else {
+                sample.image.with_host_storage(|storage, layout| {
+                    let HostStorageRef::F32(pixels) = storage else {
                         return Err(rivet_core::Error::UnexpectedDType {
                             expected: DType::F32,
                             actual: sample.image.dtype(),

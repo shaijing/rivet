@@ -123,3 +123,24 @@ def test_safetensors_external(tmp_path):
     np.testing.assert_array_equal(st.load_file(path)["x"], x.numpy())
     st.save_file({"mask": np.array([True, False])}, path)
     np.testing.assert_array_equal(Tensor.read_safetensors(path)["mask"].numpy(), [1, 0])
+
+
+def test_host_buffer_ownership_and_views():
+    from rivet import HostBuffer
+
+    x = Tensor([[1, 2, 3], [4, 5, 6]], dtype="int64")
+    buffer = x.host_buffer()
+    assert isinstance(buffer, HostBuffer)
+    assert len(buffer) == 6 and buffer.nbytes == 48
+    assert buffer.alignment == 64 and buffer.dtype == "int64"
+    assert buffer.to_tensor((3, 2)).same_storage(x)
+    with pytest.raises(ValueError):
+        buffer.to_tensor((3,))
+    for view in (x[1], x.t(), x[:, ::2], x[:0]):
+        packed = view.host_buffer()
+        assert len(packed) == view.size
+        result = packed.to_tensor(view.shape)
+        assert not result.same_storage(x)
+        np.testing.assert_array_equal(result.numpy(), view.numpy())
+    del view, x
+    np.testing.assert_array_equal(buffer.to_tensor((6,)).numpy(), np.arange(1, 7))

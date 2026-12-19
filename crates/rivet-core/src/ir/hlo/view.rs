@@ -3,7 +3,6 @@ use super::*;
 use crate::LayoutRef;
 use stablehlo::attributes::GatherDimensionNumbersAttr;
 
-#[cfg(feature = "xla")]
 fn dims(shape: &[usize]) -> Result<Vec<i64>> {
     shape
         .iter()
@@ -11,7 +10,6 @@ fn dims(shape: &[usize]) -> Result<Vec<i64>> {
         .collect()
 }
 
-#[cfg(feature = "xla")]
 pub(crate) fn view_module(
     source: &[usize],
     dtype: DType,
@@ -34,7 +32,7 @@ pub(crate) fn view_module(
     layout.validate_for_storage(len)?;
     let mut y = b.view(x, len, layout, &shape, dtype)?;
     if dtype != dest {
-        y = emit!(b, ConvertOp, y, output);
+        y = b.cast(y, dtype, dest, output);
     }
     export(&mut ctx, &module, block, vec![y])
 }

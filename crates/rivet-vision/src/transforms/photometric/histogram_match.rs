@@ -1,6 +1,6 @@
 use crate::errors::{RivetResult, invalid_argument};
 use crate::transforms::contiguous_values;
-use rivet_core::{CpuStorageRef, Generator, Tensor, TensorElement};
+use rivet_core::{Generator, HostStorageRef, Tensor, TensorElement};
 use std::sync::Arc;
 
 #[derive(Clone, Debug)]
@@ -107,8 +107,8 @@ impl HistogramMatchingConfig {
             .map(|(a, b)| build_table(a, b))
             .collect();
         let input = input.contiguous()?;
-        Ok(input.with_cpu_storage(|storage, layout| match storage {
-            CpuStorageRef::U8(values) => write(
+        Ok(input.with_host_storage(|storage, layout| match storage {
+            HostStorageRef::U8(values) => write(
                 &input,
                 contiguous_values(values, layout)?,
                 &tables,
@@ -116,7 +116,7 @@ impl HistogramMatchingConfig {
                 1.0 / 255.0,
                 |p| (p * 255.0).round() as u8,
             ),
-            CpuStorageRef::F32(values) => write(
+            HostStorageRef::F32(values) => write(
                 &input,
                 contiguous_values(values, layout)?,
                 &tables,
@@ -139,10 +139,10 @@ fn histogram(input: &Tensor) -> RivetResult<Vec<Vec<u64>>> {
     let channels = reference_shape(input)?;
     let input = input.contiguous()?;
     input
-        .with_cpu_storage(|storage, layout| {
+        .with_host_storage(|storage, layout| {
             let bins = match storage {
-                CpuStorageRef::U8(_) => 256,
-                CpuStorageRef::F32(_) => FLOAT_BINS,
+                HostStorageRef::U8(_) => 256,
+                HostStorageRef::F32(_) => FLOAT_BINS,
                 other => {
                     return Err(rivet_core::Error::UnexpectedDType {
                         expected: rivet_core::DType::U8,
@@ -163,8 +163,8 @@ fn histogram(input: &Tensor) -> RivetResult<Vec<Vec<u64>>> {
                 }};
             }
             match storage {
-                CpuStorageRef::U8(v) => count!(v, usize::from),
-                CpuStorageRef::F32(v) => count!(v, |x: f32| bin(f64::from(x), bins)),
+                HostStorageRef::U8(v) => count!(v, usize::from),
+                HostStorageRef::F32(v) => count!(v, |x: f32| bin(f64::from(x), bins)),
                 _ => unreachable!(),
             }
             Ok(counts)

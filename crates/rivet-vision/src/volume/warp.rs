@@ -1,7 +1,7 @@
 use super::{VolumeInterpolation, VolumeSample, resample::IntoVolumeFloat};
 use crate::Generator;
 use crate::errors::{RivetResult, invalid_argument};
-use rivet_core::{CpuStorageRef, DType, Tensor, TensorElement};
+use rivet_core::{DType, HostStorageRef, Tensor, TensorElement};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VolumeBorder {
@@ -178,7 +178,7 @@ fn warp_with_rows<Row: Fn(usize) -> [f64; 3]>(
     inverse_row: impl Fn(usize, usize) -> Row,
 ) -> RivetResult<Tensor> {
     let input = input.contiguous()?;
-    Ok(input.with_cpu_storage(|storage, layout| {
+    Ok(input.with_host_storage(|storage, layout| {
         let start = layout.start_offset();
         let channels = input.dims().get(3).copied().unwrap_or(1);
         let channel_fill = |c| fill[if fill.len() == 1 { 0 } else { c }];
@@ -197,13 +197,13 @@ fn warp_with_rows<Row: Fn(usize) -> [f64; 3]>(
             }};
         }
         match storage {
-            CpuStorageRef::U8(v) => run!(
+            HostStorageRef::U8(v) => run!(
                 v,
                 |c| mask_fill.map_or_else(|| channel_fill(c).round() as u8, |m| m as u8),
                 |x: f64| x.round() as u8
             ),
-            CpuStorageRef::F32(v) => run!(v, channel_fill, |x: f64| x as f32),
-            CpuStorageRef::I64(v) => {
+            HostStorageRef::F32(v) => run!(v, channel_fill, |x: f64| x as f32),
+            HostStorageRef::I64(v) => {
                 run!(v, |_| mask_fill.expect("validated mask fill"), |x: f64| x
                     as i64)
             }
@@ -447,8 +447,8 @@ mod tests {
             Tensor::from_exact_writer::<f32, _, _>([d, h, w, c], &Device::Cpu, |out| {
                 for block in blocks {
                     let tensor = block.join().unwrap();
-                    tensor.with_cpu_storage(|storage, _| {
-                        let CpuStorageRef::F32(values) = storage else {
+                    tensor.with_host_storage(|storage, _| {
+                        let HostStorageRef::F32(values) = storage else {
                             unreachable!()
                         };
                         out.extend_from_slice(values)

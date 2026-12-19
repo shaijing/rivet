@@ -1,5 +1,5 @@
 //! Warm static CPU primitives, excluding compilation, upload and download.
-//! cargo bench -p rivet-core -j 12 --features xla --bench xla_eager
+//! cargo bench -p rivet-core -j 12 --bench xla_eager
 //! Allocation counts cover Rust only. PJRT plugin allocations are external.
 mod support;
 
@@ -27,7 +27,7 @@ fn measure(name: &str, inputs: &[&Tensor], run: impl Fn() -> Tensor) {
 
 fn main() {
     rivet_pjrt::PjrtClient::set_cpu_async_dispatch(false).unwrap();
-    let x = Tensor::from_slice(&[1f32; 4], (2, 2), &Device::xla_cpu()).unwrap();
+    let x = Tensor::from_slice(&[1f32; 4], (2, 2), &Device::Cpu).unwrap();
     x.block_until_ready().unwrap();
     measure("square", &[&x], || x.square().unwrap());
     measure("add", &[&x, &x], || x.add(&x).unwrap());

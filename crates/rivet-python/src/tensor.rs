@@ -4,8 +4,7 @@ use pyo3::{
     types::{PyBool, PyDict, PyEllipsis, PySlice, PyTuple},
 };
 use rivet_core::{
-    BackendKind, DType, Device, DeviceLocation, Error, OpId, PadMode, RangeElement, Tensor,
-    TensorAllocator, TensorIndex,
+    DType, Device, Error, OpId, PadMode, RangeElement, Tensor, TensorAllocator, TensorIndex,
 };
 
 use crate::{
@@ -17,6 +16,40 @@ use crate::{
 #[pyclass(name = "Tensor", module = "rivet", frozen)]
 pub(crate) struct PyTensor {
     pub(crate) inner: Tensor,
+}
+
+/// Shared dense host storage. Create one with Tensor.host_buffer().
+#[pyclass(name = "HostBuffer", module = "rivet", frozen)]
+pub(crate) struct PyHostBuffer(rivet_core::HostBuffer);
+
+#[pymethods]
+impl PyHostBuffer {
+    fn __len__(&self) -> usize {
+        self.0.storage().len()
+    }
+
+    #[getter]
+    fn dtype(&self) -> &'static str {
+        self.0.storage().dtype().name()
+    }
+
+    #[getter]
+    fn nbytes(&self) -> usize {
+        self.0.storage().nbytes()
+    }
+
+    #[getter]
+    fn alignment(&self) -> usize {
+        self.0.storage().base_alignment()
+    }
+
+    /// Return a CPU tensor sharing the complete buffer.
+    fn to_tensor(&self, shape: Vec<usize>) -> PyResult<PyTensor> {
+        self.0
+            .to_tensor(shape)
+            .map(PyTensor::from)
+            .map_err(|e| PyValueError::new_err(e.to_string()))
+    }
 }
 
 /// Return the allocator selected for Rivet-owned tensor storage.
@@ -31,19 +64,10 @@ impl From<Tensor> for PyTensor {
     }
 }
 
-fn location_name(device: &Device) -> String {
-    match device.location() {
-        DeviceLocation::Cpu => "cpu".to_owned(),
-        DeviceLocation::Cuda(i) => format!("cuda:{i}"),
-    }
-}
-
 fn device_name(device: &Device) -> String {
-    let location = location_name(device);
-    if device.backend() == BackendKind::Xla {
-        format!("xla:{location}")
-    } else {
-        location
+    match *device {
+        Device::Cpu => "cpu".to_owned(),
+        Device::Cuda(i) => format!("cuda:{i}"),
     }
 }
 
@@ -59,18 +83,6 @@ pub(crate) fn transfer_error(error: Error) -> PyErr {
 fn device_from_name(name: &str) -> PyResult<Device> {
     match name {
         "cpu" => Ok(Device::Cpu),
-        #[cfg(feature = "xla")]
-        "xla:cpu" => Ok(Device::xla_cpu()),
-        #[cfg(feature = "xla-cuda-13")]
-        "xla:cuda" => Ok(Device::xla_cuda(0)),
-        #[cfg(feature = "xla-cuda-13")]
-        s if s.starts_with("xla:cuda:") => s[9..]
-            .parse::<usize>()
-            .map(Device::xla_cuda)
-            .map_err(|_| PyValueError::new_err("invalid XLA CUDA device index")),
-        #[cfg(feature = "cuda")]
-        "cuda" => Ok(Device::Cuda(0)),
-        #[cfg(feature = "cuda")]
         s if s.starts_with("cuda:") => s[5..]
             .parse::<usize>()
             .map(Device::Cuda)
@@ -232,6 +244,7 @@ fn input_error(error: Error) -> PyErr {
     match error {
         Error::RoundingOverflow { .. } => PyOverflowError::new_err(error.to_string()),
         Error::InvalidArgument { .. }
+        | Error::KernelArgument(_)
         | Error::InvalidTopK { .. }
         | Error::InvalidQuantile { .. }
         | Error::InvalidIndexing { .. }
@@ -304,7 +317,7 @@ impl PyTensor {
                 .detach(move || {
                     let target = target.as_ref().unwrap_or(source.device());
                     // Convert on the CPU side when crossing the device boundary.
-                    if target.is_native_cpu() {
+                    if target.is_host_accessible() {
                         let host = source.to_device(target)?;
                         return host.to_dtype(dtype.unwrap_or(host.dtype()));
                     }
@@ -418,26 +431,15 @@ impl PyTensor {
 
     #[getter]
     fn device_index(&self) -> Option<usize> {
-        match self.inner.device().location() {
-            DeviceLocation::Cpu => None,
-            DeviceLocation::Cuda(i) => Some(i),
+        match self.inner.device().to_owned() {
+            Device::Cpu => None,
+            Device::Cuda(i) => Some(i),
         }
     }
 
     #[getter]
-    fn backend(&self) -> &'static str {
-        match self.inner.device().backend() {
-            BackendKind::Native => "native",
-            BackendKind::CubeCl => "cubecl",
-            BackendKind::Xla => "xla",
-        }
-    }
-    #[getter]
-    fn location(&self) -> String {
-        location_name(self.inner.device())
-    }
-    fn same_location(&self, other: &Self) -> bool {
-        self.inner.device().same_location(other.inner.device())
+    fn is_host_accessible(&self) -> bool {
+        self.inner.device().is_host_accessible()
     }
     fn same_device(&self, other: &Self) -> bool {
         self.inner.device().same_device(other.inner.device())
@@ -745,6 +747,13 @@ impl PyTensor {
             .map_err(to_py_err)
     }
 
+    /// Share complete contiguous CPU storage or pack the logical values on the host.
+    fn host_buffer(&self, py: Python<'_>) -> PyResult<PyHostBuffer> {
+        py.detach(|| self.inner.host_buffer())
+            .map(PyHostBuffer)
+            .map_err(transfer_error)
+    }
+
     /// Return a tensor on the requested device.
     fn to_device(&self, py: Python<'_>, device: &str) -> PyResult<Self> {
         let device = device_from_name(device)?;
@@ -909,9 +918,9 @@ impl PyTensor {
     }
 
     fn __dlpack_device__(&self) -> PyResult<(i32, i32)> {
-        if !self.inner.device().is_native_cpu() {
+        if !self.inner.device().is_host_accessible() {
             return Err(PyValueError::new_err(
-                "DLPack export requires native CPU storage. Call cpu() first.",
+                "DLPack export requires host-accessible CPU storage. Call cpu() first.",
             ));
         }
         Ok((crate::dlpack::DL_DEVICE_CPU, 0))

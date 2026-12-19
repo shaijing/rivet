@@ -1,5 +1,5 @@
 use crate::Result;
-use crate::backend::native::{AlignedBuffer, AlignedBufferBuilder};
+use rivet_host::{AlignedBuffer, AlignedBufferBuilder};
 
 /// A statically dispatched writer for a fixed-size tensor output.
 ///
@@ -18,7 +18,7 @@ impl<T> ExactOutput<T> {
 
     #[inline]
     pub fn write_next(&mut self, value: T) -> Result<()> {
-        self.builder.write_next(value)
+        self.builder.write_next(value).map_err(Into::into)
     }
 
     /// Copy a typed slice into the remaining final output allocation.
@@ -30,7 +30,7 @@ impl<T> ExactOutput<T> {
     where
         T: Copy,
     {
-        self.builder.extend_from_slice(values)
+        self.builder.extend_from_slice(values).map_err(Into::into)
     }
 
     /// Write a statically typed group of values after checking its capacity once.
@@ -39,7 +39,7 @@ impl<T> ExactOutput<T> {
     where
         T: Copy,
     {
-        self.builder.extend_exact(values)
+        self.builder.extend_exact(values).map_err(Into::into)
     }
 
     /// Fill the next `count` slots with the same value.
@@ -48,7 +48,9 @@ impl<T> ExactOutput<T> {
     where
         T: Copy,
     {
-        self.builder.extend_repeated(value, count)
+        self.builder
+            .extend_repeated(value, count)
+            .map_err(Into::into)
     }
 
     /// Append RGB pixels as three consecutive planes in the final allocation.
@@ -57,10 +59,10 @@ impl<T> ExactOutput<T> {
     where
         T: Copy,
     {
-        self.builder.extend_planar_rgb(pixels)
+        self.builder.extend_planar_rgb(pixels).map_err(Into::into)
     }
 
     pub(crate) fn finish(self) -> Result<AlignedBuffer<T>> {
-        self.builder.finish()
+        self.builder.finish().map_err(Into::into)
     }
 }

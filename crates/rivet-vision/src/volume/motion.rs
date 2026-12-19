@@ -3,7 +3,7 @@ use super::{
 };
 use crate::errors::{RivetResult, invalid_argument};
 use crate::{Generator, transforms::degradation::frequency::Fft3};
-use rivet_core::{CpuStorageRef, DType, Tensor};
+use rivet_core::{DType, HostStorageRef, Tensor};
 use rustfft::num_complex::Complex64;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -96,8 +96,8 @@ impl VolumeSample {
                 )?
                 .volume
             };
-            moved.with_cpu_storage(|storage, layout| {
-                let CpuStorageRef::F32(data) = storage else {
+            moved.with_host_storage(|storage, layout| {
+                let HostStorageRef::F32(data) = storage else {
                     unreachable!("motion uses floating-point intermediate poses");
                 };
                 let pixels = &data[layout.start_offset()..][..count];

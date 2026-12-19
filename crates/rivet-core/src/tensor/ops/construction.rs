@@ -1,4 +1,4 @@
-use crate::Storage;
+use crate::PjrtStorage;
 use crate::tensor::ops::Eager;
 use crate::tensor::{ConcreteTensor, Tensor, Tensor_, TensorId, TensorRepr, TensorSpec};
 use crate::{DType, Device, Error, ExactOutput, Layout, Result, Shape, TensorElement};
@@ -119,7 +119,7 @@ impl_range_element_float!(half::f16);
 
 impl Tensor {
     fn from_validated_parts(
-        storage: Arc<Storage>,
+        storage: Arc<PjrtStorage>,
         layout: Layout,
         dtype: DType,
         device: Device,
@@ -141,7 +141,7 @@ impl Tensor {
     }
 
     pub(in crate::tensor) fn from_parts_checked(
-        storage: Arc<Storage>,
+        storage: Arc<PjrtStorage>,
         layout: Layout,
         dtype: DType,
         device: Device,
@@ -184,14 +184,14 @@ impl Tensor {
     /// output whose length is the checked element count of `shape`. This
     /// constructor derives dtype/device from storage and avoids rechecking
     /// those invariants at every Tensor operation boundary.
-    pub(crate) fn from_exact_owned_storage(storage: Storage, shape: Shape) -> Result<Self> {
+    pub(crate) fn from_exact_owned_storage(storage: PjrtStorage, shape: Shape) -> Result<Self> {
         let expected = shape.checked_elem_count()?;
         Self::from_counted_storage(storage, shape, expected)
     }
 
     // Constructors that already checked the shape before allocating can
     // reuse that count while still validating the backend's output length.
-    fn from_counted_storage(storage: Storage, shape: Shape, expected: usize) -> Result<Self> {
+    fn from_counted_storage(storage: PjrtStorage, shape: Shape, expected: usize) -> Result<Self> {
         let actual = storage.len();
         if expected != actual {
             return Err(Error::ShapeMismatch { expected, actual });
@@ -208,7 +208,7 @@ impl Tensor {
 
     /// Creates a tensor from an owned, exactly-sized storage allocation.
     pub fn from_storage(
-        storage: Storage,
+        storage: PjrtStorage,
         shape: impl Into<Shape>,
         device: &Device,
     ) -> Result<Self> {
@@ -235,10 +235,9 @@ impl Tensor {
         device: &Device,
         shape: Shape,
         count: usize,
-        build: impl FnOnce(&Device, &Shape) -> Result<Storage>,
+        build: impl FnOnce(&Device, &Shape) -> Result<PjrtStorage>,
     ) -> Result<Self> {
-        #[cfg(feature = "xla")]
-        if matches!(device, Device::Xla(_)) {
+        if !device.is_cpu() {
             let host = build(&Device::Cpu, &shape)?;
             let actual = host.len();
             if actual != count {

@@ -36,8 +36,8 @@ fn concurrent_primitive_calls_share_compilation() -> Result<()> {
     let info = XlaClient::primitive_cache_info();
     assert_eq!((info.misses, info.size), (3, 1));
     if XlaClient::cuda_device_count()? > 0 {
-        let gpu = x.to_device(&Device::xla_cuda(0))?.square()?;
-        assert_eq!(gpu.device(), &Device::xla_cuda(0));
+        let gpu = x.to_device(&Device::Cuda(0))?.square()?;
+        assert_eq!(gpu.device(), &Device::Cuda(0));
         assert_eq!(XlaClient::primitive_cache_info().size, 2);
     }
     XlaClient::clear_primitive_cache();

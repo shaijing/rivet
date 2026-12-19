@@ -1,4 +1,4 @@
-//! CUDA PJRT calls use the stream's context, never CubeCL's device or stream.
+//! CUDA PJRT calls use the stream's context.
 //! Keep handles thread-local so concurrent launches cannot change each other's stream.
 use crate::{MatrixSide, OpId, TriangularOptions};
 use cudarc::{cublas::sys as blas, cusolver::sys as solver, driver::sys as cu};

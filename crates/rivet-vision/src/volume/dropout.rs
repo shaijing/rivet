@@ -1,7 +1,7 @@
 use super::VolumeSample;
 use super::crop_pad::crop_offset;
 use crate::errors::{RivetResult, invalid_argument};
-use rivet_core::{CpuStorageRef, DType, Tensor};
+use rivet_core::{DType, HostStorageRef, Tensor};
 
 #[derive(Clone, Debug)]
 pub struct CoarseDropout3DConfig {
@@ -120,7 +120,7 @@ fn erase_volume(
     let input = input.contiguous()?;
     let channels = input.dims().get(3).copied().unwrap_or(1);
     let mut intervals = Vec::with_capacity(holes.len());
-    Ok(input.with_cpu_storage(|storage, layout| {
+    Ok(input.with_host_storage(|storage, layout| {
         macro_rules! erase {
             ($pixels:expr, $value:expr) => {{
                 let fill: Vec<_> = (0..channels).map($value).collect();
@@ -158,10 +158,10 @@ fn erase_volume(
         }
         let channel_fill = |c| fill[if fill.len() == 1 { 0 } else { c }];
         match storage {
-            CpuStorageRef::U8(v) => erase!(v, |c| mask_fill
+            HostStorageRef::U8(v) => erase!(v, |c| mask_fill
                 .map_or_else(|| channel_fill(c).round() as u8, |v| v as u8)),
-            CpuStorageRef::F32(v) => erase!(v, channel_fill),
-            CpuStorageRef::I64(v) => erase!(v, |_| mask_fill.expect("validated mask fill")),
+            HostStorageRef::F32(v) => erase!(v, channel_fill),
+            HostStorageRef::I64(v) => erase!(v, |_| mask_fill.expect("validated mask fill")),
             _ => unreachable!("validated volume dropout dtype"),
         }
     })?)

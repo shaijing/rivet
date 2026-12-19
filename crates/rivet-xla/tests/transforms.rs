@@ -62,16 +62,15 @@ fn check(device: &Device) -> Result<()> {
 }
 
 #[test]
-fn native_and_pjrt_cpu_transforms() -> Result<()> {
-    check(&Device::Cpu)?;
-    check(&Device::xla_cpu())
+fn pjrt_cpu_transforms() -> Result<()> {
+    check(&Device::Cpu)
 }
 
 #[test]
 #[cfg(feature = "cuda-13")]
 fn pjrt_cuda_transforms() -> Result<()> {
     if rivet_xla::XlaClient::cuda_device_count()? > 0 {
-        check(&Device::xla_cuda(0))?;
+        check(&Device::Cuda(0))?;
     }
     Ok(())
 }

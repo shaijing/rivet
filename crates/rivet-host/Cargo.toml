@@ -1,0 +1,16 @@
+[package]
+name = "rivet-host"
+version.workspace = true
+edition.workspace = true
+rust-version = "1.100"
+license.workspace = true
+repository.workspace = true
+description = "Aligned host buffers and typed storage for Rivet"
+
+[dependencies]
+half.workspace = true
+mimalloc = { version = "0.1", optional = true }
+thiserror.workspace = true
+
+[features]
+mimalloc = ["dep:mimalloc"]

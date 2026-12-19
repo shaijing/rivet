@@ -59,7 +59,7 @@ impl CpuHandler for Trsm {
         } else {
             CBlasTranspose::CBlasNoTrans
         };
-        crate::backend::native::init_openblas();
+        crate::cpu_kernels::init_openblas();
         let diag = if o.unit_diagonal {
             CBlasDiag::CblasUnit
         } else {
@@ -89,8 +89,11 @@ impl CpuHandler for Trsm {
                         for offset in (0..acount).step_by(width * width) {
                             for i in 0..width {
                                 if *a.add(offset + i * (width + 1)) == 0.0 {
-                                    return Err(FfiError::invalid_argument(
-                                        "triangular solve: zero diagonal",
+                                    return Err(super::diagnostic::report(
+                                        crate::Error::BatchedSingularMatrix {
+                                            batch: offset / (width * width),
+                                            index: i,
+                                        },
                                     ));
                                 }
                             }

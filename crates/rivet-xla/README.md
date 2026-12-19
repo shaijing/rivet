@@ -10,11 +10,11 @@ Rust crate nor the Python extension needs JAX. See the
 
 The first build downloads the native Ryft archive. For an offline build set
 `RYFT_XLA_SYS_ARCHIVE` to the matching archive before invoking Cargo.
-The Python extension keeps XLA optional. From the workspace root run
+The Python extension includes XLA CPU by default. From the workspace root run
 
 ```sh
 cargo test -p rivet-xla -j 12 --tests
-maturin develop -j 12 --features xla
+maturin develop -j 12
 python -m pytest -q tests/test_xla.py tests/test_xla_transforms.py
 ```
 
@@ -48,7 +48,7 @@ assert y.shape == (2, 4)
 ## JIT and compilation caches
 
 Rust `rivet_xla::jit` and Python `@rv.jit` infer the execution target for
-each input signature. Native CPU inputs alone default to CPU. A PJRT tensor
+each input signature. Host-accessible CPU inputs alone default to CPU. An opaque PJRT tensor
 selects its own device, including its CUDA ordinal. Device inputs must agree
 on one location. Use `client.jit` to pin the target and share compiled code
 across functions.
@@ -65,7 +65,7 @@ import rivet as rv
 def square(x):
     return x.square()
 
-x = rv.Tensor([2.0, 3.0], dtype="float32", device="xla:cuda:0")
+x = rv.Tensor([2.0, 3.0], dtype="float32", device="cuda:0")
 y = square(square(x))
 assert y.device == x.device
 assert y.cpu().numpy().tolist() == [16.0, 81.0]
@@ -146,7 +146,7 @@ expression directly inside `jit` also avoids compiling individual stages.
 import rivet as rv
 
 client = rv.XlaClient.cpu()
-x = rv.Tensor.ones((64, 64)).to_device("xla:cpu")
+x = rv.Tensor.ones((64, 64)).to_device("cpu")
 square = client.compile(rv.make_ir(lambda t: t.square(), x))
 step = client.jit(lambda t: square(t) + t)
 before = client.thread_execute_count()
@@ -173,7 +173,7 @@ def pull_square(x, cotangent):
     y, pull = rv.vjp(lambda t: t.square(), x)
     return y, pull(cotangent)
 
-x = rv.Tensor([2.0, 3.0], dtype="float32", device="xla:cpu")
+x = rv.Tensor([2.0, 3.0], dtype="float32", device="cpu")
 y, dx = pull_square(x, x.ones_like())
 assert dx.cpu().numpy().tolist() == [4.0, 6.0]
 ```
@@ -218,8 +218,8 @@ splitting, strided slicing, repeats, rolls, mask logic and reductions.
 Other operations, including `conv2d`, `topk`, `einsum`, `fft`, `layer_norm`
 and `solve`, use the registered `rivet_cpu_kernel_v1` custom call.
 Its configuration stores the primitive name and typed parameters. The
-handler copies row-major operands into owned native CPU tensors, invokes
-the Rust primitive and checks each output shape and dtype before copying
+handler copies row-major operands into owned host scratch storage, invokes
+the Rust kernel inside the callback and checks each output shape and dtype before copying
 it back. This limits fusion and adds memory traffic. Export with the CPU
 target and load the module on a Rivet CPU client to use this handler.
 
@@ -250,7 +250,7 @@ library loaded as well. See [rivet-pjrt](../rivet-pjrt) for the Rust API.
 
 ### Dense factorizations
 
-Native CPU, PJRT CPU and PJRT CUDA accept rank-two float32 and float64 inputs.
+PJRT CPU and PJRT CUDA accept rank-two float32 and float64 inputs.
 The CPU target emits typed custom calls with row-major results. For an
 `m × n` input, let `k = min(m, n)`.
 
@@ -277,7 +277,7 @@ for all five factorizations. Compile the resulting text on the matching client.
 ```python
 import rivet as rv
 
-a = rv.Tensor([[0., 1.], [2., 3.]], dtype="float64", device="xla:cpu")
+a = rv.Tensor([[0., 1.], [2., 3.]], dtype="float64", device="cpu")
 p, lower, upper = rv.jit(rv.linalg.lu)(a)
 reconstructed = p @ lower @ upper
 ```
@@ -291,8 +291,8 @@ basis, sign or pivot selection can make derivatives discontinuous.
 ### CPU GEMM benchmark
 
 ```sh
-cargo bench -j 12 -p rivet-core --features xla --bench xla_gemm
-taskset -c 2 cargo bench -j 12 -p rivet-core --features xla --bench xla_gemm
+cargo bench -j 12 -p rivet-core --bench xla_gemm
+taskset -c 2 cargo bench -j 12 -p rivet-core --bench xla_gemm
 ```
 
 The benchmark compares a benchmark-only CBLAS SGEMM custom call with
@@ -318,19 +318,12 @@ CPU affinity and BLAS threading configuration.
 
 ## CUDA 13 on Linux
 
-The PJRT CUDA features build without CubeCL or CubeK. Choose the combined
-configuration if you also need eager CUDA tensors via `Tensor.cuda()`.
-
-| Execution | rivet-xla features | maturin features |
-| --- | --- | --- |
-| PJRT CPU | default | `xla` |
-| PJRT CPU and CUDA | `cuda-13` | `xla-cuda-13` |
-| PJRT CPU and CUDA with CubeCL | `cuda-13,cubecl-cuda` | `xla-cuda-13,cuda` |
+Enable `cuda-13` for both eager and compiled CUDA execution.
 
 Use `XlaClient::cuda_device_count()?` or `rv.XlaClient.cuda_device_count()`
 to query PJRT. The result is zero when CUDA support is disabled. Plugin
 initialization failures propagate to the caller. Python's
-`rv.cuda.is_available()` checks the separate CubeCL eager backend.
+`rv.cuda.is_available()` queries the same PJRT plugin.
 
 The plugin is loaded lazily. Ryft records
 the plugin path at build time. If the build cache is unavailable on the
@@ -344,7 +337,7 @@ listed in the [Ryft native build guide](https://docs.rs/crate/ryft-xla-sys/0.0.3
 Ensure the dynamic loader can find them. On a machine with CUDA 13.5
 and Python NVIDIA wheels, the following setup adds NVRTC 13.4 in an
 isolated directory without replacing the environment's existing NVRTC.
-The helper adds library paths and selects the 13.4 bindings for optional CubeCL builds.
+The helper adds library paths and selects the 13.4 bindings for CUDA builds.
 Source it in each new shell before starting Rust or Python.
 
 ```sh
@@ -352,7 +345,7 @@ source .venv/bin/activate
 uv pip install --target .venv/rivet-xla --no-deps nvidia-cuda-nvrtc==13.4.92
 source crates/rivet-xla/cuda-env.sh
 cargo test -p rivet-xla -j 12 --features cuda-13 --tests
-maturin develop -j 12 --features xla-cuda-13
+maturin develop -j 12 --features cuda-13
 python -m pytest -q tests/test_xla.py tests/test_xla_transforms.py
 ```
 
@@ -364,7 +357,7 @@ x = rv.Tensor.ones((2, 3))
 program = rv.make_ir(lambda x: x.sin().square(), x)
 exe = client.compile_frozen(program.freeze())
 y = exe.run_buffers(client.put(x))
-assert y.device == "xla:cuda:0"
+assert y.device == "cuda:0"
 assert y.to_tensor().device == "cpu"
 ```
 
@@ -374,21 +367,17 @@ Use XLA tensors or `run_buffers` to keep results on the GPU.
 
 ## Tensor devices and storage
 
-`DeviceLocation` identifies a physical CPU or CUDA ordinal. `BackendKind`
-selects the runtime managing the allocation. Device equality, input validation
-and JIT specialization include both. Use `same_location` when comparing
-hardware alone. A native CPU tensor and a PJRT CPU tensor share a location
-but use different storage.
+Device equality and JIT specialization use the PJRT device and ordinal.
 
-| Python device | Rust device | Backend | Location |
-| --- | --- | --- | --- |
-| `cpu` | `Device::Cpu` | `Native` | `Cpu` |
-| `cuda:0` | `Device::Cuda(0)` | `CubeCl` | `Cuda(0)` |
-| `xla:cpu` | `Device::xla_cpu()` | `Xla` | `Cpu` |
-| `xla:cuda:0` | `Device::xla_cuda(0)` | `Xla` | `Cuda(0)` |
+| Python device | Rust device | Host access |
+| --- | --- | --- |
+| `cpu` | `Device::Cpu` | Yes |
+| `cuda:0` | `Device::Cuda(0)` | Via `cpu()` |
 
-The core features `xla` and `xla-cuda-13` enable PJRT storage. Each
-`Storage::Xla` holds an immutable buffer. Construct tensors on the target
+On `cpu`, a host writer fills the aligned allocation directly and the
+first compiled operation caches the uploaded buffer. Results can stay
+on PJRT until the first host read. Exclusive mutation discards the
+cached PJRT snapshot. Construct tensors on the target
 device, or transfer them explicitly with `to_device`.
 
 ### CPU dispatch
@@ -405,7 +394,7 @@ host and device work. Keep explicit synchronization when measuring latency.
 ### Primitive dispatch
 
 Rust and Python tensor methods dispatch after active transformations have
-handled their tracers. Native CPU and CubeCL use their typed kernels.
+handled their tracers. CPU and CUDA use PJRT.
 On PJRT, arithmetic such as `x.square()`, `x.matmul(&w)` and `x.sum_all()`
 can run directly. On a cache miss, Rivet infers the output and builds a
 one-step plan without opening a JIT trace. It uses the same StableHLO
@@ -418,8 +407,7 @@ and inclusive scans. For example, `var_mean` returns two tensors and
 including the first NaN. JIT also lowers `zeros_like`, `ones_like` and
 `full_like` to typed constants, including inside derivative traces.
 
-XLA CPU supports the same integer types as native CPU in eager and JIT
-execution. Integer division, remainder, tensor powers, affine transforms
+XLA CPU supports integer types in eager and JIT execution. Integer division, remainder, tensor powers, affine transforms
 and statistics use registered CPU custom calls to preserve native rounding
 and full-width integer results. Export these graphs with the CPU target.
 Portable export and CUDA still require floating-point inputs for
@@ -444,7 +432,7 @@ view packing programs and existing result tensors intact.
 Use `x.device().supports(OpId::Matmul, x.dtype())` in Rust or
 `x.supports("matmul")` in Python to query support. Shapes and additional
 operands are checked at execution. Unsupported kernels return an error.
-Use explicit transfers to change backends. Use a matching JIT client to
+Use explicit transfers to change devices. Use a matching JIT client to
 compile several operations together.
 
 ```python
@@ -454,21 +442,21 @@ client = rv.XlaClient.cuda(0)
 x = rv.Tensor([2.0, 3.0], dtype="float32", device=client.device)
 assert x.supports("square")
 y = x.square().square()
-assert y.backend == "xla" and y.location == "cuda:0"
+assert y.device == "cuda:0"
 assert y.same_storage(client.put(y).to_device_tensor())
 assert y.cpu().numpy().tolist() == [16.0, 81.0]
 ```
 
 ```rust
-use rivet_core::{BackendKind, Device, Tensor};
+use rivet_core::{Device, Tensor};
 use rivet_xla::{Result, XlaClient};
 
 fn main() -> Result<()> {
     let client = XlaClient::cpu()?;
-    let x = Tensor::from_slice(&[2f32, 3.], 2, &Device::xla_cpu())?;
+    let x = Tensor::from_slice(&[2f32, 3.], 2, &Device::Cpu)?;
     let square = client.jit(|xs| xs[0].square());
     let y = square.call(&[x])?;
-    assert_eq!(y.device().backend(), BackendKind::Xla);
+    assert_eq!(y.device(), &Device::Cpu);
     let alias = Tensor::from_pjrt_buffer(y.pjrt_buffer()?.clone())?;
     assert!(alias.same_storage(&y));
     assert_eq!(y.cpu()?.to_vec::<f32>()?, [4., 9.]);
@@ -476,11 +464,12 @@ fn main() -> Result<()> {
 }
 ```
 
-PJRT controls the physical layout. Rust reports `StorageLayout::Opaque`
+On CUDA, PJRT controls the physical layout. Rust reports `StorageLayout::Opaque`
 and Python reports `tensor.storage_layout == "opaque"`. Strides and offsets
 index the logical row-major sequence. They cannot be used for pointer access.
 
-JIT calls, executables and `client.put` share matching complete buffers.
+JIT calls and executables share matching complete buffers. Explicit
+`client.put` copies CPU inputs so the uploaded buffer can be donated.
 For other views they automatically run a cached StableHLO program on the
 same device. Dense ranges and permutations use reshape, slice and transpose.
 General strides, including broadcasts and overlapping windows, use gather.
@@ -490,12 +479,11 @@ to share or materialize a view.
 On the same PJRT device, `copy()` preserves the backing shape and view,
 `force_contiguous()` packs logical elements and dtype conversion can pack
 and convert together. These operations keep tensor data on the device.
-Use `cpu()` for NumPy or native mutable access. Rust's
-`try_into_exclusive()` requires unique native CPU storage and provably
+Use `cpu()` for NumPy or mutable host access. Rust's
+`try_into_exclusive()` requires unique host-accessible CPU storage and provably
 non-overlapping elements. `supports_exclusive()` checks only the backend
-and layout. For `xla:cpu`, Rust's `ExclusiveTensor::copy_from_tensor` and
-Python's `ExclusiveTensor(t)` create a private copy. Each update runs on
-a native CPU copy and replaces the private PJRT buffer after success.
+and layout. For `cpu`, Rust's `ExclusiveTensor::copy_from_tensor` and
+Python's `ExclusiveTensor(t)` create a private copy. Updates invalidate cached PJRT buffers.
 Aliases of the original tensor remain unchanged.
 
 Host scalar queries such as `all_close` synchronize their operands. Keep
@@ -533,8 +521,8 @@ def choose(state, x):
     mask, state = state.rng_randint(0, 2, x.shape, dtype="uint8")
     return x.mask_select(mask), state
 
-state = rv.Tensor.rng_state(42, device="xla:cpu")
-x = rv.Tensor.ones((8,), device="xla:cpu")
+state = rv.Tensor.rng_state(42, device="cpu")
+x = rv.Tensor.ones((8,), device="cpu")
 first, state = choose(state, x)
 second, state = choose(state, x)
 ```
@@ -543,7 +531,7 @@ second, state = choose(state, x)
 use rivet_core::{DType, Device, Tensor};
 
 fn main() -> rivet_core::Result<()> {
-    let state = Tensor::rng_state(42, &Device::xla_cpu())?;
+    let state = Tensor::rng_state(42, &Device::Cpu)?;
     let (x, state) = state.rng_rand(8, DType::F32)?;
     let (mask, _next) = state.rng_randint(0, 2, x.shape(), DType::U8)?;
     let _selected = x.mask_select(&mask)?;
@@ -576,7 +564,7 @@ reduce_sum = client.jit(lambda t: t.sum())
 buf = client.put(x)
 squares = square.run_buffers(buf)
 total = reduce_sum.run_buffers(squares)
-assert total.device == "xla:cuda:0"
+assert total.device == "cuda:0"
 assert total.to_tensor().numpy() == 13
 ```
 
@@ -708,9 +696,8 @@ is explicit on `XlaBuffer` calls. Ordinary tensor calls preserve their inputs.
   Python preserves single, tuple and list results. Rust returns flat vectors
   in signature order.
 - Matching XLA tensor signatures reuse PJRT buffers directly and may
-  return pending results. Host outputs wait for the download. Native CPU
-  inputs are packed as needed. Transfers between CubeCL and PJRT currently
-  stage through host memory.
+  return pending results. Host reads wait for the download. CPU
+  inputs reuse cached uploads or pack views as needed. Cross-GPU transfers stage through host memory.
 - Each platform initializes a shared client once per process. GPU allocation
   grows on demand with a BFC memory fraction of 0.75. A failed initialization
   is cached for that process. Restart after correcting plugin paths.

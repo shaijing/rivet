@@ -155,16 +155,8 @@ impl Field for Device {
     fn write(&self, out: &mut Vec<u64>) {
         match self {
             Self::Cpu => out.push(0),
-            #[cfg(feature = "cuda")]
             Self::Cuda(i) => {
                 out.push(1);
-                i.write(out);
-            }
-            #[cfg(feature = "xla")]
-            Self::Xla(crate::DeviceLocation::Cpu) => out.push(2),
-            #[cfg(feature = "xla")]
-            Self::Xla(crate::DeviceLocation::Cuda(i)) => {
-                out.push(3);
                 i.write(out);
             }
         }
@@ -172,12 +164,7 @@ impl Field for Device {
     fn read(input: &mut Words<'_>) -> Result<Self> {
         match word(input)? {
             0 => Ok(Self::Cpu),
-            #[cfg(feature = "cuda")]
             1 => Ok(Self::Cuda(usize::read(input)?)),
-            #[cfg(feature = "xla")]
-            2 => Ok(Self::xla_cpu()),
-            #[cfg(feature = "xla")]
-            3 => Ok(Self::xla_cuda(usize::read(input)?)),
             _ => Err(invalid("unknown or unavailable device")),
         }
     }
@@ -274,7 +261,6 @@ pub(crate) fn pack(p: &OpParams) -> Result<String> {
     Ok(text)
 }
 
-#[cfg(feature = "xla")]
 pub(crate) fn unpack(text: &str) -> Result<OpParams> {
     let mut fields = text.split('_');
     let tag = fields.next().unwrap_or_default();
@@ -289,7 +275,6 @@ pub(crate) fn unpack(text: &str) -> Result<OpParams> {
     Ok(p)
 }
 
-#[cfg(feature = "xla")]
 fn equation(input: &mut Words<'_>) -> Result<String> {
     let bytes = input
         .map(|&v| u8::try_from(v).map_err(|_| invalid("invalid equation")))
@@ -311,7 +296,6 @@ macro_rules! parameters {
                 _ => return Err(invalid("unsupported CPU kernel parameters")),
             })
         }
-        #[cfg(feature = "xla")]
         fn read_fields(tag: &str, input: &mut Words<'_>) -> Result<OpParams> {
             Ok(match tag {
                 $(stringify!($name) => OpParams::$name { $($field: Field::read(input)?),+ },)+

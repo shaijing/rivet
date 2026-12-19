@@ -1,7 +1,7 @@
-//! Resident f32 [M,K] @ [K,N] using the public eager API on all four devices.
+//! Resident f32 [M,K] @ [K,N] using the public eager API on PJRT CPU and CUDA.
 //! From the workspace root:
 //! source crates/rivet-xla/cuda-env.sh
-//! cargo bench -j 12 -p rivet-core --bench matmul_devices --features cuda,xla-cuda-13
+//! cargo bench -j 12 -p rivet-core --bench matmul_devices --features cuda-13
 use criterion::{
     BenchmarkId, Criterion, SamplingMode, Throughput, criterion_group, criterion_main,
 };
@@ -30,12 +30,7 @@ fn matrix(rows: usize, cols: usize, mut seed: u32) -> Tensor {
 }
 
 fn matmul_devices(c: &mut Criterion) {
-    let backends = [
-        ("native_cpu", Device::Cpu),
-        ("cubecl_cuda", Device::Cuda(0)),
-        ("xla_cpu", Device::xla_cpu()),
-        ("xla_cuda", Device::xla_cuda(0)),
-    ];
+    let backends = [("xla_cpu", Device::Cpu), ("xla_cuda", Device::Cuda(0))];
     for (mode, depth) in [("latency", 1), ("queued", 16)] {
         let mut group = c.benchmark_group(format!("matmul_f32/{mode}"));
         group.sampling_mode(SamplingMode::Flat);

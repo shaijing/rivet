@@ -1,6 +1,6 @@
 use crate::errors::{RivetResult, invalid_argument};
 use crate::transforms::contiguous_values;
-use rivet_core::{CpuStorageRef, DType, Tensor};
+use rivet_core::{DType, HostStorageRef, Tensor};
 
 fn wrapping_u8(value: f32) -> u8 {
     if value.is_finite() {
@@ -21,8 +21,8 @@ pub(in crate::transforms) fn cast_unscaled(input: &Tensor, dtype: DType) -> Rive
     if dtype == DType::F32 {
         return Ok(input.to_dtype(dtype)?);
     }
-    Ok(input.with_cpu_storage(|storage, layout| {
-        let CpuStorageRef::F32(values) = storage else {
+    Ok(input.with_host_storage(|storage, layout| {
+        let HostStorageRef::F32(values) = storage else {
             unreachable!()
         };
         if layout.is_contiguous() {

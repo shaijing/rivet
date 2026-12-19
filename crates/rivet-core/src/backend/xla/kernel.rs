@@ -6,6 +6,54 @@ use rivet_pjrt::ffi::*;
 
 pub(super) struct Kernel;
 
+// The FFI adapter replays typed rules on host scratch space. Nested operations
+// must stay inside the callback, including on PJRT worker threads.
+thread_local! { static ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+pub(super) fn in_cpu_call() -> bool {
+    ACTIVE.get()
+}
+#[cfg(test)]
+pub(super) fn host_reference<T>(run: impl FnOnce() -> T) -> T {
+    let _frame = Frame(ACTIVE.replace(true));
+    run()
+}
+struct Frame(bool);
+impl Drop for Frame {
+    fn drop(&mut self) {
+        ACTIVE.set(self.0);
+    }
+}
+
+// XLA can run callbacks with flush-to-zero and denormals-are-zero set.
+// Restore IEEE gradual underflow while evaluating checked scalar powers.
+#[cfg(target_arch = "x86_64")]
+struct GradualUnderflow(u32);
+
+#[cfg(target_arch = "x86_64")]
+impl GradualUnderflow {
+    fn enter() -> Self {
+        let mut saved = 0u32;
+        // SAFETY: SSE is part of x86-64. Both operands are live u32 slots
+        // and we only clear FTZ and DAZ in the thread's current MXCSR.
+        unsafe {
+            std::arch::asm!("stmxcsr [{}]",in(reg) &mut saved,options(nostack,preserves_flags));
+            let ieee = saved & !((1 << 15) | (1 << 6));
+            std::arch::asm!("ldmxcsr [{}]",in(reg) &ieee,options(nostack,preserves_flags));
+        }
+        Self(saved)
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+impl Drop for GradualUnderflow {
+    fn drop(&mut self) {
+        // SAFETY: restore the unmodified value saved on this worker.
+        unsafe {
+            std::arch::asm!("ldmxcsr [{}]",in(reg) &self.0,options(nostack,preserves_flags));
+        }
+    }
+}
+
 fn invalid(e: impl std::fmt::Display) -> FfiError {
     FfiError::invalid_argument(e.to_string())
 }
@@ -62,14 +110,14 @@ fn write(b: FfiBuffer<'_>, x: &Tensor) -> Result<(), FfiError> {
     }
     x.contiguous()
         .map_err(invalid)?
-        .with_cpu_storage(|s, l| {
+        .with_host_storage(|s, l| {
             let (start, end) = l
                 .contiguous_offsets()
                 .ok_or(crate::Error::StorageOutOfBounds)?;
             let width = x.dtype().size_in_bytes();
             let data = &super::bytes(s)[start * width..end * width];
             // SAFETY: the type and dimensions above match the PJRT allocation,
-            // and native tensors here own independent storage, including views.
+            // and callback inputs own independent storage, including views.
             let dst = unsafe { b.data() }.cast::<u8>();
             if dst.is_null() {
                 return Err(crate::Error::StorageOutOfBounds);
@@ -85,6 +133,7 @@ fn write(b: FfiBuffer<'_>, x: &Tensor) -> Result<(), FfiError> {
 impl CpuHandler for Kernel {
     const NAME: &'static str = ir::CPU_KERNEL;
     fn execute(frame: &FfiCallFrame<'_>) -> Result<(), FfiError> {
+        let _frame = Frame(ACTIVE.replace(true));
         if frame.attribute_count() != 1 || frame.attribute_name(0)? != "kernel" {
             return Err(invalid("invalid CPU attributes"));
         }
@@ -103,7 +152,7 @@ impl CpuHandler for Kernel {
             .collect::<Result<Vec<_>, _>>()?;
         if !inputs
             .first()
-            .is_some_and(|x| ir::cpu_kernel(id, x.dtype()))
+            .is_some_and(|x| ir::cpu_kernel(id, x.dtype()) || ir::precise_kernel(id))
         {
             return Err(invalid("unsupported CPU custom call"));
         }
@@ -116,7 +165,10 @@ impl CpuHandler for Kernel {
             .primitive()
             .ir
             .ok_or_else(|| invalid("missing CPU definition"))?;
-        let outputs = (def.replay)(&inputs.iter().collect::<Vec<_>>(), &params).map_err(invalid)?;
+        #[cfg(target_arch = "x86_64")]
+        let _gradual = (id == OpId::Powi).then(GradualUnderflow::enter);
+        let outputs = (def.replay)(&inputs.iter().collect::<Vec<_>>(), &params)
+            .map_err(super::diagnostic::report)?;
         if outputs.len() != frame.output_count() {
             return Err(invalid("CPU result count mismatch"));
         }

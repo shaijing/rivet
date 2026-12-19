@@ -1,6 +1,6 @@
 use super::{Resize3DConfig, VolumeSample};
 use crate::errors::{RivetResult, invalid_argument, invalid_shape};
-use rivet_core::{CpuStorageRef, DType, Tensor, TensorElement};
+use rivet_core::{DType, HostStorageRef, Tensor, TensorElement};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pad3DConfig {
@@ -131,7 +131,7 @@ fn pad_tensor(
         shape.push(channels);
     }
     let input = input.contiguous()?;
-    Ok(input.with_cpu_storage(|storage, layout| {
+    Ok(input.with_host_storage(|storage, layout| {
         let start = layout.start_offset();
         let fill_index = |c| if fill.len() == 1 { 0 } else { c };
         macro_rules! run {
@@ -150,10 +150,10 @@ fn pad_tensor(
             }};
         }
         match storage {
-            CpuStorageRef::U8(v) => run!(v, |c| mask_fill
+            HostStorageRef::U8(v) => run!(v, |c| mask_fill
                 .map_or_else(|| fill[fill_index(c)].round() as u8, |v| v as u8)),
-            CpuStorageRef::F32(v) => run!(v, |c| fill[fill_index(c)]),
-            CpuStorageRef::I64(v) => run!(v, |_| mask_fill.expect("validated int64 mask")),
+            HostStorageRef::F32(v) => run!(v, |c| fill[fill_index(c)]),
+            HostStorageRef::I64(v) => run!(v, |_| mask_fill.expect("validated int64 mask")),
             _ => unreachable!("validated padding dtype"),
         }
     })?)

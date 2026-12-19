@@ -1,7 +1,7 @@
 use crate::tensor::ops::Eager;
 use crate::tensor::ops::internal_kernel::{coordinate, select, update};
 use crate::tensor::{Tensor, TensorIndex, axis::resolve};
-use crate::{DType, Error, Layout, LayoutRef, Result, Shape, Storage, TensorElement};
+use crate::{DType, Error, Layout, LayoutRef, PjrtStorage, Result, Shape, TensorElement};
 use crate::{bind, primitives};
 use std::ops::Range;
 
@@ -199,7 +199,7 @@ impl Tensor {
 // The remaining axes retain their basic-view strides. Every cursor advances
 // in the same row-major order, so offsets never need an output-sized buffer.
 struct Column<'a> {
-    data: &'a Storage,
+    data: &'a PjrtStorage,
     layout: Layout,
     size: usize,
     step: usize,

@@ -5,18 +5,19 @@ use crate::transforms::with_rgb_pixels;
 // Both filters validate nonempty HWC inputs before dispatch. Each task writes
 // disjoint rows of the final aligned allocation. Random weights are sampled
 // before dispatch and each pixel retains its original accumulation order.
-fn filter_rows<T: rivet_core::TensorElement>(
+fn filter_rows<T: rivet_core::TensorElement + Default>(
     input: &rivet_core::Tensor,
     taps: usize,
     write_row: impl Fn(usize, &mut [T]) + Sync,
 ) -> rivet_core::Result<rivet_core::Tensor> {
     use rayon::prelude::*;
-    use rivet_core::{CpuDevice, Storage, Tensor, backend::BackendDevice};
+    use rivet_core::{PjrtStorage, Tensor};
 
     let height = input.dims()[0];
     let row_stride = input.dims()[1] * input.dims()[2];
-    let mut storage = CpuDevice.zeros(input.shape(), T::DTYPE)?;
-    let output = T::cpu_storage_as_mut_slice(&mut storage)?;
+    let mut storage =
+        T::into_host_storage_iter(std::iter::repeat_n(T::default(), input.elem_count()))?;
+    let output = T::host_storage_as_mut_slice(&mut storage)?;
     // Budget work in multiply-adds. Small images bypass Rayon entirely.
     const MIN_TASK: usize = 256 * 1024;
     let rows_per_task = MIN_TASK.div_ceil(row_stride.saturating_mul(taps));
@@ -36,7 +37,7 @@ fn filter_rows<T: rivet_core::TensorElement>(
             .for_each(|(y, row)| write_row(y, row));
     }
     Tensor::from_storage(
-        Storage::Cpu(storage),
+        PjrtStorage::from_host(storage),
         input.shape(),
         &rivet_core::Device::Cpu,
     )
@@ -339,7 +340,7 @@ pub(in crate::transforms) fn unsharp_mask(
 pub(in crate::transforms) fn median_blur_3x3(
     input: &rivet_core::Tensor,
 ) -> RivetResult<rivet_core::Tensor> {
-    use rivet_core::{CpuStorageRef, DType, Tensor};
+    use rivet_core::{DType, HostStorageRef, Tensor};
 
     let [height, width, channels] = *input.dims() else {
         return Err(invalid_argument("MedianBlur expects a rank-3 HWC image"));
@@ -350,8 +351,8 @@ pub(in crate::transforms) fn median_blur_3x3(
         ));
     }
     let input = input.contiguous()?;
-    Ok(input.with_cpu_storage(|storage, layout| {
-        let CpuStorageRef::U8(values) = storage else {
+    Ok(input.with_host_storage(|storage, layout| {
+        let HostStorageRef::U8(values) = storage else {
             unreachable!()
         };
         let pixels = crate::transforms::contiguous_values(values, layout)?;
@@ -403,7 +404,7 @@ pub(in crate::transforms) fn box_blur(
     input: &rivet_core::Tensor,
     size: usize,
 ) -> RivetResult<rivet_core::Tensor> {
-    use rivet_core::CpuStorageRef;
+    use rivet_core::HostStorageRef;
     let shape = convolution_shape(input, "Blur")?;
     if !(1..=127).contains(&size) || size.is_multiple_of(2) {
         return Err(invalid_argument(
@@ -412,8 +413,8 @@ pub(in crate::transforms) fn box_blur(
     }
     let input = input.contiguous()?;
     let area = size * size;
-    let output = input.with_cpu_storage(|storage, layout| match storage {
-        CpuStorageRef::U8(values) => {
+    let output = input.with_host_storage(|storage, layout| match storage {
+        HostStorageRef::U8(values) => {
             let pixels = crate::transforms::contiguous_values(values, layout)?;
             let area = area as u32;
             // An odd window area cannot produce a half-integer tie.
@@ -422,7 +423,7 @@ pub(in crate::transforms) fn box_blur(
             })
             .map(Some)
         }
-        CpuStorageRef::F32(values) => {
+        HostStorageRef::F32(values) => {
             let pixels = crate::transforms::contiguous_values(values, layout)?;
             if !box_sums_are_exact(pixels, area) {
                 return Ok(None);
@@ -561,8 +562,8 @@ where
         }
         Ok(())
     })?;
-    horizontal.with_cpu_storage(|storage, layout| {
-        let values = Sum::cpu_storage_ref_as_slice(storage)?;
+    horizontal.with_host_storage(|storage, layout| {
+        let values = Sum::host_storage_ref_as_slice(storage)?;
         let values = crate::transforms::contiguous_values(values, layout)?;
         let mut sums = vec![Sum::default(); row_len];
         for &(offset, count) in &vertical_window.initial {
@@ -693,7 +694,7 @@ fn convolve_square(
     weights: &[f64],
     padding: crate::transforms::PaddingMode,
 ) -> RivetResult<rivet_core::Tensor> {
-    use rivet_core::CpuStorageRef;
+    use rivet_core::HostStorageRef;
 
     let [height, width, channels] = convolution_shape(input, name)?;
     let coordinate = |i: i64, length: usize| {
@@ -721,8 +722,8 @@ fn convolve_square(
     let rows = axis_offsets(height, width * channels);
     let cols = axis_offsets(width, channels);
     let input = input.contiguous()?;
-    Ok(input.with_cpu_storage(|storage, layout| match storage {
-        CpuStorageRef::U8(values) => write_square(
+    Ok(input.with_host_storage(|storage, layout| match storage {
+        HostStorageRef::U8(values) => write_square(
             &input,
             crate::transforms::contiguous_values(values, layout)?,
             &rows,
@@ -732,7 +733,7 @@ fn convolve_square(
             weights,
             |sum| sum.round().clamp(0.0, 255.0) as u8,
         ),
-        CpuStorageRef::F32(values) => write_square(
+        HostStorageRef::F32(values) => write_square(
             &input,
             crate::transforms::contiguous_values(values, layout)?,
             &rows,
@@ -870,7 +871,7 @@ impl SquareKernel<'_> {
     }
 }
 
-fn write_square<T: rivet_core::TensorElement + Into<f64>>(
+fn write_square<T: rivet_core::TensorElement + Into<f64> + Default>(
     input: &rivet_core::Tensor,
     pixels: &[T],
     rows: &[Option<usize>],
@@ -1183,7 +1184,7 @@ pub(in crate::transforms) fn zoom_blur(
     max_factor: f64,
     step: f64,
 ) -> RivetResult<rivet_core::Tensor> {
-    use rivet_core::CpuStorageRef;
+    use rivet_core::HostStorageRef;
 
     let [height, width, channels] = convolution_shape(input, "ZoomBlur")?;
     let scales: Vec<_> = (1..=128)
@@ -1216,8 +1217,8 @@ pub(in crate::transforms) fn zoom_blur(
     let rows = axis(height, width * channels);
     let cols = axis(width, channels);
     let input = input.contiguous()?;
-    Ok(input.with_cpu_storage(|storage, layout| match storage {
-        CpuStorageRef::U8(values) => write_zoom(
+    Ok(input.with_host_storage(|storage, layout| match storage {
+        HostStorageRef::U8(values) => write_zoom(
             &input,
             crate::transforms::contiguous_values(values, layout)?,
             &rows,
@@ -1225,7 +1226,7 @@ pub(in crate::transforms) fn zoom_blur(
             scales.len(),
             |value| value.round() as u8,
         ),
-        CpuStorageRef::F32(values) => write_zoom(
+        HostStorageRef::F32(values) => write_zoom(
             &input,
             crate::transforms::contiguous_values(values, layout)?,
             &rows,
@@ -1278,7 +1279,7 @@ pub(in crate::transforms) fn glass_blur(
     iterations: u32,
     rng: &mut rivet_core::Generator,
 ) -> RivetResult<rivet_core::Tensor> {
-    use rivet_core::CpuStorageRef;
+    use rivet_core::HostStorageRef;
 
     let name = "GlassBlur";
     let [height, width, channels] = convolution_shape(input, name)?;
@@ -1325,7 +1326,7 @@ pub(in crate::transforms) fn glass_blur(
             }
         }
     }
-    let shuffled = image.with_cpu_storage(|storage, layout| {
+    let shuffled = image.with_host_storage(|storage, layout| {
         macro_rules! permute {
             ($values:expr) => {{
                 let values = crate::transforms::contiguous_values($values, layout)?;
@@ -1340,8 +1341,8 @@ pub(in crate::transforms) fn glass_blur(
             }};
         }
         match storage {
-            CpuStorageRef::U8(values) => permute!(values),
-            CpuStorageRef::F32(values) => permute!(values),
+            HostStorageRef::U8(values) => permute!(values),
+            HostStorageRef::F32(values) => permute!(values),
             _ => unreachable!(),
         }
     })?;

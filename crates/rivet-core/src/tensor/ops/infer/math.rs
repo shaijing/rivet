@@ -4,14 +4,11 @@ pub(crate) fn reduce(c: &Context) -> Result<Vec<InferredTensor>> {
     let x = c.x();
     let p = c.p;
     let d = if matches!(c.id, MaskedSum | MaskedMean | CosineSimilarity) {
-        same_dtype(
-            c.xs[1].dtype,
-            if c.id == CosineSimilarity {
-                x.dtype
-            } else {
-                DType::U8
-            },
-        )?;
+        if c.id == CosineSimilarity {
+            same_dtype(c.xs[1].dtype, x.dtype)?;
+        } else {
+            require_mask(c.xs[1].dtype)?;
+        }
         c.broadcast()?.into_dims()
     } else {
         x.dims().to_vec()
@@ -219,7 +216,9 @@ pub(crate) fn order(c: &Context) -> Result<Vec<InferredTensor>> {
         return c.like(&d);
     }
     let i = if c.id == ArgsortLastDim {
-        resolve(-1, d.len())?
+        d.len()
+            .checked_sub(1)
+            .ok_or(Error::InvalidDim { dim: 0, rank: 0 })?
     } else {
         c.axis()?
     };
@@ -254,10 +253,15 @@ pub(crate) fn linear(c: &Context) -> Result<Vec<InferredTensor>> {
         }
         Cov => {
             let i = c.axis()?;
-            c.require(
-                d[i] > p.correction.unwrap_or(1),
-                "insufficient observations",
-            )?;
+            let correction = p.correction.unwrap_or(1);
+            if d[i] <= correction {
+                return Err(Error::InvalidReduction {
+                    op: c.id.name(),
+                    dim: i,
+                    minimum: correction.saturating_add(1),
+                    actual: d[i],
+                });
+            }
             d.remove(i);
             if let Some(&last) = d.last() {
                 d.push(last);
@@ -303,7 +307,9 @@ pub(crate) fn contraction(c: &Context) -> Result<Vec<InferredTensor>> {
             "invalid normalized shape",
         )?;
         for x in &c.xs[1..] {
-            same_shape(x.dims(), &s)?;
+            Layout::contiguous(&x.shape)
+                .as_ref()
+                .broadcast_as(s.as_slice())?;
         }
         return c.like(a);
     }

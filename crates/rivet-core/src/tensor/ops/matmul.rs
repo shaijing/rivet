@@ -3,10 +3,10 @@ use crate::{Error, Result, Tensor};
 use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Matmul;
-    /// Computes a rank-2 matrix product using the CPU GEMM backend.
+    /// Computes a rank-2 matrix product on the input device.
     ///
     /// Supports F32/F64 inputs including transposed and strided views, with
-    /// native kernels for supported layouts. The output is always a fresh
+    /// layout materialization as needed. The output is always a fresh
     /// row-major contiguous tensor.
     0: Matmul => Tensor::matmul, Kernel, Fixed(2) -> Tensor [] => matmul, Typed(Structured), auto jvp(Bilinear) ir(Plain "rivet.matmul");
     /// Computes the Frobenius/L2 norm of all elements.

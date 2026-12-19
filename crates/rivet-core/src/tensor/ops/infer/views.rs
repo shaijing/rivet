@@ -274,7 +274,7 @@ pub(crate) fn join(c: &Context) -> Result<Vec<InferredTensor>> {
             for x in c.xs {
                 c.require(
                     x.shape.rank() == d.len() && x.dims().iter().zip(&d).all(|(a, b)| a <= b),
-                    "invalid sample shape",
+                    "shape mismatch: invalid sample shape",
                 )?;
             }
             d.insert(0, count);
@@ -357,7 +357,13 @@ pub(crate) fn indexing(c: &Context) -> Result<Vec<InferredTensor>> {
                 c.require(s.len() == 1, "expected index vector")?;
                 let mut expected = d.clone();
                 expected[axis] = s[0];
-                same_shape(&expected, source.dims())?;
+                if c.id == SelectAssign {
+                    Layout::contiguous(&source.shape)
+                        .as_ref()
+                        .broadcast_as(expected)?;
+                } else {
+                    same_shape(&expected, source.dims())?;
+                }
             } else {
                 same_shape(s, source.dims())?;
                 c.require(

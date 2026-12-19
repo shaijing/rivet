@@ -1,7 +1,7 @@
 //! Terminal batch augmentation. Randomness is keyed by output batch ordinal.
 use crate::errors::{RivetResult, invalid_argument, invalid_shape};
 use crate::sample::image::{ImageAxisOrder, ImageBatch};
-use rivet_core::{CpuStorageRef, DType, Device, Generator, LayoutRef, Tensor, TensorElement};
+use rivet_core::{DType, Device, Generator, HostStorageRef, LayoutRef, Tensor, TensorElement};
 
 #[derive(Clone, Debug)]
 pub struct BatchMixConfig {
@@ -103,12 +103,12 @@ impl BatchMixConfig {
         let images =
             batch
                 .images
-                .with_cpu_storage(|storage, layout| match (storage, rectangle) {
-                    (CpuStorageRef::F32(values), None) => mix_images(values, layout, lam),
-                    (CpuStorageRef::F32(values), Some(rect)) => {
+                .with_host_storage(|storage, layout| match (storage, rectangle) {
+                    (HostStorageRef::F32(values), None) => mix_images(values, layout, lam),
+                    (HostStorageRef::F32(values), Some(rect)) => {
                         cut_images(values, layout, batch.axis_order, rect, &batch.images)
                     }
-                    (CpuStorageRef::U8(values), Some(rect)) => {
+                    (HostStorageRef::U8(values), Some(rect)) => {
                         cut_images(values, layout, batch.axis_order, rect, &batch.images)
                     }
                     _ => Err(rivet_core::Error::UnsupportedDType {
@@ -254,8 +254,8 @@ fn mix_labels(
         [size] if *size == n && labels.dtype() == DType::I64 => {
             let classes = num_classes
                 .ok_or_else(|| invalid_argument("num_classes is required for index labels"))?;
-            labels.with_cpu_storage(|storage, layout| {
-                let CpuStorageRef::I64(values) = storage else {
+            labels.with_host_storage(|storage, layout| {
+                let HostStorageRef::I64(values) = storage else {
                     unreachable!("validated dtype")
                 };
                 let class = |i| values[layout.start_offset() + i * layout.stride()[0]];
@@ -284,8 +284,8 @@ fn mix_labels(
         }
         [size, classes] if *size == n && *classes > 0 && labels.dtype() == DType::F32 => {
             let classes = *classes;
-            labels.with_cpu_storage(|storage, layout| {
-                let CpuStorageRef::F32(values) = storage else {
+            labels.with_host_storage(|storage, layout| {
+                let HostStorageRef::F32(values) = storage else {
                     unreachable!("validated dtype")
                 };
                 if num_classes.is_some_and(|c| c != classes)

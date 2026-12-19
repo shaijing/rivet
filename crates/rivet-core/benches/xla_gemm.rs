@@ -1,5 +1,5 @@
 //! Compare CPU BLAS and native XLA Dot with the same PJRT launch and wait.
-//! cargo bench -p rivet-core -j 12 --features xla --bench xla_gemm
+//! cargo bench -p rivet-core -j 12 --bench xla_gemm
 use rivet_blas_sys::cblas::prelude::*;
 use rivet_pjrt::{PjrtClient, ffi::*};
 use std::time::Instant;

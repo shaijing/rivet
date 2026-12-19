@@ -131,3 +131,29 @@ fn empty_inputs_and_partial_errors_are_safe() -> Result<()> {
     ));
     Ok(())
 }
+
+#[test]
+fn host_buffer_shares_full_storage_and_packs_views() -> Result<()> {
+    use rivet_core::{HostBuffer, HostStorage, host::AlignedBuffer};
+    let data = AlignedBuffer::from_slice(&[1i64, 2, 3, i64::MAX])?;
+    let ptr = data.base_ptr();
+    let host = HostBuffer::from(HostStorage::from(data));
+    let tensor = host.to_tensor((2, 2))?;
+    assert_eq!(tensor.storage_base_ptr(), ptr);
+    assert!(host.to_tensor(3).is_err());
+    let retained = tensor.host_buffer()?;
+    drop(host);
+    assert!(retained.to_tensor(4)?.same_storage(&tensor));
+    for view in views()? {
+        let buffer = view.host_buffer()?;
+        let packed = buffer.to_tensor(view.shape())?;
+        assert_eq!(buffer.storage().len(), view.elem_count());
+        assert_eq!(packed.to_vec::<i32>()?, view.to_vec::<i32>()?);
+        assert!(packed.is_contiguous());
+    }
+    let tail = tensor.narrow(0, 1, 1)?.host_buffer()?;
+    assert_eq!(tail.storage().nbytes(), 16);
+    assert_eq!(tail.to_tensor(2)?.to_vec::<i64>()?, [3, i64::MAX]);
+    assert!(!tail.to_tensor(2)?.same_storage(&tensor));
+    Ok(())
+}

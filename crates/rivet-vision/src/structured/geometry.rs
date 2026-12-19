@@ -6,7 +6,7 @@ use crate::transforms::{
     AffineConfig, CropConfig, FlipConfig, InterpolationMode, LayoutConfig, PadConfig, PaddingMode,
     ResizeConfig,
 };
-use rivet_core::{CpuStorageRef, Device, Tensor};
+use rivet_core::{Device, HostStorageRef, Tensor};
 
 pub(super) type Matrix = [[f64; 3]; 3];
 pub(super) fn image(sample: &StructuredSample) -> ImageSample {
@@ -135,7 +135,7 @@ where
         }
     }
     input
-        .with_cpu_storage(|storage, layout| {
+        .with_host_storage(|storage, layout| {
             let st = layout.stride();
             let start = layout.start_offset();
             macro_rules! map {
@@ -159,8 +159,8 @@ where
                 }};
             }
             match storage {
-                CpuStorageRef::U8(values) => map!(values, u8),
-                CpuStorageRef::I64(values) => map!(values, i64),
+                HostStorageRef::U8(values) => map!(values, u8),
+                HostStorageRef::I64(values) => map!(values, i64),
                 _ => unreachable!("validated masks"),
             }
         })

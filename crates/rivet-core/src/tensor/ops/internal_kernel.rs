@@ -2,7 +2,7 @@
 //! callbacks generic so offsets and output buffers can be consumed directly.
 use super::{Order, Outputs, Tolerance, typed::KernelSpec};
 use crate::backend::dispatch::Dispatch;
-use crate::{ExactOutput, PadMode, Result, Shape, Storage, Tensor, TensorElement};
+use crate::{ExactOutput, PadMode, PjrtStorage, Result, Shape, Tensor, TensorElement};
 
 macro_rules! internal_kernel {
     ($op:ident, $device:expr, fn $name:ident <$lt:lifetime $(, $ty:ident : $bound:path)?> ($($arg:ident: $type:ty),+) -> $out:ty) => {
@@ -11,7 +11,6 @@ macro_rules! internal_kernel {
             type Args<$lt> = ($($type,)+);
             type Return = $out;
         }
-        crate::backend::dispatch::bind!(@internal_kernel $op [$($ty: $bound)?], $name);
         #[inline]
         pub(super) fn $name<$lt $(, $ty: $bound)?>($($arg:$type),+) -> $out {
             <$op $(<$ty>)? as Dispatch>::run($device, ($($arg,)+))
@@ -20,7 +19,7 @@ macro_rules! internal_kernel {
 }
 
 internal_kernel!(Coordinate, &data.device(),
-    fn coordinate<'a>(data: &'a Storage, offset: usize) -> Result<i64>
+    fn coordinate<'a>(data: &'a PjrtStorage, offset: usize) -> Result<i64>
 );
 internal_kernel!(Select, x.device(),
     fn select<'a, F: ExactSizeIterator<Item = Result<usize>>>(
@@ -109,5 +108,5 @@ impl KernelSpec for Givens {
     type Return = (f64, f64, f64);
 }
 pub(super) fn givens(a: f64, b: f64) -> (f64, f64, f64) {
-    <crate::CpuDevice as super::typed::Kernel<Givens>>::run((a, b))
+    <Givens as crate::cpu_kernels::HostCall>::host_call((a, b))
 }

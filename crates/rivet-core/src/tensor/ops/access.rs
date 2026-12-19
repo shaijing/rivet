@@ -1,8 +1,8 @@
-use crate::CpuStorageRef;
+use crate::HostStorageRef;
 use crate::tensor::ops::Eager;
 use crate::tensor::{ExclusiveTensor, Tensor, Tensor_, TensorId, TensorRepr};
 use crate::{DType, Error, LayoutRef, Result, TensorElement};
-use crate::{Storage, StorageLayout};
+use crate::{PjrtStorage, StorageLayout};
 use crate::{bind, primitives};
 use std::sync::Arc;
 
@@ -23,10 +23,58 @@ pub struct CpuTensorView<'a> {
     pub elements: usize,
 }
 
+/// Shared, dense host memory without a tensor shape or transform history.
+/// The private handle always points to a complete host allocation.
+#[derive(Clone, Debug)]
+pub struct HostBuffer(Arc<PjrtStorage>);
+
+impl From<crate::HostStorage> for HostBuffer {
+    fn from(storage: crate::HostStorage) -> Self {
+        Self(Arc::new(PjrtStorage::from_host(storage)))
+    }
+}
+
+impl HostBuffer {
+    pub fn storage(&self) -> &crate::HostStorage {
+        self.0.host().expect("initialized HostBuffer")
+    }
+
+    /// Create a host-accessible CPU tensor sharing this allocation.
+    pub fn to_tensor(&self, shape: impl Into<crate::Shape>) -> Result<Tensor> {
+        let shape = shape.into();
+        let expected = shape.checked_elem_count()?;
+        let actual = self.storage().len();
+        if expected != actual {
+            return Err(Error::ShapeMismatch { expected, actual });
+        }
+        Tensor::from_parts_checked(
+            Arc::clone(&self.0),
+            crate::Layout::contiguous(shape),
+            self.storage().dtype(),
+            crate::Device::Cpu,
+        )
+    }
+}
+
 impl Tensor {
+    /// Share a complete contiguous CPU allocation. Otherwise materialize
+    /// only this view's logical elements in row-major order on the host.
+    pub fn host_buffer(&self) -> Result<HostBuffer> {
+        let storage = self.storage_arc()?;
+        let layout = self.layout()?;
+        if self.device().is_host_accessible()
+            && layout.contiguous_offsets() == Some((0, storage.len()))
+        {
+            storage.host()?;
+            return Ok(HostBuffer(Arc::clone(storage)));
+        }
+        let packed = storage.to_device(layout, &crate::Device::Cpu)?;
+        Ok(HostBuffer(Arc::new(packed)))
+    }
+
     pub fn cpu_view(&self) -> Result<CpuTensorView<'_>> {
         self.require_concrete()?;
-        if !self.device().is_native_cpu() {
+        if !self.device().is_host_accessible() {
             return Err(Error::UnsupportedBackendOperation { op: "cpu_view" });
         }
         let layout = self.layout()?;
@@ -49,7 +97,7 @@ impl Tensor {
                 .ok_or(Error::StorageOutOfBounds)?
         };
         Ok(CpuTensorView {
-            base: self.storage_base_ptr(),
+            base: self.storage()?.host()?.base_ptr(),
             byte_offset,
             dims: layout.dims(),
             strides: layout.stride(),
@@ -72,10 +120,7 @@ impl Tensor {
         let TensorRepr::Concrete(v) = &self.0.repr else {
             return false;
         };
-        #[cfg(feature = "xla")]
-        if let Storage::Xla(x) = &*v.storage
-            && !x.buffer().is_unique()
-        {
+        if v.storage.resident().is_some_and(|b| !b.is_unique()) {
             return false;
         }
         Arc::strong_count(&v.storage) == 1
@@ -136,12 +181,10 @@ impl Tensor {
     /// The physical addressing contract. Abstract tensors have no storage.
     pub fn storage_layout(&self) -> Result<StorageLayout<'_>> {
         let value = self.backing()?;
-        match &*value.storage {
-            Storage::Cpu(_) => Ok(StorageLayout::Strided(value.layout(self.spec()))),
-            #[cfg(feature = "cuda")]
-            Storage::Cuda(_) => Ok(StorageLayout::Strided(value.layout(self.spec()))),
-            #[cfg(feature = "xla")]
-            Storage::Xla(_) => Ok(StorageLayout::Opaque),
+        if value.storage.device().is_cpu() {
+            Ok(StorageLayout::Strided(value.layout(self.spec())))
+        } else {
+            Ok(StorageLayout::Opaque)
         }
     }
 
@@ -200,7 +243,7 @@ impl Tensor {
 
     /// Observe backing identity and liveness without retaining the allocation.
     /// Views return a weak reference to the same storage. Tracers return an empty weak reference.
-    pub fn weak_storage(&self) -> std::sync::Weak<Storage> {
+    pub fn weak_storage(&self) -> std::sync::Weak<PjrtStorage> {
         match &self.0.repr {
             TensorRepr::Concrete(v) => Arc::downgrade(&v.storage),
             TensorRepr::Tracer(_) => std::sync::Weak::new(),
@@ -236,9 +279,8 @@ impl Tensor {
         let (Ok(a), Ok(b)) = (self.0.repr.backing(), other.0.repr.backing()) else {
             return false;
         };
-        #[cfg(feature = "xla")]
-        if let (Storage::Xla(x), Storage::Xla(y)) = (&*a.storage, &*b.storage) {
-            return x.buffer().same_allocation(y.buffer());
+        if let (Some(a), Some(b)) = (a.storage.resident(), b.storage.resident()) {
+            return a.same_allocation(b);
         }
         Arc::ptr_eq(&a.storage, &b.storage)
     }
@@ -283,23 +325,13 @@ impl Tensor {
     }
 
     /// Borrows CPU storage and the tensor layout for the duration of a callback.
-    pub fn with_cpu_storage<R>(
+    pub fn with_host_storage<R>(
         &self,
-        f: impl FnOnce(CpuStorageRef<'_>, LayoutRef<'_>) -> Result<R>,
+        f: impl FnOnce(HostStorageRef<'_>, LayoutRef<'_>) -> Result<R>,
     ) -> Result<R> {
         self.require_concrete()?;
         let storage = self.storage()?;
-        match storage {
-            Storage::Cpu(storage) => f(storage.as_ref(), self.layout()?),
-            #[cfg(feature = "xla")]
-            Storage::Xla(_) => Err(crate::Error::UnsupportedBackendOperation {
-                op: "with_cpu_storage",
-            }),
-            #[cfg(feature = "cuda")]
-            Storage::Cuda(_) => Err(Error::UnsupportedBackendOperation {
-                op: "with_cpu_storage",
-            }),
-        }
+        f(storage.host()?.as_ref(), self.layout()?)
     }
 
     /// Reads one element from a rank-1 tensor without constructing a scalar
@@ -413,7 +445,7 @@ impl Tensor {
 
     pub(in crate::tensor) fn with_storage<R>(
         &self,
-        f: impl FnOnce(&Storage, LayoutRef<'_>) -> Result<R>,
+        f: impl FnOnce(&PjrtStorage, LayoutRef<'_>) -> Result<R>,
     ) -> Result<R> {
         self.require_concrete()?;
         f(self.storage()?, self.layout()?)
@@ -429,12 +461,12 @@ impl Tensor {
         })
     }
 
-    pub(super) fn storage_arc(&self) -> Result<&Arc<Storage>> {
+    pub(super) fn storage_arc(&self) -> Result<&Arc<PjrtStorage>> {
         self.require_concrete()?;
         Ok(&self.backing()?.storage)
     }
 
-    pub(crate) fn storage(&self) -> Result<&Storage> {
+    pub(crate) fn storage(&self) -> Result<&PjrtStorage> {
         Ok(self.storage_arc()?.as_ref())
     }
 }

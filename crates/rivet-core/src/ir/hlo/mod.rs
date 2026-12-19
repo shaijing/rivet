@@ -80,11 +80,11 @@ pub struct LoweringContext {
     pub target: LoweringTarget,
 }
 impl LoweringContext {
-    pub fn for_location(location: crate::DeviceLocation) -> Self {
+    pub fn for_location(location: crate::Device) -> Self {
         Self {
             target: match location {
-                crate::DeviceLocation::Cpu => LoweringTarget::Cpu,
-                crate::DeviceLocation::Cuda(_) => LoweringTarget::Cuda,
+                crate::Device::Cpu => LoweringTarget::Cpu,
+                crate::Device::Cuda(_) => LoweringTarget::Cuda,
             },
         }
     }
@@ -105,6 +105,9 @@ impl FrozenProgram {
         self.stablehlo_ir_with(Default::default())
     }
     pub fn stablehlo_ir_with(&self, lowering: LoweringContext) -> Result<String> {
+        self.lower_module(lowering, false)
+    }
+    pub(crate) fn lower_module(&self, lowering: LoweringContext, precise: bool) -> Result<String> {
         let mut ctx = Context::new();
         let module = ModuleOp::new(&mut ctx);
         let shapes = self
@@ -195,7 +198,10 @@ impl FrozenProgram {
                 }
                 _ => {}
             }
-            if lowering.target == LoweringTarget::Cpu && super::cpu_kernel(step.op, spec.dtype) {
+            if lowering.target == LoweringTarget::Cpu
+                && (super::cpu_kernel(step.op, spec.dtype)
+                    || (precise && super::precise_kernel(step.op)))
+            {
                 let slots = step.results.clone();
                 let config = format!("{}:{}", step.op.name(), super::pack(&step.params)?);
                 let inputs = step
@@ -366,6 +372,33 @@ impl Lower<'_> {
             _ => n as i64 as u64,
         };
         self.splat(ty, bits)
+    }
+    // StableHLO truncates narrowing integers. Rivet saturates, so clamp in
+    // the source type before converting, including signed/unsigned changes.
+    fn cast(&mut self, mut x: Value, src: DType, dst: DType, output: TypeHandle) -> Value {
+        fn bounds(d: DType) -> Option<(i64, i64)> {
+            Some(match d {
+                DType::U8 => (0, u8::MAX as i64),
+                DType::U32 => (0, u32::MAX as i64),
+                DType::I16 => (i16::MIN as i64, i16::MAX as i64),
+                DType::I32 => (i32::MIN as i64, i32::MAX as i64),
+                DType::I64 => (i64::MIN, i64::MAX),
+                _ => return None,
+            })
+        }
+        if let (Some((lo, hi)), Some((min, max))) = (bounds(src), bounds(dst)) {
+            let ty = x.get_type(self.ctx);
+            if lo < min {
+                let mask = u64::MAX >> (64 - src.size_in_bytes() * 8);
+                let lower = self.splat(ty, min as u64 & mask);
+                x = emit!(self, MaximumOp, x, lower, ty);
+            }
+            if hi > max {
+                let upper = self.splat(ty, max as u64);
+                x = emit!(self, MinimumOp, x, upper, ty);
+            }
+        }
+        emit!(self, ConvertOp, x, output)
     }
     fn splat(&mut self, ty: TypeHandle, bits: u64) -> Value {
         // Empty dense tensors must have an empty payload, even for a scalar op.
@@ -659,7 +692,7 @@ impl Lower<'_> {
                     _ => return Err(unsupported()),
                 }
             }
-            Cast => emit!(self, ConvertOp, x, ty),
+            Cast => self.cast(x, d, specs[s.results.start].dtype, ty),
             Flatten | FlattenAll | FlattenFrom | FlattenTo | View | ViewInfer | Reshape
             | ReshapeInfer | Squeeze | Unsqueeze | SqueezeAll | SqueezeDims | UnsqueezeDims => {
                 emit!(self, ReshapeOp, x, ty)
@@ -743,6 +776,7 @@ impl Lower<'_> {
                 }
             }
             Neg => emit!(self, NegateOp, x, ty),
+            Abs if matches!(d, DType::U8 | DType::U32) => x,
             Abs => emit!(self, AbsOp, x, ty),
             Ceil => emit!(self, CeilOp, x, ty),
             Floor => emit!(self, FloorOp, x, ty),
@@ -1032,7 +1066,6 @@ impl Lower<'_> {
 }
 
 mod view;
-#[cfg(feature = "xla")]
 pub(crate) use view::view_module;
 
 mod linalg;

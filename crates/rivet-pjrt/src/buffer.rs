@@ -7,6 +7,17 @@ macro_rules! types {
         #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
         pub enum PjrtDType { $($variant,)+ }
 
+        impl From<rivet_host::DType> for PjrtDType {
+            fn from(dtype: rivet_host::DType) -> Self {
+                match dtype { $(rivet_host::DType::$variant => Self::$variant,)+ }
+            }
+        }
+        impl From<PjrtDType> for rivet_host::DType {
+            fn from(dtype: PjrtDType) -> Self {
+                match dtype { $(PjrtDType::$variant => Self::$variant,)+ }
+            }
+        }
+
         impl PjrtDType {
             pub fn size_in_bytes(self) -> usize {
                 match self { $(Self::$variant => $width,)+ }

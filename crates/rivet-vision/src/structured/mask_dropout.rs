@@ -1,6 +1,6 @@
 use super::StructuredSample;
 use crate::errors::{RivetResult, invalid_argument, invalid_shape};
-use rivet_core::{CpuStorageRef, Generator, Tensor};
+use rivet_core::{Generator, HostStorageRef, Tensor};
 use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -78,7 +78,7 @@ pub(super) fn object_pixels(
     w: usize,
 ) -> RivetResult<(Vec<i64>, Vec<i64>)> {
     let pixels = mask
-        .with_cpu_storage(|storage, layout| {
+        .with_host_storage(|storage, layout| {
             let mut pixels = Vec::with_capacity(layout.checked_elem_count()?);
             let start = layout.start_offset();
             let (n, sn, sy, sx) = match (mask.dims(), layout.stride()) {
@@ -99,10 +99,10 @@ pub(super) fn object_pixels(
                 };
             }
             match storage {
-                CpuStorageRef::U8(values) => {
+                HostStorageRef::U8(values) => {
                     read!(values);
                 }
-                CpuStorageRef::I64(values) => {
+                HostStorageRef::I64(values) => {
                     read!(values);
                 }
                 _ => return Err(rivet_core::Error::StorageOutOfBounds),

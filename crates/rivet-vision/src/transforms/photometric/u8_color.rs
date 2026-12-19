@@ -1,7 +1,7 @@
 use crate::errors::{RivetResult, invalid_argument, invalid_shape};
 use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageSample};
 use crate::transforms::{contiguous_values, logical_offset};
-use rivet_core::{CpuStorageRef, DType, Tensor};
+use rivet_core::{DType, HostStorageRef, Tensor};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct InvertConfig;
@@ -95,8 +95,8 @@ impl AutocontrastConfig {
         let input = &sample.image;
         let dims = input.dims().to_vec();
         let (height, width, channels) = image_dims(&dims, axis_order)?;
-        let values = input.with_cpu_storage(|storage, layout| {
-            let CpuStorageRef::U8(values) = storage else {
+        let values = input.with_host_storage(|storage, layout| {
+            let HostStorageRef::U8(values) = storage else {
                 return Err(rivet_core::Error::UnexpectedDType {
                     expected: DType::U8,
                     actual: input.dtype(),
@@ -184,8 +184,8 @@ impl EqualizeConfig {
         let input = &sample.image;
         let dims = input.dims().to_vec();
         let (height, width, channels) = image_dims(&dims, axis_order)?;
-        let values = input.with_cpu_storage(|storage, layout| {
-            let CpuStorageRef::U8(values) = storage else {
+        let values = input.with_host_storage(|storage, layout| {
+            let HostStorageRef::U8(values) = storage else {
                 return Err(rivet_core::Error::UnexpectedDType {
                     expected: DType::U8,
                     actual: input.dtype(),
@@ -271,8 +271,8 @@ impl SharpnessConfig {
         let input = &sample.image;
         let dims = input.dims().to_vec();
         let (height, width, channels) = image_dims(&dims, axis_order)?;
-        let values = input.with_cpu_storage(|storage, layout| {
-            let CpuStorageRef::U8(values) = storage else {
+        let values = input.with_host_storage(|storage, layout| {
+            let HostStorageRef::U8(values) = storage else {
                 return Err(rivet_core::Error::UnexpectedDType {
                     expected: DType::U8,
                     actual: input.dtype(),
@@ -296,7 +296,7 @@ impl SharpnessConfig {
                     .copied()
                     .ok_or(rivet_core::Error::StorageOutOfBounds)
             };
-            let sharpen = |channel: usize, y: usize, x: usize| {
+            let sharpen = |channel: usize, y: usize, x: usize| -> rivet_core::Result<u8> {
                 let center = read(channel, y, x)?;
                 if y == 0 || x == 0 || y + 1 == height || x + 1 == width {
                     return Ok(center); // Pillow SMOOTH leaves border pixels alone.
@@ -492,8 +492,8 @@ where
 {
     let sample = require_u8_image(sample, op_name)?;
     let dims = sample.image.dims().to_vec();
-    let image = sample.image.with_cpu_storage(|storage, layout| {
-        let CpuStorageRef::U8(values) = storage else {
+    let image = sample.image.with_host_storage(|storage, layout| {
+        let HostStorageRef::U8(values) = storage else {
             return Err(rivet_core::Error::UnexpectedDType {
                 expected: DType::U8,
                 actual: sample.image.dtype(),

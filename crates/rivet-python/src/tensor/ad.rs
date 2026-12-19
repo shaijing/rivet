@@ -90,7 +90,6 @@ impl<'a, 'py> Callback<'a, 'py> {
         self.output = kind;
         Ok(values)
     }
-    #[cfg(feature = "xla")]
     pub(super) fn take_error(&mut self) -> Option<PyErr> {
         self.error.take()
     }

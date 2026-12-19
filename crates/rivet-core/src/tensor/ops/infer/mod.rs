@@ -459,7 +459,9 @@ pub(crate) fn special(c: &Context) -> Result<Vec<InferredTensor>> {
         OneHot | OneHotFill | OneHotAs => {
             let mut out = d.to_vec();
             let n = c.n()?;
-            c.require(n > 0, "expected a positive class count")?;
+            if n == 0 {
+                return Err(Error::InvalidClassCount { num_classes: n });
+            }
             out.insert(
                 if c.id == OneHot {
                     d.len()

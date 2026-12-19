@@ -3,11 +3,12 @@ use crate::DType;
 /// Errors returned by the tensor foundation.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[cfg(feature = "xla")]
     #[error(transparent)]
     Pjrt(rivet_pjrt::Error),
     #[error("IR: {0}")]
     Ir(String),
+    #[error("{0}")]
+    KernelArgument(String),
     #[error("creating a tracer requires an active transform scope")]
     NoTransformScope,
     #[error("abstract tracer {0:?} has no primal or physical layout")]
@@ -17,9 +18,6 @@ pub enum Error {
     #[error("unresolved tracer {0:?} cannot enter eager execution or expose data")]
     UnresolvedTracer(crate::TraceId),
 
-    #[cfg(feature = "cuda")]
-    #[error("CUDA: {0}")]
-    Cuda(String),
     #[cfg(feature = "tensor-io")]
     #[error("invalid tensor file: {0}")]
     TensorFormat(String),
@@ -256,3 +254,19 @@ pub enum Error {
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
+
+impl From<rivet_host::Error> for Error {
+    fn from(error: rivet_host::Error) -> Self {
+        use rivet_host::Error as Host;
+        match error {
+            Host::AllocationFailed { bytes, alignment } => {
+                Self::AllocationFailed { bytes, alignment }
+            }
+            Host::UnsupportedZeroSizedType => Self::UnsupportedZeroSizedType,
+            Host::UninitializedStorage { initialized, len } => {
+                Self::UninitializedStorage { initialized, len }
+            }
+            Host::StorageOutOfBounds => Self::StorageOutOfBounds,
+        }
+    }
+}

@@ -3,7 +3,7 @@ use super::resize::InterpolationMode;
 use crate::errors::{RivetResult, invalid_argument, invalid_shape};
 use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageSample};
 use crate::transforms::logical_offset;
-use rivet_core::{CpuStorageRef, DType, Generator, Tensor};
+use rivet_core::{DType, Generator, HostStorageRef, Tensor};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Point2 {
@@ -926,8 +926,8 @@ where
             "{op_name} per-channel fill requires a 3-channel image, got {channels} channels"
         )));
     }
-    let values = input.with_cpu_storage(|storage, layout| {
-        let CpuStorageRef::U8(values) = storage else {
+    let values = input.with_host_storage(|storage, layout| {
+        let HostStorageRef::U8(values) = storage else {
             return Err(rivet_core::Error::UnexpectedDType {
                 expected: DType::U8,
                 actual: input.dtype(),

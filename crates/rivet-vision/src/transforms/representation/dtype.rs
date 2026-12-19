@@ -1,7 +1,7 @@
 use crate::errors::{RivetResult, invalid_argument, invalid_shape};
 use crate::sample::image::{ImageAxisOrder, ImageSample};
 use crate::transforms::contiguous_values;
-use rivet_core::{CpuStorageRef, DType, Tensor};
+use rivet_core::{DType, HostStorageRef, Tensor};
 
 /// Semantic image dtype conversion.
 ///
@@ -79,8 +79,8 @@ impl ConvertImageDtypeConfig {
         let dims = input.dims().to_vec();
         match (input.dtype(), self.dtype) {
             (DType::U8, DType::F32) => {
-                let output = input.with_cpu_storage(|storage, layout| {
-                    let CpuStorageRef::U8(values) = storage else {
+                let output = input.with_host_storage(|storage, layout| {
+                    let HostStorageRef::U8(values) = storage else {
                         return Err(rivet_core::Error::UnexpectedDType {
                             expected: DType::U8,
                             actual: input.dtype(),
@@ -107,8 +107,8 @@ impl ConvertImageDtypeConfig {
                 Ok(output)
             }
             (DType::F32, DType::U8) => {
-                let output = input.with_cpu_storage(|storage, layout| {
-                    let CpuStorageRef::F32(values) = storage else {
+                let output = input.with_host_storage(|storage, layout| {
+                    let HostStorageRef::F32(values) = storage else {
                         return Err(rivet_core::Error::UnexpectedDType {
                             expected: DType::F32,
                             actual: input.dtype(),

@@ -72,7 +72,7 @@ impl CompiledNormalize {
         sample: ImageSample,
         table: &[[f32; 256]; 3],
     ) -> RivetResult<ImageSample> {
-        use rivet_core::{CpuStorageRef, Error, Tensor};
+        use rivet_core::{Error, HostStorageRef, Tensor};
 
         let decoded = sample.into_decoded()?;
         let input = &decoded.image;
@@ -81,8 +81,8 @@ impl CompiledNormalize {
             && input.dtype() == DType::U8
         {
             let row_len = width.checked_mul(3).ok_or(Error::StorageOutOfBounds)?;
-            let image = input.with_cpu_storage(|storage, layout| {
-                let CpuStorageRef::U8(values) = storage else {
+            let image = input.with_host_storage(|storage, layout| {
+                let HostStorageRef::U8(values) = storage else {
                     return Err(Error::UnexpectedDType {
                         expected: DType::U8,
                         actual: input.dtype(),
@@ -157,8 +157,8 @@ impl CompiledNormalize {
         let [_, _, 3] = input.dims() else {
             return self.config.apply_trusted(sample, self.input_layout);
         };
-        let image = input.with_cpu_storage(|storage, layout| {
-            let (rivet_core::CpuStorageRef::U8(values), Some((start, end))) =
+        let image = input.with_host_storage(|storage, layout| {
+            let (rivet_core::HostStorageRef::U8(values), Some((start, end))) =
                 (storage, layout.contiguous_offsets())
             else {
                 return Ok(None);

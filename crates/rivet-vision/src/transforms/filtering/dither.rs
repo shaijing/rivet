@@ -1,6 +1,6 @@
 use crate::errors::{RivetResult, invalid_argument};
 use crate::transforms::contiguous_values;
-use rivet_core::{CpuStorageRef, DType, Generator, Tensor, TensorElement};
+use rivet_core::{DType, Generator, HostStorageRef, Tensor, TensorElement};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DiffusionAlgorithm {
@@ -153,15 +153,15 @@ impl DitheringConfig {
             ));
         }
         let input = input.contiguous()?;
-        Ok(input.with_cpu_storage(|storage, layout| match storage {
-            CpuStorageRef::U8(values) => self.write(
+        Ok(input.with_host_storage(|storage, layout| match storage {
+            HostStorageRef::U8(values) => self.write(
                 &input,
                 contiguous_values(values, layout)?,
                 1.0 / 255.0,
                 rng,
                 |v| (v * 255.0).round() as u8,
             ),
-            CpuStorageRef::F32(values) => {
+            HostStorageRef::F32(values) => {
                 self.write(&input, contiguous_values(values, layout)?, 1.0, rng, |v| {
                     v as f32
                 })
@@ -309,8 +309,8 @@ pub(in crate::transforms) fn halftone(
         return Ok(input.clone());
     }
     let input = input.contiguous()?;
-    Ok(input.with_cpu_storage(|storage, layout| match storage {
-        CpuStorageRef::U8(values) => write_halftone(
+    Ok(input.with_host_storage(|storage, layout| match storage {
+        HostStorageRef::U8(values) => write_halftone(
             &input,
             contiguous_values(values, layout)?,
             size,
@@ -318,7 +318,7 @@ pub(in crate::transforms) fn halftone(
             255.0,
             |v| v.round() as u8,
         ),
-        CpuStorageRef::F32(values) => write_halftone(
+        HostStorageRef::F32(values) => write_halftone(
             &input,
             contiguous_values(values, layout)?,
             size,

@@ -1,3 +1,4 @@
+use crate::cpu_kernels::AppendLayout;
 use crate::tensor::Tensor;
 use crate::tensor::ops::Eager;
 use crate::{Error, ExactOutput, Result, Shape, TensorElement};
@@ -39,7 +40,7 @@ impl Tensor {
         bind(primitives::PadConstant, [self], (padding, value))
     }
 
-    fn pad_impl(
+    pub(crate) fn pad_impl(
         &self,
         padding: &[(usize, usize)],
         mode: PadMode,
