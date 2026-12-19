@@ -187,11 +187,10 @@ impl<M: Clone> JitCache<M> {
                 output = Some(meta);
                 Ok(ys)
             };
-            let cpu = !nested
-                && inputs.iter().all(|x| spec(x).device == Device::Cpu)
-                && !matches!(&self.clients, Clients::Fixed(c) if c.device().to_owned() != Device::Cpu);
-            let (plan, dynamic) = if cpu {
-                rivet_core::ir::trace_cpu_call(callback, &runtime()?)?
+            // Concrete PJRT buffers on either platform can specialize
+            // data-dependent extents. Nested traces only have abstract values.
+            let (plan, dynamic) = if !nested {
+                rivet_core::ir::trace_concrete_call(callback, &runtime()?)?
             } else {
                 let specs = inputs.iter().map(spec).cloned().collect::<Vec<_>>();
                 (trace_jit(callback, &specs)?, false)

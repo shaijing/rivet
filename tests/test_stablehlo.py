@@ -141,18 +141,14 @@ def test_lowering_strategy_matches_export(target):
 
     topk = rv.Primitive("topk")
     plan = rv.make_ir(lambda a: a.topk(1), x)
-    if target == "cpu":
-        assert topk.lowering_strategy(target=target) == "host_ffi"
-        assert "rivet_host_topk_v1" in plan.stablehlo_ir(target=target)
-    else:
-        assert topk.lowering_strategy(target=target) is None
-        with pytest.raises(RuntimeError, match="rivet.topk"):
-            plan.stablehlo_ir(target=target)
+    assert topk.lowering_strategy(target=target) == "decomposition"
+    text = plan.stablehlo_ir(target=target)
+    assert "stablehlo.sort" in text and "custom_call" not in text
 
 
 def test_host_ffi_registry_and_dispatch_plan():
     handlers = rv.Tensor.host_ffi_registry()
-    assert len(handlers) == len(set(handlers.values()))
+    assert handlers == {}
     rows = rv.Tensor.op_registry()
     assert handlers == {
         row["name"]: row["host_ffi_target"]

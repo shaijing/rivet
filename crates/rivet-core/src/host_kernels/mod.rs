@@ -3,6 +3,7 @@
 #[macro_use]
 mod bindings;
 mod adapter;
+pub(crate) mod dense;
 pub use rivet_host::allocator;
 pub(crate) use storage::copy::{AppendLayout, CopyLogical};
 mod allocation;

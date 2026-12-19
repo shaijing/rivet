@@ -116,12 +116,11 @@ them.
 Lowering covers common arithmetic and transcendental functions, views,
 casts, broadcasts, matrix products, tanh GELU, softmax, log-softmax and
 floating-point sum, product, mean, minimum and maximum reductions.
-Portable export also handles splits, concatenation, indexing by basic
-slices, repeats and mask logic. For CPU-specific operations such as
-`topk`, use `stablehlo_ir(target="cpu")` in Python or
-`stablehlo_ir_with(LoweringContext { target: LoweringTarget::Cpu })` in Rust.
-The exported module requires Rivet's registered CPU handlers. A missing
-portable rule reports the operation name.
+Portable export also handles indexed updates, stable sorting, top-k,
+sequence padding, spatial sampling, quantization, linear solves and
+explicit random state. LU, QR, SVD and Eigh require a CPU or CUDA
+target with registered vendor handlers. A checked module adds one
+physical status output. See the [status ABI](../crates/rivet-xla/README.md#runtime-checks-in-exported-graphs).
 The same program remains available for interpreter replay. Floating-point
 reduction order and intermediate precision can vary across backends.
 
@@ -163,7 +162,7 @@ for this purpose. If inference still depends on runtime values, tracing reports
 `data-dependent shape`. StableHLO export separately requires a lowering
 for every operation and dtype in the program.
 
-A concrete XLA CPU JIT call can specialize on data-dependent extents.
+A concrete CPU or CUDA JIT call can specialize on data-dependent extents.
 It evaluates the subgraph producing the size-determining operand, measures
 the extent on the host and traces again on each invocation. The executable
 still uses static shapes and can be reused for matching extents.

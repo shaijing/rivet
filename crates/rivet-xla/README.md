@@ -10,7 +10,7 @@ Rust crate nor the Python extension needs JAX. See the
 
 CPU FFI handlers check dtype, extents and alignment before borrowing
 `BufferRef` inputs. They initialize outputs before exposing `BufferMut`.
-LAPACK and generic Host FFI handlers write directly into PJRT
+LAPACK handlers write directly into PJRT
 output buffers. Individual kernels may allocate numerical workspace.
 
 The first build downloads the native Ryft archive. For an offline build set
@@ -259,7 +259,8 @@ queries read the same static registrations. For example,
 `lowering(StableHlo shared(all))` on `div` makes both integer and
 floating-point inputs available on CPU and CUDA.
 `cpu` adds the host dtype contract to eager CPU compilation. `host` keeps
-specialized host execution for eager joins, slicing and einsum.
+specialized host execution for eager joins and slicing. CPU eager einsum
+can return a view for a single input that only needs new strides.
 The arrow in `lowering(VendorFfi shared(linalg) => factor(getrf))`
 binds the factorization emitter and the CPU and CUDA GETRF targets.
 
@@ -279,23 +280,24 @@ transposed convolutions, STFT, scaled matrix updates, layer and RMS
 normalization, masked reductions and NaN-aware reductions. These graphs
 can be compiled without calling back into Rivet for each operation.
 
-## Host FFI registration
+## Built-in operations and host FFI
 
-Each direct primitive whose policy can select Host FFI automatically
-registers a typed handler at CPU client initialization. No separate list
-of callbacks is required. Use `rivet_core::HostFfiRegistration::all()`
-or Python `Tensor.host_ffi_registry()` to enumerate the symbols. The
-registry contains only operations that use a host callback. Inspect
-the resolved plan for a particular target and dtype.
+The built-in Host FFI registry is empty. Inspect it using
+`rivet_core::HostFfiRegistration::all()` or `Tensor.host_ffi_registry()`.
+Re-export old modules that call `rivet_host_*` symbols. Registration of
+user-supplied handlers on an XLA client remains independent of this registry.
 
-For example, CPU export of `topk` emits `rivet_host_topk_v1`. The target
-identifies the operation and the `params` attribute carries its typed
-options. Re-export modules that used the previous generic callback.
-The handler checks input arity, dispatch policy and inferred output
-metadata. It rejects overlapping writable buffers before passing borrowed
-slices to the registered adapter. Dynamic kernels check their result
-lengths against the supplied output extents. See the
-[kernel audit](../rivet-kernels/README.md) for registration and ownership.
+Indexing uses gathers and scatters. Ordered selection uses a stable sort
+and slices, including for top-k. Equal keys keep input order and NaNs
+sort last. Mask compaction uses prefix sums and gathers. Counts and
+histograms accumulate with scatter. Floating-point sums can vary in
+the last bits with accumulation order. Resize and adaptive pooling
+derive sampling positions from static geometry during compilation.
+
+Solve, inverse and determinant use a partial-pivoting loop. Solve and
+inverse finish with a triangular solve. On an eager failure, Rivet may
+read the input to recover the failing pivot. LU, QR, SVD and Eigh
+retain platform-specific vendor calls.
 
 ## Standard linear algebra operations
 
@@ -516,6 +518,19 @@ physical result is one scalar `tensor<i32>`.
 | 4 | Exponent outside signed 32-bit range with a floating base |
 | 5 | Zero diagonal in a non-unit triangular solve |
 | 6 | Matrix is not positive definite |
+| 7 | Index out of bounds or invalid repeat count |
+| 8 | Zero pivot during solve or inverse |
+| 9 | Invalid quantization scale |
+| 10 | Invalid zero point |
+| 11 | Nonfinite quantization input |
+| 12 | Invalid sampling weight |
+| 13 | Insufficient positive sampling weights |
+| 14 | Invalid class label |
+| 15 | Negative sequence length |
+| 16 | Sequence exceeds mask width |
+| 17 | Label outside the dense bin range |
+| 18 | Histogram edges coincide |
+| 19 | Data-dependent extent differs from the specialization |
 
 The graph retains the first failing check in program order. It substitutes a safe
 divisor before dividing. No callback is required. A known nonzero scalar
@@ -609,7 +624,7 @@ Aliases of the original tensor remain unchanged.
 Host scalar queries such as `all_close` synchronize their operands. Keep
 these queries, exclusive updates and mutable generators outside traces.
 
-## Data-dependent outputs on CPU
+## Data-dependent outputs on CPU and CUDA
 
 For `argwhere`, `nonzero`, `mask_select`, boolean indexing,
 `unique_with_counts`, tensor repeat counts, `bincount` and
@@ -618,14 +633,14 @@ synchronizes the operand that determines the size. Eager dispatch includes
 the resolved output specs in its primitive cache key. Different values
 with the same extents can reuse the executable.
 
-A concrete CPU JIT call traces again when a size depends on input values.
+A concrete CPU or CUDA JIT call traces again when a size depends on input values.
 It evaluates the subgraph producing the shape operand, then compiles a
 static PJRT program or reuses the cached module. Subgraphs may execute
 again in the compiled program. Use explicit bounds where possible to
 avoid synchronization and recompilation. Standalone IR and nested traces
 still require resolvable shapes.
 
-## Explicit random state on CPU
+## Explicit random state on CPU and CUDA
 
 `Tensor.rng_state(seed)` stores all 64 bits of a SplitMix64 stream in a
 scalar int64 tensor. Each draw returns samples and the next state. Pass
@@ -662,8 +677,10 @@ fn main() -> rivet_core::Result<()> {
 Both APIs also expose `rng_randn`, `rng_randperm`, `rng_multinomial` and
 `rng_categorical`. For a draw matching another tensor, pass its shape and
 dtype to `rng_rand` or `rng_randn`. The state and weights must share a
-device. XLA CPU uses registered custom calls with the same draw order as
-the native generator. The existing eager generator API synchronizes the
+device. The StableHLO graph implements SplitMix64, bounded rejection
+sampling and Fisher-Yates shuffling. The state records the consumed
+draws. Transcendental functions and floating-point reductions can
+produce small numerical differences across targets. The existing eager generator API synchronizes the
 next state before advancing the caller's stream.
 
 ## Device-resident PJRT buffers

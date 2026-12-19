@@ -8,10 +8,10 @@ use crate::{DType, Error, Result, Shape};
 use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Quantization;
-    183: ToMask => Tensor::to_mask, Kernel, Fixed(1) -> Tensor [] => predicate, Structured jvp(Zero) ir(Plain "rivet.to_mask") lowering(Decomposition, cpu);
-    201: Quantize => Tensor::quantize, Kernel, Fixed(3) -> Tensor [axis] => special, Structured jvp(Zero) ir(Quantize "rivet.quantize") lowering(HostFfi kernel(Quantize));
-    202: QuantizeDynamic => Tensor::quantize_dynamic, Kernel, Fixed(1) -> Triple [axis] => special, Output jvp(Custom) jet(Recurrence) ir(Quantize "rivet.quantize_dynamic") lowering(HostFfi kernel(Quantize));
-    209: Dequantize => Tensor::dequantize, Kernel, Fixed(3) -> Tensor [axis, dtype] => special, Structured jvp(Custom) jet(Linear) ir(Dequantize "rivet.dequantize") lowering(HostFfi kernel(Dequantize));
+    183: ToMask => Tensor::to_mask, Kernel, Fixed(1) -> Tensor [] => predicate, Structured jvp(Zero) ir(Plain "rivet.to_mask") lowering(Decomposition shared(all));
+    201: Quantize => Tensor::quantize, Kernel, Fixed(3) -> Tensor [axis] => special, Structured jvp(Zero) ir(Quantize "rivet.quantize") lowering(Decomposition shared(float) => quantization);
+    202: QuantizeDynamic => Tensor::quantize_dynamic, Kernel, Fixed(1) -> Triple [axis] => special, Output jvp(Custom) jet(Recurrence) ir(Quantize "rivet.quantize_dynamic") lowering(Decomposition shared(float) => quantization);
+    209: Dequantize => Tensor::dequantize, Kernel, Fixed(3) -> Tensor [axis, dtype] => special, Structured jvp(Custom) jet(Linear) ir(Dequantize "rivet.dequantize") lowering(Decomposition shared(mask) => quantization);
 }
 
 fn invalid(reason: &'static str) -> Error {

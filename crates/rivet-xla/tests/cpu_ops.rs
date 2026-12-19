@@ -49,7 +49,7 @@ fn cpu_registry_and_typed_calls() -> Result<()> {
 }
 
 #[test]
-fn custom_call_round_trip() -> Result<()> {
+fn stable_sort_round_trip() -> Result<()> {
     let client = XlaClient::cpu()?;
     let x = Tensor::from_vec(vec![2f32, 3., 1.], 3, &Device::Cpu)?;
     let p = make_ir(
@@ -59,7 +59,7 @@ fn custom_call_round_trip() -> Result<()> {
     let module = p.stablehlo_ir_with(rivet_core::LoweringContext::for_location(
         client.device().to_owned(),
     ))?;
-    assert!(module.contains("rivet_host_topk_with_indices_v1"));
+    assert!(module.contains("stablehlo.sort") && !module.contains("custom_call"));
     let ys = client.compile_stablehlo(&module)?.run(&[x])?;
     assert_eq!(ys[0].to_vec::<f32>()?, [3., 2.]);
     assert_eq!(ys[1].to_vec::<i64>()?, [1, 0]);

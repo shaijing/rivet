@@ -9,9 +9,9 @@ use crate::{bind, primitives};
 use std::collections::BTreeMap;
 
 crate::tensor::ops::define_ops! { Counts;
-    118: Histogram => Tensor::histogram, Kernel, Range(1, 2) -> Pair [bins, range] => special, Output jvp(Custom) jet(Recurrence) ir(Histogram "rivet.histogram") lowering(HostFfi kernel(Counts));
-    119: UniqueWithCounts => Tensor::unique_with_counts, Kernel, Fixed(1) -> Pair [] => special, Output jvp(Zero) ir(Plain "rivet.unique_with_counts") lowering(HostFfi kernel(Unique));
-    129: BinCount => Tensor::bincount, Kernel, Range(1, 2) -> Tensor [minlength, max_bins] => special, Structured jvp(Custom) jet(Recurrence) ir(BinCount "rivet.bincount") lowering(HostFfi kernel(Counts));
+    118: Histogram => Tensor::histogram, Kernel, Range(1, 2) -> Pair [bins, range] => special, Output jvp(Custom) jet(Recurrence) ir(Histogram "rivet.histogram") lowering(Decomposition shared(all) => mask_counts);
+    119: UniqueWithCounts => Tensor::unique_with_counts, Kernel, Fixed(1) -> Pair [] => special, Output jvp(Zero) ir(Plain "rivet.unique_with_counts") lowering(Decomposition shared(all) => mask_counts);
+    129: BinCount => Tensor::bincount, Kernel, Range(1, 2) -> Tensor [minlength, max_bins] => special, Structured jvp(Custom) jet(Recurrence) ir(BinCount "rivet.bincount") lowering(Decomposition shared(integer) => mask_counts);
 }
 
 use rivet_kernels::counts::Key;

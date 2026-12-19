@@ -1,6 +1,7 @@
 //! Stateless, row-major CPU custom calls for Rivet primitives. The call
 //! carries the operation and typed parameters, never a pointer into the JIT.
 use super::buffer::{Slot, dtype};
+use crate::host_kernels::dense::{Input, Output};
 use crate::{Device, LoweringContext, LoweringPlan, OpId, ir};
 
 use rivet_pjrt::PjrtClient;
@@ -8,9 +9,11 @@ use rivet_pjrt::ffi::*;
 
 /// One static PJRT trampoline per registered operation. The symbol binds
 /// the operation identity, so attributes cannot redirect a callback.
+pub(crate) type Adapter =
+    fn(OpId, &crate::OpParams, &[Input<'_>], &mut [Output<'_>]) -> crate::Result<()>;
 pub(crate) trait HostOp {
     const OP: OpId;
-    const ADAPTER: Option<super::dense::Adapter> = None;
+    const ADAPTER: Option<(&'static str, Adapter)> = None;
     const HOST_TARGET: &'static str;
 }
 
@@ -19,18 +22,18 @@ pub struct HostFfiRegistration {
     pub id: OpId,
     pub target: &'static str,
     /// Slice adapter selected when the primitive is registered.
-    pub(crate) adapter: super::dense::Adapter,
+    adapter: Adapter,
     pub kernel: &'static str,
     register: fn(&PjrtClient) -> rivet_pjrt::Result<()>,
 }
 impl HostFfiRegistration {
     pub(crate) const fn of<Op: HostOp>() -> Self {
-        let adapter = Op::ADAPTER.expect("Host FFI requires a kernel adapter");
+        let (kernel, adapter) = Op::ADAPTER.expect("Host FFI requires a kernel adapter");
         Self {
             adapter,
             id: Op::OP,
             target: Op::HOST_TARGET,
-            kernel: adapter.name(),
+            kernel,
             register: PjrtClient::register_cpu_handler::<HostKernel<Op>>,
         }
     }
@@ -165,7 +168,7 @@ fn execute(id: OpId, target: &str, frame: &FfiCallFrame<'_>) -> Result<(), FfiEr
         .iter()
         .zip(&specs)
         .map(|(b, spec)| {
-            Ok(super::dense::Input {
+            Ok(Input {
                 spec,
                 data: unsafe { b.read()? },
             })
@@ -176,8 +179,13 @@ fn execute(id: OpId, target: &str, frame: &FfiCallFrame<'_>) -> Result<(), FfiEr
         .map(|b| {
             // SAFETY: the range validation above includes earlier result slots.
             let (dims, data) = unsafe { b.write()? };
-            Ok(super::dense::Output { dims, data })
+            Ok(Output { dims, data })
         })
         .collect::<Result<Vec<_>, FfiError>>()?;
-    super::dense::run(id, &params, &x, &mut y).map_err(super::diagnostic::report)
+    let registration = id
+        .primitive()
+        .lowering
+        .and_then(|reg| reg.host_ffi)
+        .ok_or_else(|| invalid("missing host adapter"))?;
+    (registration.adapter)(id, &params, &x, &mut y).map_err(super::diagnostic::report)
 }

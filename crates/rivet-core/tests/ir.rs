@@ -203,17 +203,13 @@ fn structured_parameters_keep_integer_precision() -> Result<()> {
     let out = plan.eval(&[x])?;
     assert_eq!(out[0].to_vec::<i64>()?, [lo + 7, lo + 5]);
     assert_eq!(out[1].to_vec::<i64>()?, [2, 1]);
-    assert!(
-        plan.stablehlo_ir()
-            .unwrap_err()
-            .to_string()
-            .contains("rivet.topk_with_indices")
-    );
+    let portable = plan.stablehlo_ir()?;
+    assert!(portable.contains("stablehlo.sort") && !portable.contains("custom_call"));
     let hlo = plan.stablehlo_ir_with(rivet_core::LoweringContext {
         target: rivet_core::LoweringTarget::Cpu,
     })?;
     assert!(hlo.contains("stablehlo.maximum") && hlo.contains("stablehlo.minimum"));
-    assert!(hlo.contains("rivet_host_topk_with_indices_v1"));
+    assert!(hlo.contains("stablehlo.sort") && !hlo.contains("custom_call"));
     Ok(())
 }
 
@@ -270,7 +266,7 @@ fn static_lowering_rules_match_the_registry() {
     for target in [Portable, Cpu, Cuda] {
         assert_eq!(
             strategy(OpId::TopK, target, DType::F32, false),
-            (target == Cpu).then_some(HostFfi)
+            Some(Decomposition)
         );
         for op in [OpId::TriangularSolve, OpId::Cholesky] {
             assert_eq!(strategy(op, target, DType::F32, false), Some(StableHlo));
@@ -307,7 +303,7 @@ fn host_registry_and_dispatch_agree_for_every_direct_op() {
         assert!(symbols.insert(entry.target));
         assert_eq!(entry.target, format!("rivet_host_{}_v1", entry.id.name()));
     }
-    assert!(!entries.is_empty());
+    assert!(entries.is_empty());
     for def in &PRIMITIVES {
         let mut host = false;
         for target in [

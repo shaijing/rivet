@@ -7,11 +7,11 @@ use crate::{DType, Device, Error, Generator, Result, Shape};
 use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Sampling;
-    382: RngRand => Tensor::rng_rand, Composite, Fixed(1) -> Pair [shape, dtype] => special, NoKernel jvp(Zero) ir(RngFloat "rivet.rng_rand") lowering(HostFfi kernel(Random));
-    383: RngRandn => Tensor::rng_randn, Composite, Fixed(1) -> Pair [shape, dtype] => special, NoKernel jvp(Zero) ir(RngFloat "rivet.rng_randn") lowering(HostFfi kernel(Random));
-    384: RngRandint => Tensor::rng_randint, Composite, Fixed(1) -> Pair [low, high, shape, dtype] => special, NoKernel jvp(Zero) ir(RngInteger "rivet.rng_randint") lowering(HostFfi kernel(Random));
-    385: RngRandperm => Tensor::rng_randperm, Composite, Fixed(1) -> Pair [n] => special, NoKernel jvp(Zero) ir(Count "rivet.rng_randperm") lowering(HostFfi kernel(Random));
-    386: RngMultinomial => Tensor::rng_multinomial, Composite, Fixed(2) -> Pair [samples, replacement] => special, NoKernel jvp(Zero) ir(Multinomial "rivet.rng_multinomial") lowering(HostFfi kernel(Random));
+    382: RngRand => Tensor::rng_rand, Composite, Fixed(1) -> Pair [shape, dtype] => special, NoKernel jvp(Zero) ir(RngFloat "rivet.rng_rand") lowering(Decomposition shared(rng_state) => sample);
+    383: RngRandn => Tensor::rng_randn, Composite, Fixed(1) -> Pair [shape, dtype] => special, NoKernel jvp(Zero) ir(RngFloat "rivet.rng_randn") lowering(Decomposition shared(rng_state) => sample);
+    384: RngRandint => Tensor::rng_randint, Composite, Fixed(1) -> Pair [low, high, shape, dtype] => special, NoKernel jvp(Zero) ir(RngInteger "rivet.rng_randint") lowering(Decomposition shared(rng_state) => sample);
+    385: RngRandperm => Tensor::rng_randperm, Composite, Fixed(1) -> Pair [n] => special, NoKernel jvp(Zero) ir(Count "rivet.rng_randperm") lowering(Decomposition shared(rng_state) => sample);
+    386: RngMultinomial => Tensor::rng_multinomial, Composite, Fixed(2) -> Pair [samples, replacement] => special, NoKernel jvp(Zero) ir(Multinomial "rivet.rng_multinomial") lowering(Decomposition shared(rng_state) => sample);
     114: RandPerm => Tensor::randperm, Factory, Fixed(0) -> Tensor [n, device, rng] => factory, random jvp(Independent);
     120: Categorical => Tensor::categorical, Composite, Fixed(1) -> Tensor [rng] => special, NoKernel jvp(Zero);
     121: Multinomial => Tensor::multinomial, Kernel, Fixed(1) -> Tensor [samples, replacement, rng] => special, random jvp(Zero);

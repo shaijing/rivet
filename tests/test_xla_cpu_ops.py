@@ -494,16 +494,13 @@ def test_cpu_kernel_parameter_identity():
     compare(lambda x: (x.rdiv_scalar(6),), T([2, 3], dtype="int32"))
 
 
-def test_cpu_invalid_kernel_attributes():
-    client = rv.XlaClient.cpu()
+def test_topk_has_no_opaque_attributes():
     x = T([1.0, 3.0, 2.0])
-    text = rv.make_ir(lambda x: x.topk(2), x).stablehlo_ir(target="cpu")
-    bad = text.replace("TopK_", "Unknown_")
-    assert bad != text
-    with pytest.raises(
-        (ValueError, RuntimeError), match="unknown host kernel parameters"
-    ):
-        client.compile_stablehlo(bad)(x).numpy()
+    plan = rv.make_ir(lambda x: x.topk(2), x)
+    for target in ("cpu", "portable", "cuda"):
+        text = plan.stablehlo_ir(target=target)
+        assert "custom_call" not in text
+        assert "stablehlo.sort" in text
 
 
 def test_explicit_rng_matches_generator_and_reuses_compilation():
@@ -590,15 +587,9 @@ def test_host_buffer_downloads_only_logical_values():
     np.testing.assert_array_equal(host.to_device(CPU).cpu().numpy(), host.numpy())
 
 
-def test_host_ffi_symbols_bind_the_operation_and_validate_results():
+def test_topk_portable_round_trip():
     x = T([1.0, 3.0, 2.0])
-    handlers = T.host_ffi_registry()
-    module = rv.make_ir(lambda t: t.topk(2), x).stablehlo_ir(target="cpu")
-    assert handlers["topk"] in module
-    assert "topk:" not in module
+    module = rv.make_ir(lambda t: t.topk(2), x).stablehlo_ir()
+    assert "custom_call" not in module
     client = rv.XlaClient.cpu()
-    # ArgTopK takes identical options but returns an integer index tensor.
-    bad = module.replace(handlers["topk"], handlers["argtopk"])
-    with pytest.raises((ValueError, RuntimeError), match="host result dtype mismatch"):
-        client.compile_stablehlo(bad)(x).numpy()
     np.testing.assert_array_equal(client.compile_stablehlo(module)(x).numpy(), [3, 2])

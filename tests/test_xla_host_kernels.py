@@ -8,13 +8,14 @@ def test_static_host_kernel_bindings():
     rows = rv.Tensor.op_registry()
     registry = rv.Tensor.host_ffi_registry()
     assert {r["name"] for r in rows if r["host_kernel"]} == set(registry)
-    assert rv.Tensor.op_info("topk")["host_kernel"] == "ordering"
+    assert not registry
+    assert rv.Tensor.op_info("topk")["host_kernel"] is None
     assert rv.Tensor.op_info("add")["host_kernel"] is None
     assert rv.Tensor.op_info("powi")["host_kernel"] is None
 
 
 @pytest.mark.parametrize("compiled", [False, True])
-def test_host_topk_transforms(compiled):
+def test_topk_transforms(compiled):
     x = rv.Tensor([1.0, 3.0, 2.0])
     u = rv.Tensor([2.0, 4.0, 5.0])
     v = rv.Tensor([7.0, -1.0, 0.5])

@@ -59,6 +59,16 @@ pub(super) fn matrix_error(id: OpId, xs: &[&crate::Tensor]) -> Option<Error> {
     use rivet_kernels::lapack::Factor;
     let a = xs[0];
     let n = *a.dims().last()?;
+    if matches!(id, OpId::Solve | OpId::Inv) {
+        let a = a.cpu().ok()?;
+        let err = match a.dtype() {
+            DType::F32 => f32::inverse(n, &mut a.to_vec::<f32>().ok()?),
+            DType::F64 => f64::inverse(n, &mut a.to_vec::<f64>().ok()?),
+            _ => return None,
+        }
+        .err()?;
+        return Some(err.into());
+    }
     if id == OpId::Cholesky {
         let a = a.cpu().ok()?;
         let err = match a.dtype() {
@@ -103,4 +113,32 @@ pub(super) fn matrix_error(id: OpId, xs: &[&crate::Tensor]) -> Option<Error> {
     } else {
         Error::SingularMatrix { index: pos }
     })
+}
+
+pub(super) fn class_error(x: &crate::Tensor, p: &crate::OpParams) -> Option<Error> {
+    use crate::OpParams::{Count, OneHotAs, OneHotFill};
+    let (num_classes, ignore) = match *p {
+        Count(n) => (n, None),
+        OneHotAs {
+            num_classes,
+            ignore_index,
+            ..
+        }
+        | OneHotFill {
+            num_classes,
+            ignore_index,
+            ..
+        } => (num_classes, ignore_index),
+        _ => return None,
+    };
+    let label = x
+        .cpu()
+        .ok()?
+        .to_dtype(DType::I64)
+        .ok()?
+        .to_vec::<i64>()
+        .ok()?
+        .into_iter()
+        .find(|&v| Some(v) != ignore && (v < 0 || v as usize >= num_classes))?;
+    Some(Error::InvalidClassIndex { label, num_classes })
 }

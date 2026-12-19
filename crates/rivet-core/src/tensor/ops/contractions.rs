@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 crate::tensor::ops::define_ops! { Contractions;
     189: Tensordot => Tensor::tensordot, Kernel, Fixed(2) -> Tensor [left, right] => contraction, Structured jvp(Bilinear) ir(Tensordot "rivet.tensordot") lowering(StableHlo, cpu);
-    190: Einsum => Tensor::einsum, Composite, Variadic(1) -> Tensor [equation] => contraction, NoKernel jvp(Custom) jet(Composite) ir(Equation "rivet.einsum") lowering(HostFfi kernel(Einsum), host);
+    190: Einsum => Tensor::einsum, Composite, Variadic(1) -> Tensor [equation] => contraction, NoKernel jvp(Custom) jet(Composite) ir(Equation "rivet.einsum") lowering(Decomposition shared(float) => structured);
     191: LayerNorm => Tensor::layer_norm, Kernel, Range(1, 3) -> Tensor [normalized_shape, eps] => contraction, Structured jvp(Custom) jet(Recurrence) ir(LayerNorm "rivet.layer_norm") lowering(Decomposition, cpu);
     192: RmsNorm => Tensor::rms_norm, Kernel, Range(1, 2) -> Tensor [normalized_shape, eps] => contraction, Structured jvp(Custom) jet(Recurrence) ir(FeatureNorm "rivet.rms_norm") lowering(Decomposition, cpu);
     321: TensordotAxes => Tensor::tensordot_axes, Composite, Fixed(2) -> Tensor [count] => contraction, NoKernel jvp(Bilinear) ir(Count "rivet.tensordot_axes") lowering(StableHlo, cpu);
@@ -319,6 +319,17 @@ fn parse(equation: &str, operands: &[&Tensor]) -> Result<(Vec<Term>, Vec<usize>)
         },
     )?;
     Ok((terms, output))
+}
+
+/// Single-operand permutations and diagonals need no arithmetic or allocation.
+pub(crate) fn einsum_view(x: &Tensor, equation: &str) -> Result<Option<Tensor>> {
+    check_float(x, "einsum")?;
+    let (mut terms, output) = parse(equation, &[x])?;
+    let term = terms.pop().ok_or(Error::EmptyTensorList)?;
+    if term.labels.len() == output.len() {
+        return term.reorder(&output).map(Some);
+    }
+    Ok(None)
 }
 
 pub(super) fn einsum_shape(equation: &str, shapes: &[&[usize]]) -> Result<Vec<usize>> {

@@ -11,7 +11,7 @@ pub use lowering::{
 };
 
 mod dialect;
-mod hlo;
+pub(crate) mod hlo;
 pub(crate) use hlo::view_module;
 pub use hlo::{LoweringContext, LoweringTarget};
 pub(crate) use lowering::vendor_target;
@@ -77,7 +77,7 @@ pub struct Program {
     inputs: Vec<TensorSpec>,
     outputs: Vec<TensorSpec>,
     constants: Vec<Tensor>,
-    // Concrete extents for a single value-specialized CPU invocation.
+    // Concrete extents for a single value-specialized invocation.
     extents: HashMap<Ptr<Operation>, Vec<TensorSpec>>,
 }
 
@@ -204,7 +204,7 @@ pub(crate) fn primitive_program(
 /// Internal JIT entry. The boolean marks an invocation-specific plan which
 /// must never be reused by input signature alone.
 #[doc(hidden)]
-pub fn trace_cpu_call<O: DiffValue>(
+pub fn trace_concrete_call<O: DiffValue>(
     f: impl FnOnce(&[Tensor]) -> Result<O>,
     inputs: &[Tensor],
 ) -> Result<(FrozenProgram, bool)> {

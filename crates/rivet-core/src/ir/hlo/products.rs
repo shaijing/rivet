@@ -2,7 +2,7 @@
 use super::*;
 use OpId::*;
 impl Lower<'_> {
-    fn contract(
+    pub(super) fn contract(
         &mut self,
         a: Value,
         b: Value,
@@ -19,7 +19,7 @@ impl Lower<'_> {
         };
         emit!(self, DotGeneralOp, a, b, ty, dims)
     }
-    fn scaled(&mut self, x: Value, d: DType, factor: f64) -> Value {
+    pub(super) fn scaled(&mut self, x: Value, d: DType, factor: f64) -> Value {
         let ty = x.get_type(self.ctx);
         if factor == 1. {
             return x;

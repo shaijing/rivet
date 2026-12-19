@@ -3,7 +3,7 @@
 use super::{cache::Cache, client};
 use crate::tensor::ops::{Eager, infer::check_dtype};
 use crate::{DType, Device, Error, OpId, OpKind, OpParams, Result, Tensor, TensorSpec};
-use rivet_pjrt::PjrtExecutable;
+use rivet_pjrt::{PjrtExecutable, RuntimeCheck};
 use std::sync::LazyLock;
 
 use crate::ir::dtypes::all as ALL;
@@ -160,10 +160,10 @@ fn execute(location: Device, id: OpId, xs: &[&Tensor], params: OpParams) -> Resu
         });
     }
     check_dtype(id, x.dtype(), supported_dtypes(id, location))?;
-    if x.device().is_host_accessible() {
-        if let Some(values) = super::preflight::check(id, xs, &params)? {
-            return Ok(values);
-        }
+    if x.device().is_host_accessible()
+        && let Some(values) = super::preflight::check(id, xs, &params)?
+    {
+        return Ok(values);
     }
     let dynamic = crate::ir::dynamic_outputs(id, xs, &params)?;
     if let OpParams::Scalar(s) = params
@@ -195,7 +195,7 @@ fn execute(location: Device, id: OpId, xs: &[&Tensor], params: OpParams) -> Resu
         },
         || -> Result<_> {
             let inputs = specs().cloned().collect::<Vec<_>>();
-            let plan = crate::ir::primitive_program(id, &inputs, params, dynamic.clone())?;
+            let plan = crate::ir::primitive_program(id, &inputs, params.clone(), dynamic.clone())?;
             let text = plan.stablehlo_ir_with(crate::LoweringContext::for_location(location))?;
             client(location)?
                 .compile_generated(
@@ -222,14 +222,34 @@ fn execute(location: Device, id: OpId, xs: &[&Tensor], params: OpParams) -> Resu
             if let rivet_pjrt::Error::Check(check) = e {
                 let dtype = x.dtype();
                 match check {
-                    rivet_pjrt::RuntimeCheck::DivisionByZero => Error::DivisionByZero { dtype },
-                    rivet_pjrt::RuntimeCheck::RoundingOverflow => Error::RoundingOverflow { dtype },
-                    rivet_pjrt::RuntimeCheck::ZeroDiagonal
-                    | rivet_pjrt::RuntimeCheck::NotPositiveDefinite => {
+                    RuntimeCheck::DivisionByZero => Error::DivisionByZero { dtype },
+                    RuntimeCheck::RoundingOverflow => Error::RoundingOverflow { dtype },
+                    RuntimeCheck::InvalidIndex => {
+                        crate::ir::hlo::index_order::diagnose(id, xs, &params)
+                            .unwrap_or(Error::Pjrt(e))
+                    }
+                    RuntimeCheck::InvalidClass => {
+                        super::diagnostic::class_error(x, &params).unwrap_or(Error::Pjrt(e))
+                    }
+                    RuntimeCheck::InvalidScale
+                    | RuntimeCheck::InvalidZeroPoint
+                    | RuntimeCheck::NonfiniteQuantization
+                    | RuntimeCheck::InvalidWeight
+                    | RuntimeCheck::InsufficientWeight
+                    | RuntimeCheck::NegativeLength
+                    | RuntimeCheck::ExcessLength
+                    | RuntimeCheck::InvalidBins
+                    | RuntimeCheck::InvalidEdges
+                    | RuntimeCheck::DynamicShape => Error::InvalidArgument {
+                        op: id.name(),
+                        reason: check.message(),
+                    },
+                    RuntimeCheck::SingularPivot
+                    | RuntimeCheck::ZeroDiagonal
+                    | RuntimeCheck::NotPositiveDefinite => {
                         super::diagnostic::matrix_error(id, xs).unwrap_or(Error::Pjrt(e))
                     }
-                    rivet_pjrt::RuntimeCheck::NegativeExponent
-                    | rivet_pjrt::RuntimeCheck::ExponentOutOfRange => {
+                    RuntimeCheck::NegativeExponent | RuntimeCheck::ExponentOutOfRange => {
                         // Preserve the offending value for eager diagnostics. The
                         // success path only transfers the shared scalar status.
                         let value = xs[1]
@@ -287,6 +307,8 @@ fn execute(location: Device, id: OpId, xs: &[&Tensor], params: OpParams) -> Resu
 }
 
 #[cfg(test)]
+mod fixtures;
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::{Device, IrKind, OpScalar};
@@ -334,10 +356,23 @@ mod tests {
             .iter()
             .filter(|&&id| !shared_compiled_dtypes(id).is_empty() && compiles(id, device))
         {
+            if fixtures::verify(id, device)
+                .map_err(|e| Error::Ir(format!("structured {id}: {e}")))?
+            {
+                continue;
+            }
             let op = id.primitive();
             assert_eq!(op.ir_kind, IrKind::Direct, "{id}");
             let integer = !shared_compiled_dtypes(id).contains(&F32) && id != WhereCond;
             let params = match id {
+                BatchMv | Gram => OpParams::Transpose(false),
+                Trace => OpParams::Diagonal {
+                    offset: 0,
+                    dim1: 0,
+                    dim2: 1,
+                },
+                SliceScatter => OpParams::SliceScatter { dim: 0, start: 0 },
+                SliceScatter0 => OpParams::Index(0),
                 TriangularSolve
                 | TriangularSolveWithOptions
                 | BatchTriangularSolve
@@ -404,8 +439,8 @@ mod tests {
             let run = |target: &Device| -> Result<Vec<Tensor>> {
                 let xs = (0..op.schema.inputs.bounds().0)
                     .map(|i| {
-                        let dims = if id == Dot
-                            || (matches!(id, Mv | BatchTriangularSolveVector) && i == 1)
+                        let dims = if matches!(id, Dot | Outer)
+                            || (matches!(id, Mv | BatchMv | BatchTriangularSolveVector) && i == 1)
                         {
                             vec![2]
                         } else {

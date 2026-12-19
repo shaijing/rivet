@@ -5,23 +5,23 @@ use crate::{Error, Result};
 use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Ordering;
-    74: Argsort => Tensor::argsort, Kernel, Fixed(1) -> Tensor [dim, descending] => order, Structured jvp(Zero) ir(Sort "rivet.argsort") lowering(HostFfi kernel(Ordering));
-    75: Sort => Tensor::sort, Kernel, Fixed(1) -> Tensor [dim, descending] => order, Structured jvp(Custom) jet(Linear) ir(Sort "rivet.sort") lowering(HostFfi kernel(Ordering));
-    76: SortWithIndices => Tensor::sort_with_indices, Kernel, Fixed(1) -> Pair [dim, descending] => order, Output jvp(Custom) jet(Linear) ir(Sort "rivet.sort_with_indices") lowering(HostFfi kernel(Ordering));
-    77: TopK => Tensor::topk, Kernel, Fixed(1) -> Tensor [k, dim, largest, sorted] => order, Structured jvp(Custom) jet(Linear) ir(TopK "rivet.topk") lowering(HostFfi kernel(Ordering));
-    78: TopKWithIndices => Tensor::topk_with_indices, Kernel, Fixed(1) -> Pair [k, dim, largest, sorted] => order, Output jvp(Custom) jet(Linear) ir(TopK "rivet.topk_with_indices") lowering(HostFfi kernel(Ordering));
-    79: ArgTopK => Tensor::argtopk, Kernel, Fixed(1) -> Tensor [k, dim, largest, sorted] => order, Structured jvp(Zero) ir(TopK "rivet.argtopk") lowering(HostFfi kernel(Ordering));
+    74: Argsort => Tensor::argsort, Kernel, Fixed(1) -> Tensor [dim, descending] => order, Structured jvp(Zero) ir(Sort "rivet.argsort") lowering(Decomposition shared(all) => index_order);
+    75: Sort => Tensor::sort, Kernel, Fixed(1) -> Tensor [dim, descending] => order, Structured jvp(Custom) jet(Linear) ir(Sort "rivet.sort") lowering(Decomposition shared(all) => index_order);
+    76: SortWithIndices => Tensor::sort_with_indices, Kernel, Fixed(1) -> Pair [dim, descending] => order, Output jvp(Custom) jet(Linear) ir(Sort "rivet.sort_with_indices") lowering(Decomposition shared(all) => index_order);
+    77: TopK => Tensor::topk, Kernel, Fixed(1) -> Tensor [k, dim, largest, sorted] => order, Structured jvp(Custom) jet(Linear) ir(TopK "rivet.topk") lowering(Decomposition shared(all) => index_order);
+    78: TopKWithIndices => Tensor::topk_with_indices, Kernel, Fixed(1) -> Pair [k, dim, largest, sorted] => order, Output jvp(Custom) jet(Linear) ir(TopK "rivet.topk_with_indices") lowering(Decomposition shared(all) => index_order);
+    79: ArgTopK => Tensor::argtopk, Kernel, Fixed(1) -> Tensor [k, dim, largest, sorted] => order, Structured jvp(Zero) ir(TopK "rivet.argtopk") lowering(Decomposition shared(all) => index_order);
     80: MinWithIndices => Tensor::min_with_indices, Kernel, Fixed(1) -> Pair [dim, keepdim] => reduce, Output jvp(Custom) jet(Linear) ir(DimKeep "rivet.min_with_indices") lowering(Decomposition, cpu => statistics);
     81: MaxWithIndices => Tensor::max_with_indices, Kernel, Fixed(1) -> Pair [dim, keepdim] => reduce, Output jvp(Custom) jet(Linear) ir(DimKeep "rivet.max_with_indices") lowering(Decomposition, cpu => statistics);
-    82: Median => Tensor::median, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce, Structured jvp(Custom) jet(Linear) ir(DimKeep "rivet.median") lowering(HostFfi kernel(Ordering));
-    83: MedianWithIndices => Tensor::median_with_indices, Kernel, Fixed(1) -> Pair [dim, keepdim] => reduce, Output jvp(Custom) jet(Linear) ir(DimKeep "rivet.median_with_indices") lowering(HostFfi kernel(Ordering));
-    84: Quantile => Tensor::quantile, Kernel, Fixed(1) -> Tensor [q, dim, keepdim] => reduce, Structured jvp(Custom) jet(Recurrence) ir(Quantile "rivet.quantile") lowering(HostFfi kernel(Ordering));
-    85: Percentile => Tensor::percentile, Kernel, Fixed(1) -> Tensor [p, dim, keepdim] => reduce, Structured jvp(Custom) jet(Recurrence) ir(Percentile "rivet.percentile") lowering(HostFfi kernel(Ordering));
+    82: Median => Tensor::median, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce, Structured jvp(Custom) jet(Linear) ir(DimKeep "rivet.median") lowering(Decomposition shared(all) => index_order);
+    83: MedianWithIndices => Tensor::median_with_indices, Kernel, Fixed(1) -> Pair [dim, keepdim] => reduce, Output jvp(Custom) jet(Linear) ir(DimKeep "rivet.median_with_indices") lowering(Decomposition shared(all) => index_order);
+    84: Quantile => Tensor::quantile, Kernel, Fixed(1) -> Tensor [q, dim, keepdim] => reduce, Structured jvp(Custom) jet(Recurrence) ir(Quantile "rivet.quantile") lowering(Decomposition shared(all) => index_order);
+    85: Percentile => Tensor::percentile, Kernel, Fixed(1) -> Tensor [p, dim, keepdim] => reduce, Structured jvp(Custom) jet(Recurrence) ir(Percentile "rivet.percentile") lowering(Decomposition shared(all) => index_order);
     86: NanMin => Tensor::nan_min, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce, Structured jvp(Custom) jet(Linear) ir(DimKeep "rivet.nan_min") lowering(Decomposition, cpu);
     87: NanMax => Tensor::nan_max, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce, Structured jvp(Custom) jet(Linear) ir(DimKeep "rivet.nan_max") lowering(Decomposition, cpu);
     88: NanSum => Tensor::nan_sum, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce, Structured jvp(Custom) jet(Linear) ir(DimKeep "rivet.nan_sum") lowering(Decomposition, cpu);
     89: NanMean => Tensor::nan_mean, Kernel, Fixed(1) -> Tensor [dim, keepdim] => reduce, Structured jvp(Custom) jet(Linear) ir(DimKeep "rivet.nan_mean") lowering(Decomposition shared(all));
-    311: ArgsortLastDim => Tensor::argsort_last_dim, Kernel, Fixed(1) -> Tensor [descending] => order, Structured jvp(Zero) ir(Descending "rivet.argsort_last_dim") lowering(HostFfi kernel(Ordering));
+    311: ArgsortLastDim => Tensor::argsort_last_dim, Kernel, Fixed(1) -> Tensor [descending] => order, Structured jvp(Zero) ir(Descending "rivet.argsort_last_dim") lowering(Decomposition shared(all) => index_order);
 }
 
 #[derive(Clone, Copy)]

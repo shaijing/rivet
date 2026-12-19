@@ -30,21 +30,51 @@ pub enum PjrtDevice {
 /// Zero denotes success. Other modules retain their entire physical signature.
 pub const CHECKED_MODULE: &str = "module @rivet_checked_v1 {";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-#[repr(i32)]
-pub enum RuntimeCheck {
-    #[error("division by zero")]
-    DivisionByZero = 1,
-    #[error("rounded value does not fit in the integer dtype")]
-    RoundingOverflow = 2,
-    #[error("integer bases require nonnegative exponents")]
-    NegativeExponent = 3,
-    #[error("floating bases require a signed 32-bit exponent")]
-    ExponentOutOfRange = 4,
-    #[error("triangular matrix has a zero diagonal")]
-    ZeroDiagonal = 5,
-    #[error("matrix is not positive definite")]
-    NotPositiveDefinite = 6,
+// Keep the physical status code, PJRT decoding and eager diagnostics
+// together. Existing codes are part of the exported module ABI.
+macro_rules! runtime_checks {
+    ($($name:ident = $code:literal => $message:literal,)+) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+        #[repr(i32)]
+        pub enum RuntimeCheck {
+            $(#[error($message)] $name = $code,)+
+        }
+
+        impl RuntimeCheck {
+            pub const fn message(self) -> &'static str {
+                match self { $(Self::$name => $message,)+ }
+            }
+            fn decode(code: i32) -> Result<()> {
+                match code {
+                    0 => Ok(()),
+                    $($code => Err(Self::$name.into()),)+
+                    _ => Err(Error::Output("unknown runtime status")),
+                }
+            }
+        }
+    };
+}
+
+runtime_checks! {
+    DivisionByZero = 1 => "division by zero",
+    RoundingOverflow = 2 => "rounded value does not fit in the integer dtype",
+    NegativeExponent = 3 => "integer bases require nonnegative exponents",
+    ExponentOutOfRange = 4 => "floating bases require a signed 32-bit exponent",
+    ZeroDiagonal = 5 => "triangular matrix has a zero diagonal",
+    NotPositiveDefinite = 6 => "matrix is not positive definite",
+    InvalidIndex = 7 => "index out of bounds",
+    SingularPivot = 8 => "matrix has a zero pivot",
+    InvalidScale = 9 => "scales must be finite and positive",
+    InvalidZeroPoint = 10 => "zero points must be in [0, 255]",
+    NonfiniteQuantization = 11 => "input must be finite",
+    InvalidWeight = 12 => "weights must be finite and nonnegative",
+    InsufficientWeight = 13 => "not enough positive weights",
+    InvalidClass = 14 => "one_hot label is outside the class range",
+    NegativeLength = 15 => "length must be a nonnegative index",
+    ExcessLength = 16 => "max_len is shorter than a sequence",
+    InvalidBins = 17 => "dense result exceeds max_bins; use unique_with_counts for sparse labels",
+    InvalidEdges = 18 => "bin edges must be distinct at float64 precision",
+    DynamicShape = 19 => "data-dependent output shape mismatch",
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -371,20 +401,11 @@ impl PjrtExecutable {
                 .pop()
                 .ok_or(Error::Output("missing runtime status"))?;
             let bytes = status.to_bytes()?;
-            match i32::from_ne_bytes(
+            RuntimeCheck::decode(i32::from_ne_bytes(
                 bytes
                     .try_into()
                     .map_err(|_| Error::Output("invalid runtime status"))?,
-            ) {
-                0 => (),
-                1 => return Err(RuntimeCheck::DivisionByZero.into()),
-                2 => return Err(RuntimeCheck::RoundingOverflow.into()),
-                3 => return Err(RuntimeCheck::NegativeExponent.into()),
-                4 => return Err(RuntimeCheck::ExponentOutOfRange.into()),
-                5 => return Err(RuntimeCheck::ZeroDiagonal.into()),
-                6 => return Err(RuntimeCheck::NotPositiveDefinite.into()),
-                _ => return Err(Error::Output("unknown runtime status")),
-            }
+            ))?;
         }
         Ok(buffers)
     }

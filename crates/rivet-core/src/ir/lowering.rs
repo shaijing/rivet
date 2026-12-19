@@ -108,6 +108,7 @@ pub(crate) mod dtypes {
     use crate::DType::{self, *};
     pub const all: &[DType] = &[U8, U32, I16, I32, I64, BF16, F16, F32, F64];
     pub const float: &[DType] = &[BF16, F16, F32, F64];
+    pub const rng_state: &[DType] = &[I64];
     pub const integer: &[DType] = &[U8, U32, I16, I32, I64];
     pub const signed: &[DType] = &[I16, I32, I64, BF16, F16, F32, F64];
     pub const mask: &[DType] = &[U8];

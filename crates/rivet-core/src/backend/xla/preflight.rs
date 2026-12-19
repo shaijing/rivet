@@ -18,6 +18,11 @@ pub(super) fn check(id: OpId, xs: &[&Tensor], p: &OpParams) -> Result<Option<Vec
         }
     };
     match (id, p) {
+        (Einsum, OpParams::Equation(eq)) if xs.len() == 1 => {
+            if let Some(view) = crate::tensor::ops::contractions::einsum_view(x, eq)? {
+                return Ok(Some(vec![view]));
+            }
+        }
         (MaskFill, OpParams::Scalar(s)) => scalar(*s)?,
         (Pad | PadConstant, _) => {
             let (padding, mode) = match p {

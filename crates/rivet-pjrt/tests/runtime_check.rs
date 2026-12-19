@@ -19,30 +19,30 @@ fn checked_dispatch_hides_only_the_last_scalar() -> Result<()> {
         let arg = client.put_bytes(&code.to_ne_bytes(), checked.inputs()[0].clone())?;
         checked.run_buffers(&[arg])
     };
-    assert!(matches!(
-        run(1),
-        Err(Error::Check(RuntimeCheck::DivisionByZero))
-    ));
-    assert!(matches!(
-        run(2),
-        Err(Error::Check(RuntimeCheck::RoundingOverflow))
-    ));
-    assert!(matches!(
-        run(3),
-        Err(Error::Check(RuntimeCheck::NegativeExponent))
-    ));
-    assert!(matches!(
-        run(4),
-        Err(Error::Check(RuntimeCheck::ExponentOutOfRange))
-    ));
-    assert!(matches!(
-        run(5),
-        Err(Error::Check(RuntimeCheck::ZeroDiagonal))
-    ));
-    assert!(matches!(
-        run(6),
-        Err(Error::Check(RuntimeCheck::NotPositiveDefinite))
-    ));
+    for (code, expected) in [
+        (1, RuntimeCheck::DivisionByZero),
+        (2, RuntimeCheck::RoundingOverflow),
+        (3, RuntimeCheck::NegativeExponent),
+        (4, RuntimeCheck::ExponentOutOfRange),
+        (5, RuntimeCheck::ZeroDiagonal),
+        (6, RuntimeCheck::NotPositiveDefinite),
+        (7, RuntimeCheck::InvalidIndex),
+        (8, RuntimeCheck::SingularPivot),
+        (9, RuntimeCheck::InvalidScale),
+        (10, RuntimeCheck::InvalidZeroPoint),
+        (11, RuntimeCheck::NonfiniteQuantization),
+        (12, RuntimeCheck::InvalidWeight),
+        (13, RuntimeCheck::InsufficientWeight),
+        (14, RuntimeCheck::InvalidClass),
+        (15, RuntimeCheck::NegativeLength),
+        (16, RuntimeCheck::ExcessLength),
+        (17, RuntimeCheck::InvalidBins),
+        (18, RuntimeCheck::InvalidEdges),
+        (19, RuntimeCheck::DynamicShape),
+    ] {
+        assert_eq!(expected as i32, code);
+        assert!(matches!(run(code), Err(Error::Check(err)) if err == expected));
+    }
     assert!(matches!(run(99), Err(Error::Output(_))));
     assert_eq!(run(0)?[0].to_bytes()?, 0i32.to_ne_bytes());
     let invalid = module

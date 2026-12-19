@@ -31,23 +31,14 @@ shape inference and validation of user input.
 | Sampling and quantization | Core handles generator state, options and dtype dispatch. Slice kernels compute samples and quantized values. |
 | Host storage | Allocation, access to strided operands, construction, mutation and reference comparisons remain in core and host. These operations require ownership or layout information beyond dense slices. |
 
-## Adding a CPU custom call
+## Execution and reference kernels
 
-Implement the slice operation here and adapt its typed arguments in
-[the dense adapter](../rivet-core/src/backend/xla/dense.rs). Reuse an
-existing adapter when the parameter and output conventions match.
-Declare the adapter in `define_ops!`, for example
-`lowering(HostFfi kernel(Ordering))`. The declaration supplies the
-versioned symbol and CPU registration. Each Host FFI declaration
-requires an adapter.
-
-[The handler](../rivet-core/src/backend/xla/host_ffi.rs) validates the
-call and buffer ranges before borrowing the inputs and initializing the
-output slices. It writes directly into PJRT results. Parameter decoding,
-index conversion, dynamic cardinality checks and numerical workspaces
-can still require auxiliary storage. Inspect the adapter name via
-`HostFfiRegistration::all()` in Rust or
-`rivet.Tensor.op_info("topk")["host_kernel"]` in Python.
+The compiler lowers built-in operations to StableHLO or vendor calls.
+The [dense host adapters](../rivet-core/src/host_kernels/dense.rs) support
+indexing and spatial reference kernels. The built-in Host FFI registry
+is empty. For future CPU-only extensions, the
+[handler](../rivet-core/src/backend/xla/host_ffi.rs) validates input and
+result descriptors before invoking a typed slice adapter.
 
 ## Testing and measuring
 

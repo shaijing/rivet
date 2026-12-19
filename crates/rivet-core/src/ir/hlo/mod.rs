@@ -107,21 +107,7 @@ impl FrozenProgram {
             .zip(&shapes)
             .map(|(s, d)| tensor(&ctx, d, element(s.dtype)))
             .collect();
-        let checked = self.steps.iter().any(|s| {
-            !s.results.is_empty()
-                && (linalg::runtime_check(s).is_some()
-                    || integer::runtime_check(s, self.specs[s.inputs[0]].dtype).is_some()
-                    || (s.op == OpId::Powi
-                        && power::check_kind(
-                            self.specs[s.inputs[0]].dtype,
-                            self.specs[s.inputs[1]].dtype,
-                        )
-                        .is_some()))
-        });
-        let mut results = self.outputs.iter().map(|&i| types[i]).collect::<Vec<_>>();
-        if checked {
-            results.push(tensor(&ctx, &[], ElementType::I32));
-        }
+        let results = self.outputs.iter().map(|&i| types[i]).collect::<Vec<_>>();
         let signature = function_type(&ctx, types[..self.inputs].to_vec(), results);
         let (func, block) = main_func(&mut ctx, &module, signature)?;
         let mut values = vec![None; types.len()];
@@ -181,11 +167,17 @@ impl FrozenProgram {
             .iter()
             .map(|&i| read(values[i]))
             .collect::<Result<Vec<_>>>()?;
-        if checked != b.status.is_some() {
-            return Err(invalid("runtime check signature mismatch"));
-        }
+        // The emitters alone decide whether the module needs a status.
+        // Finalize the signature once, after all checks have been combined.
+        let checked = b.status.is_some();
         if let Some(status) = b.status {
             outputs.push(status);
+            let results = outputs.iter().map(|v| v.get_type(b.ctx)).collect();
+            let signature = function_type(b.ctx, types[..self.inputs].to_vec(), results);
+            func.set_attr_stablehlo_function_signature(
+                b.ctx,
+                pliron::builtin::attributes::TypeAttr::new(signature),
+            );
         }
         let text = export(&mut ctx, &module, block, outputs)?;
         if checked {
@@ -1086,10 +1078,7 @@ impl Lower<'_> {
             IsNan | IsInf | IsFinite | ToMask => {
                 let t = x.get_type(self.ctx);
                 let v = match s.op {
-                    ToMask => {
-                        let zero = self.splat(t, 0);
-                        self.cmp(x, zero, d, Dir::Ne)?
-                    }
+                    ToMask => self.nonzero_mask(x, input, d)?,
                     _ if !float => return Ok(self.splat(ty, u64::from(s.op == IsFinite))),
                     IsNan => self.cmp(x, x, d, Dir::Ne)?,
                     _ => {
@@ -1293,11 +1282,15 @@ impl Lower<'_> {
 mod view;
 pub(crate) use view::view_module;
 
+pub(crate) mod index_order;
 mod integer;
 mod linalg;
+mod linear_spatial;
+mod mask_counts;
 mod math;
 mod normalization;
 mod power;
+mod random_sequence;
 mod reduction;
 mod spatial;
 mod spectral;
