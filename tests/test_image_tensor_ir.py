@@ -394,7 +394,9 @@ def test_device_prefetch_order_tail_and_early_drop(tmp_path, device):
         pipeline.execute(device_prefetch=1)
     with pytest.raises(ValueError, match="device_prefetch"):
         pipeline.execute(device=device, device_prefetch=-1)
-    loader = pipeline.execute(device=device, device_prefetch=2)
+    loader = pipeline.execute(
+        device=device, device_prefetch=None if device == "cpu" else 2
+    )
     batches = list(loader)
     assert next(loader, None) is None
     assert all(b["images"].device == b["labels"].device == device for b in batches)
@@ -404,6 +406,9 @@ def test_device_prefetch_order_tail_and_early_drop(tmp_path, device):
     np.testing.assert_array_equal(
         np.concatenate([b["labels"].cpu().numpy() for b in batches]), np.zeros(7)
     )
+    sync = pipeline.execute(device=device, device_prefetch=0)
+    np.testing.assert_array_equal(next(sync)["images"].cpu().numpy(), images[:2])
+    del sync
     early = pipeline.execute(device=device, device_prefetch=1)
     first = next(early)
     del early

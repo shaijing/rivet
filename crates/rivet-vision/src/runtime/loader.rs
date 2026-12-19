@@ -179,6 +179,11 @@ impl Drop for PrefetchedImageLoader {
 }
 
 impl ImageDataLoader {
+    /// Batches submitted ahead by default when iterating on this device.
+    pub fn default_device_prefetch(device: &rivet_core::Device) -> usize {
+        if device.is_cpu() { 2 } else { 0 }
+    }
+
     /// Prepare and upload at most `depth` batches ahead of the consumer.
     /// This budget is independent of host worker prefetch.
     pub fn prefetch_to_device(

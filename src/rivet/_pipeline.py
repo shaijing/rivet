@@ -2356,12 +2356,13 @@ class Pipeline:
         *,
         as_numpy: bool | None = None,
         device: str | None = None,
-        device_prefetch: int = 0,
+        device_prefetch: int | None = None,
     ) -> DataLoader:
         """Return a loader, optionally placing each tensor batch on device.
 
         Set device_prefetch to the number of batches to submit ahead on
-        a background thread. Zero keeps transfers on demand.
+        a background thread. CPU defaults to two batches. Other devices
+        default to zero, which keeps transfers on demand.
         """
         from ._loader import DataLoader
 

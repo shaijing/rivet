@@ -194,6 +194,32 @@ fn physical_views_and_consumers_run_in_one_dispatch() -> Result<()> {
         );
     }
     assert_eq!(f.cache_info().misses, 1);
+    // One logical executable and one physical variant, including offset zero.
+    assert_eq!(client.cache_info().misses, 2);
+    assert_eq!(client.cache_info().hits, 3);
+    Ok(())
+}
+
+#[test]
+fn aligned_imported_windows_share_the_logical_program() -> Result<()> {
+    let client = XlaClient::cpu()?;
+    let f = client.jit(|xs| xs[0].square());
+    let data = (0..128).map(|v| v as f32).collect::<Vec<_>>();
+    let x = Tensor::from_slice(&data, (8, 16), &Device::Host)?.cpu()?;
+    let mut pending = vec![];
+    for row in [0, 4, 1, 6] {
+        let window = x.narrow(0, row, 2)?;
+        pending.push((row, f.call(&[window])?));
+    }
+    drop(x);
+    for (row, result) in pending.into_iter().rev() {
+        let expected = data[row * 16..(row + 2) * 16]
+            .iter()
+            .map(|v| v * v)
+            .collect::<Vec<_>>();
+        assert_eq!(result.to_vec::<f32>()?, expected);
+    }
+    assert_eq!(client.cache_info().misses, 1);
     Ok(())
 }
 

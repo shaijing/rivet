@@ -15,7 +15,8 @@ worker counts using the same decoded cache.
 Use --tensor-ir to compare jit(vmap(preprocess)) with both worker pipelines.
 Use --device cuda:0 for CUDA. Workers transfer completed batches, while
 the JIT path transfers raw NHWC bytes and runs augmentation on the GPU.
-CUDA keeps four batches in flight and prefetches two raw batches for JIT.
+CPU and CUDA keep four batches in flight and prefetch two raw batches for JIT.
+CPU also prefetches two batches for worker pipelines.
 Use --device-prefetch 0 --in-flight 1 for synchronous execution.
 The torchvision baseline always runs on CPU.
 The timed JIT loop includes raw NHWC batching, stream derivation, random draws
@@ -498,12 +499,12 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--device-prefetch",
         type=int,
-        help="Background upload depth (CUDA JIT 2, otherwise 0)",
+        help="Background upload depth (CPU and CUDA JIT 2, otherwise 0)",
     )
     parser.add_argument(
         "--in-flight",
         type=int,
-        help="Submitted batches before waiting for the oldest (CUDA 4, otherwise 1)",
+        help="Submitted batches before waiting for the oldest (CPU and CUDA 4, otherwise 1)",
     )
     parser.add_argument(
         "--device",
@@ -571,20 +572,23 @@ def main() -> None:
         raise SystemExit("--offline cannot be combined with --download")
     if args.offline and args.storage == "memory":
         raise SystemExit("--offline cannot be combined with --storage memory")
+    if args.tensor_ir and args.device is None:
+        args.device = "cpu"
     cuda = (args.device or "").startswith("cuda:")
+    cpu = args.device == "cpu"
     args.ir_prefetch = args.device_prefetch
     if args.device_prefetch is None:
-        args.device_prefetch = 0
-        args.ir_prefetch = 2 if cuda else 0
+        args.device_prefetch = 2 if cpu else 0
+        args.ir_prefetch = 2 if cpu or cuda else 0
     if args.in_flight is None:
-        args.in_flight = 4 if cuda else 1
+        args.in_flight = 4 if cpu or cuda else 1
     if args.device_prefetch < 0 or args.in_flight < 1:
         raise SystemExit(
             "--device-prefetch must be nonnegative and --in-flight positive"
         )
     if args.device_prefetch and not (args.device or args.tensor_ir):
         raise SystemExit("--device-prefetch requires --device or --tensor-ir")
-    if cuda:
+    if cpu or cuda:
         print(
             f"worker_prefetch={args.device_prefetch} in_flight={args.in_flight}"
             + (f" jit_prefetch={args.ir_prefetch}" if args.tensor_ir else "")
@@ -594,7 +598,6 @@ def main() -> None:
             raise SystemExit(
                 "--tensor-ir requires CPU or CUDA, a single worker count and at least two epochs"
             )
-        args.device = args.device or "cpu"
         _run_tensor_ir(args)
         return
     if args.device:

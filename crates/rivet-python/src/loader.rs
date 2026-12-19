@@ -68,8 +68,18 @@ impl PyDataLoader {
         ))
     }
 
-    fn prefetch_to_device(&mut self, py: Python<'_>, device: &str, depth: usize) -> PyResult<()> {
+    #[pyo3(signature = (device, depth=None))]
+    fn prefetch_to_device(
+        &mut self,
+        py: Python<'_>,
+        device: &str,
+        depth: Option<usize>,
+    ) -> PyResult<()> {
         let device = crate::tensor::device_from_name(device)?;
+        let depth = depth.unwrap_or_else(|| ImageDataLoader::default_device_prefetch(&device));
+        if depth == 0 {
+            return Ok(());
+        }
         let inner = self
             .inner
             .take()

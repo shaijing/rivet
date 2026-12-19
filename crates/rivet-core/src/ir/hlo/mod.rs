@@ -119,16 +119,25 @@ impl FrozenProgram {
             .collect();
         let results = self.outputs.iter().map(|&i| types[i]).collect::<Vec<_>>();
         let mut arguments = types[..self.inputs].to_vec();
+        let mut physical = Vec::with_capacity(views.0.len());
         for (i, source, layout) in &views.0 {
             if *i >= self.inputs || layout.as_ref().dims() != self.specs[*i].dims() {
                 return Err(invalid("physical view does not match logical input"));
             }
             arguments[*i] = tensor(&ctx, &view::dims(source)?, element(self.specs[*i].dtype));
+            let len = crate::Shape::from(source.as_slice()).checked_elem_count()?;
+            layout.as_ref().validate_for_storage(len)?;
+            let offset = crate::backend::xla::needs_offset(layout.as_ref(), len).then(|| {
+                arguments.push(tensor(&ctx, &[], ElementType::I64));
+                arguments.len() - 1
+            });
+            physical.push((*i, len, layout.as_ref(), offset));
         }
         let signature = function_type(&ctx, arguments.clone(), results);
         let (func, block) = main_func(&mut ctx, &module, signature)?;
         let mut values = vec![None; types.len()];
-        for (slot, arg) in values.iter_mut().zip(func.arguments(&ctx)) {
+        let args = func.arguments(&ctx);
+        for (slot, &arg) in values.iter_mut().zip(&args[..self.inputs]) {
             *slot = Some(arg)
         }
         let mut b = Lower {
@@ -136,15 +145,14 @@ impl FrozenProgram {
             ctx: &mut ctx,
             block,
         };
-        for (i, source, layout) in &views.0 {
-            let len = crate::Shape::from(source.as_slice()).checked_elem_count()?;
-            layout.as_ref().validate_for_storage(len)?;
-            values[*i] = Some(b.view(
-                values[*i].unwrap(),
+        for (i, len, layout, offset) in physical {
+            values[i] = Some(b.input_view(
+                values[i].unwrap(),
                 len,
-                layout.as_ref(),
-                &shapes[*i],
-                self.specs[*i].dtype,
+                layout,
+                &shapes[i],
+                self.specs[i].dtype,
+                offset.map(|index| args[index]),
             )?);
         }
         for (i, x) in &self.constants {

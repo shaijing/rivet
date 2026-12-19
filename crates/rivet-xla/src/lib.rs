@@ -395,7 +395,7 @@ impl XlaExecutable {
                             .map(|s| s.shape.elem_count().saturating_mul(s.dtype.size_in_bytes())),
                     )?)
                 })?;
-                program.run_refs(buffers.into_iter())?
+                program.run_refs(buffers.iter().map(|b| b.as_ref()))?
             }
             _ => {
                 let buffers = inputs

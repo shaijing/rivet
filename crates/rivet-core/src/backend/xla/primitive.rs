@@ -205,7 +205,7 @@ fn execute(location: Device, id: OpId, xs: &[&Tensor], params: OpParams) -> Resu
         },
     )?;
     let results = if let Some((_, buffers)) = physical {
-        program.run_refs(buffers.into_iter())
+        program.run_refs(buffers.iter().map(|b| b.as_ref()))
     } else {
         // Keep common arities on the stack, including mixed exact/view inputs.
         let buffers: &[_] = match xs {

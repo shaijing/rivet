@@ -21,17 +21,21 @@ pub(crate) fn view_module(
     let input = tensor(&ctx, &dims(source)?, element(dtype));
     let shape = dims(layout.dims())?;
     let output = tensor(&ctx, &shape, element(dest));
-    let signature = function_type(&ctx, vec![input], vec![output]);
+    let len = crate::Shape::from(source).checked_elem_count()?;
+    layout.validate_for_storage(len)?;
+    let mut args = vec![input];
+    if crate::backend::xla::needs_offset(layout, len) {
+        args.push(tensor(&ctx, &[], ElementType::I64));
+    }
+    let signature = function_type(&ctx, args, vec![output]);
     let (func, block) = main_func(&mut ctx, &module, signature)?;
-    let x = func.arguments(&ctx)[0];
+    let args = func.arguments(&ctx);
     let mut b = Lower {
         status: None,
         ctx: &mut ctx,
         block,
     };
-    let len = crate::Shape::from(source).checked_elem_count()?;
-    layout.validate_for_storage(len)?;
-    let mut y = b.view(x, len, layout, &shape, dtype)?;
+    let mut y = b.input_view(args[0], len, layout, &shape, dtype, args.get(1).copied())?;
     if dtype != dest {
         y = b.cast(y, dtype, dest, output);
     }
@@ -46,6 +50,18 @@ impl Lower<'_> {
         layout: LayoutRef<'_>,
         shape: &[i64],
         dtype: DType,
+    ) -> Result<Value> {
+        self.input_view(x, len, layout, shape, dtype, None)
+    }
+
+    pub(super) fn input_view(
+        &mut self,
+        x: Value,
+        len: usize,
+        layout: LayoutRef<'_>,
+        shape: &[i64],
+        dtype: DType,
+        offset: Option<Value>,
     ) -> Result<Value> {
         let out = tensor(self.ctx, shape, element(dtype));
         let count = layout.checked_elem_count()?;
@@ -66,20 +82,31 @@ impl Lower<'_> {
             ok
         });
         if dense {
-            let start = layout.start_offset() as u64;
             let range = if count == len {
                 flat
             } else {
                 let ty = tensor(self.ctx, &[count as i64], element(dtype));
-                emit!(
-                    self,
-                    SliceOp,
-                    flat,
-                    ty,
-                    vec![start],
-                    vec![start + count as u64],
-                    vec![1]
-                )
+                if let Some(start) = offset {
+                    emit!(
+                        self,
+                        DynamicSliceOp,
+                        flat,
+                        vec![start],
+                        ty,
+                        vec![count as i64]
+                    )
+                } else {
+                    let start = layout.start_offset() as u64;
+                    emit!(
+                        self,
+                        SliceOp,
+                        flat,
+                        ty,
+                        vec![start],
+                        vec![start + count as u64],
+                        vec![1]
+                    )
+                }
             };
             if layout.is_contiguous() {
                 return Ok(emit!(self, ReshapeOp, range, out));
@@ -96,7 +123,10 @@ impl Lower<'_> {
         // Generate offset + sum(index[i] * stride[i]) on the target. Zero
         // strides implement broadcast and repeated indices support unfold.
         let ty = tensor(self.ctx, shape, ElementType::I64);
-        let mut offsets = self.splat(ty, layout.start_offset() as u64);
+        let mut offsets = match offset {
+            Some(start) => emit!(self, BroadcastInDimOp, start, ty, vec![]),
+            None => self.splat(ty, layout.start_offset() as u64),
+        };
         for (i, &step) in layout.stride().iter().enumerate() {
             if step == 0 || shape[i] == 1 {
                 continue;

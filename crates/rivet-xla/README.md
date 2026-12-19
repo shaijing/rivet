@@ -569,8 +569,12 @@ exclusive. Compiled programs do not check dynamic counts on the host.
 The process-wide primitive cache holds up to 64 ready executables. Keys
 include the operation, ordered input shapes, dtypes, devices and exact
 parameters, including scalar bits, reduction axes and variance correction.
-CPU views also key on backing shape, strides and offset. Different tensor
-values reuse the same executable. The cache retains no input
+CPU physical view programs also key on backing shape and strides.
+Sliding views pass their element offsets as runtime scalars, including
+offset zero. Dense windows of imported Host memory with 64-byte aligned
+boundaries can bind directly to logical arguments. These rules also apply
+to generated CPU JIT programs. Different tensor values reuse the same
+executable. The cache retains no input
 or result buffers. Concurrent requests for a key share compilation.
 Failed builds can be retried without displacing a ready executable.
 

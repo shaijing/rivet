@@ -923,6 +923,43 @@ def test_cpu_pool_reuses_only_released_outputs():
         client.set_cpu_pool_capacity(original)
 
 
+def test_cpu_eager_view_offsets_reuse_physical_executable():
+    data = np.arange(48, dtype=np.float32).reshape(6, 8)
+    x = rv.Tensor.from_numpy(data).cpu()
+    rv.XlaClient.clear_primitive_cache()
+    for col in (0, 3, 5, 1):
+        view = x.narrow(1, col, 3)
+        expected = data[:, col : col + 3]
+        np.testing.assert_array_equal(view.square().numpy(), expected**2)
+        np.testing.assert_array_equal(view.astype("float64").numpy(), expected)
+    info = rv.XlaClient.primitive_cache_info()
+    assert (info.misses, info.hits) == (1, 3)
+
+
+def test_cpu_view_offsets_reuse_physical_executable():
+    client = rv.XlaClient.cpu()
+    data = np.arange(64, dtype=np.float32).reshape(8, 8)
+    x = rv.Tensor.from_numpy(data).cpu()
+
+    @client.jit
+    def step(a, b, c):
+        return a + b + c
+
+    exact = rv.Tensor.ones((2, 3))
+    pending = []
+    for start in (0, 1, 4, 6):
+        dense = x.reshape((64,)).narrow(0, 6 * start, 6).reshape((2, 3))
+        col = 6 - start if start else 0
+        strided = x.narrow(0, start, 2).narrow(1, col, 3)
+        expected = data.ravel()[6 * start : 6 * start + 6].reshape(2, 3)
+        expected = expected + data[start : start + 2, col : col + 3] + 1
+        pending.append((step(dense, exact, strided), expected))
+    for result, expected in reversed(pending):
+        np.testing.assert_array_equal(result.numpy(), expected)
+    info = client.cache_info()
+    assert (info.misses, info.hits) == (2, 3)
+
+
 def test_cpu_jit_fuses_input_views_without_donating_storage():
     client = rv.XlaClient.cpu()
     data = np.arange(128 * 128, dtype=np.float32).reshape(128, 128)
