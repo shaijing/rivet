@@ -4,7 +4,9 @@ Build with maturin develop --release -j 12 --features xla.
 Run each dispatch mode in a fresh process, e.g.
 taskset -c 0-3 .venv/bin/python bench/profile_pjrt_fences.py --dispatch async
 
-Depth counts expressions per barrier. muladd launches two primitives.
+Depth counts expressions per barrier. Compare x*x+x in eager, separately
+compiled and whole-expression JIT modes. Executes counts PJRT submissions
+per expression, measured outside the timing loop.
 Columns are independent medians in microseconds per expression, including
 Python overhead. Submit can include execution, especially in sync mode.
 """
@@ -47,13 +49,28 @@ def main():
     client = rv.XlaClient.cpu()
     data = np.ones((args.size, args.size), dtype=np.float32)
     x = rv.Tensor.from_numpy(data).to_device("xla:cpu")
-    print("dispatch expression depth submit_us wait_us total_us")
+    mul = client.compile(rv.make_ir(lambda a, b: a * b, [x, x]))
+    add = client.compile(rv.make_ir(lambda a, b: a + b, [x, x]))
+
+    def staged(t):
+        return add(mul(t, t), t)
+
+    fused = client.jit(staged)
+    direct = client.jit(lambda t: t * t + t)
+    print("dispatch expression executes depth submit_us wait_us total_us")
     for name, fn, expected in (
         ("square", x.square, data),
         ("add", lambda: x + x, data + data),
         ("muladd", lambda: x * x + x, data * data + data),
+        ("staged", lambda: staged(x), data * data + data),
+        ("fused", lambda: fused(x), data * data + data),
+        ("jit", lambda: direct(x), data * data + data),
     ):
-        np.testing.assert_array_equal(fn().cpu().numpy(), expected, strict=True)
+        before = client.thread_execute_count()
+        actual = fn()
+        executes = client.thread_execute_count() - before
+        np.testing.assert_array_equal(actual.cpu().numpy(), expected, strict=True)
+        del actual
         for depth in args.depths:
             sample(fn, client, depth, args.iterations)
             runs = [
@@ -62,6 +79,7 @@ def main():
             print(
                 args.dispatch,
                 name,
+                executes,
                 depth,
                 *np.median(runs, axis=0).round(3),
                 flush=True,

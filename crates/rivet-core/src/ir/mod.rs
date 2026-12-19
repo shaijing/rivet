@@ -368,6 +368,7 @@ impl Builder {
     }
 }
 
+#[derive(Clone)]
 struct Step {
     op: OpId,
     inputs: Vec<usize>,
@@ -376,6 +377,7 @@ struct Step {
     release: Vec<usize>,
 }
 /// A verified, context-independent plan with immutable captured tensors.
+#[derive(Clone)]
 pub struct FrozenProgram {
     inputs: usize,
     specs: Vec<TensorSpec>,

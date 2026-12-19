@@ -117,3 +117,30 @@ fn jit_follows_resident_inputs_and_shares_buffer_specializations() -> Result<()>
     }
     Ok(())
 }
+
+#[test]
+fn outer_jit_inlines_compiled_stages_into_one_execute() -> Result<()> {
+    let client = XlaClient::cpu()?;
+    let x = Tensor::from_slice(&[2f32, -3.], 2, &Device::xla_cpu())?;
+    let signature = std::slice::from_ref(x.spec());
+    let square = client.compile(&make_ir(|xs| xs[0].square(), signature)?)?;
+    let negate = client.compile(&make_ir(|xs| xs[0].neg(), signature)?)?;
+    let fused = client.jit(|xs| {
+        let sq = square.run(xs)?;
+        let neg = negate.run(&sq)?;
+        Ok((neg[0].add(&xs[0])?, sq[0].clone()))
+    });
+    for _ in 0..2 {
+        let before = XlaClient::thread_execute_count();
+        let (y, sq) = fused.call(std::slice::from_ref(&x))?;
+        assert_eq!(XlaClient::thread_execute_count() - before, 1);
+        assert_eq!(y.cpu()?.to_vec::<f32>()?, [-2., -12.]);
+        assert_eq!(sq.cpu()?.to_vec::<f32>()?, [4., 9.]);
+    }
+    let input = client.put(&x)?;
+    let before = XlaClient::thread_execute_count();
+    let results = fused.run_buffers(&[input])?;
+    assert_eq!(XlaClient::thread_execute_count() - before, 1);
+    assert_eq!(results.len(), 2);
+    Ok(())
+}

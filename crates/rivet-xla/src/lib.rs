@@ -48,6 +48,16 @@ pub enum Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
+// A compiled stage can be called directly from a Rivet tracing callback.
+impl From<Error> for rivet_core::Error {
+    fn from(err: Error) -> Self {
+        match err {
+            Error::Tensor(e) => e,
+            e => Self::Ir(e.to_string()),
+        }
+    }
+}
+
 impl From<rivet_pjrt::Error> for Error {
     fn from(e: rivet_pjrt::Error) -> Self {
         use rivet_pjrt::Error as E;
@@ -83,6 +93,11 @@ impl XlaClient {
     /// Defaults to asynchronous dispatch. Conflicting selections return an error.
     pub fn set_cpu_async_dispatch(enabled: bool) -> Result<()> {
         Ok(PjrtClient::set_cpu_async_dispatch(enabled)?)
+    }
+
+    /// Successful PJRT Execute submissions on this thread across all clients and devices.
+    pub fn thread_execute_count() -> u64 {
+        PjrtClient::thread_execute_count()
     }
 
     /// Shared CPU destination pool statistics.
@@ -209,11 +224,15 @@ impl XlaClient {
     }
 
     pub fn compile(&self, program: &Program) -> Result<XlaExecutable> {
-        self.compile_frozen(&program.freeze()?)
+        self.compile_shared(Arc::new(program.freeze()?))
     }
 
     /// Lower and compile once. Captures are embedded in the StableHLO module.
     pub fn compile_frozen(&self, program: &FrozenProgram) -> Result<XlaExecutable> {
+        self.compile_shared(Arc::new(program.clone()))
+    }
+
+    pub(crate) fn compile_shared(&self, program: Arc<FrozenProgram>) -> Result<XlaExecutable> {
         if program
             .inputs()
             .iter()
@@ -225,15 +244,15 @@ impl XlaClient {
         let text = program.stablehlo_ir_with(rivet_core::LoweringContext::for_location(
             self.device().location(),
         ))?;
-        let (module_key, executable) = self.compile_module(&text, Some(program))?;
+        let (module_key, executable) = self.compile_module(&text, Some(&program))?;
         Ok(XlaExecutable {
             client: self.clone(),
             executable,
             module_key,
-            generated: true,
             module: text,
             inputs: program.inputs().to_vec(),
             outputs: program.outputs().cloned().collect(),
+            plan: Some(program),
         })
     }
 
@@ -247,7 +266,7 @@ impl XlaClient {
         Ok(XlaExecutable {
             client: self.clone(),
             module_key,
-            generated: false,
+            plan: None,
             module: text.into(),
             executable,
             inputs,
@@ -279,7 +298,7 @@ impl XlaClient {
 pub struct XlaExecutable {
     client: XlaClient,
     module_key: [u8; 32],
-    generated: bool,
+    plan: Option<Arc<FrozenProgram>>,
     module: String,
     executable: Arc<PjrtExecutable>,
     inputs: Vec<TensorSpec>,
@@ -294,7 +313,10 @@ impl XlaExecutable {
         &self.outputs
     }
 
-    /// Enqueue execution. Device results may still be pending on return.
+    /// Enqueue concrete execution. Device results may still be pending on return.
+    /// With tracer inputs, replay Rivet primitives into the enclosing transform
+    /// so an outer JIT can compile the entire expression as one executable.
+    /// Standalone StableHLO has no Rivet plan and requires concrete inputs.
     /// XLA tensors share their PJRT buffers. CubeCL transfers stage through host memory.
     pub fn run(&self, inputs: &[Tensor]) -> Result<Vec<Tensor>> {
         if inputs.len() != self.inputs.len() {
@@ -303,16 +325,35 @@ impl XlaExecutable {
                 actual: inputs.len(),
             });
         }
+        let mut tracing = false;
         for (i, (x, s)) in inputs.iter().zip(&self.inputs).enumerate() {
-            if x.is_tracer() || x.spec() != s {
+            tracing |= x.is_tracer();
+            if x.spec() != s || (x.is_tracer() && self.plan.is_none()) {
                 return Err(Error::Input(i));
             }
         }
-        let buffers = inputs
-            .iter()
-            .map(|x| self.client.target.input(x))
-            .collect::<Result<Vec<_>>>()?;
-        self.run_temporaries(buffers)?
+        if tracing && let Some(plan) = &self.plan {
+            return Ok(plan.eval(inputs)?);
+        }
+        self.run_concrete(inputs)
+    }
+
+    // The caller validated the signature directly or through the JIT cache.
+    fn run_concrete(&self, inputs: &[Tensor]) -> Result<Vec<Tensor>> {
+        let results = match inputs {
+            [a] if let Ok(x) = a.pjrt_buffer() => self.executable.run_refs([x].into_iter())?,
+            [a, b] if let (Ok(x), Ok(y)) = (a.pjrt_buffer(), b.pjrt_buffer()) => {
+                self.executable.run_refs([x, y].into_iter())?
+            }
+            _ => {
+                let buffers = inputs
+                    .iter()
+                    .map(|x| self.client.target.input(x))
+                    .collect::<Result<Vec<_>>>()?;
+                self.run_temporaries(buffers)?
+            }
+        };
+        results
             .into_iter()
             .zip(&self.outputs)
             .map(|(b, s)| {

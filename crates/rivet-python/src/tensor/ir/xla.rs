@@ -163,6 +163,12 @@ struct XlaExecutable {
 
 #[pymethods]
 impl XlaClient {
+    /// Successful PJRT Execute submissions on this thread across all clients and devices.
+    #[staticmethod]
+    fn thread_execute_count() -> u64 {
+        xla::XlaClient::thread_execute_count()
+    }
+
     /// Process-wide CPU pool statistics and counts of submitted donations.
     #[staticmethod]
     fn cpu_pool_info() -> std::collections::HashMap<&'static str, usize> {

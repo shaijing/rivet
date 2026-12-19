@@ -12,7 +12,7 @@ impl XlaExecutable {
         &self,
         buffers: Vec<Cow<'_, PjrtBuffer>>,
     ) -> Result<Vec<PjrtBuffer>> {
-        if self.generated
+        if self.plan.is_some()
             && self.executable.device() == PjrtDevice::Cpu
             && buffers.iter().any(|b| matches!(b, Cow::Owned(_)))
         {
@@ -126,7 +126,7 @@ impl XlaExecutable {
         self.client.cache.get(&key.finalize().into(), || {
             let module = alias_module(&self.module, aliases)?;
             let client = &self.client.target.client;
-            if !self.generated {
+            if self.plan.is_none() {
                 return Ok(client.compile_stablehlo(&module)?);
             }
             let sizes = self.outputs.iter().enumerate().map(|(i, s)| {

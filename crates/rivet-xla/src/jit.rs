@@ -5,7 +5,7 @@ use rivet_core::{DeviceLocation, DiffValue, FrozenProgram, Tensor, TensorSpec, i
 use std::{cell::RefCell, sync::Arc};
 
 struct Specialization<M> {
-    plan: FrozenProgram,
+    plan: Arc<FrozenProgram>,
     output: M,
     executable: OnceCell<XlaExecutable>,
 }
@@ -27,9 +27,9 @@ enum Clients {
 }
 
 impl Clients {
-    fn compile(&self, plan: &FrozenProgram) -> Result<XlaExecutable> {
+    fn compile(&self, plan: &Arc<FrozenProgram>) -> Result<XlaExecutable> {
         match self {
-            Self::Fixed(client) => client.compile_frozen(plan),
+            Self::Fixed(client) => client.compile_shared(Arc::clone(plan)),
             Self::Automatic(clients) => {
                 let location = plan
                     .inputs()
@@ -40,7 +40,7 @@ impl Clients {
                     DeviceLocation::Cpu => XlaClient::cpu(),
                     DeviceLocation::Cuda(i) => XlaClient::cuda(i),
                 })?;
-                client.compile_frozen(plan)
+                client.compile_shared(Arc::clone(plan))
             }
         }
     }
@@ -88,7 +88,7 @@ impl<M: Clone> JitCache<M> {
             Clients::Fixed(c) => Some(c.device().location()),
             Clients::Automatic(_) => None,
         };
-        let mut specs = Vec::with_capacity(inputs.len());
+        let mut nested = false;
         for x in inputs {
             if !x.device().is_native_cpu() {
                 let location = x.device().location();
@@ -96,10 +96,9 @@ impl<M: Clone> JitCache<M> {
                     return Err(Error::DeviceMismatch);
                 }
             }
-            specs.push(x.spec().clone());
+            nested |= x.is_tracer();
         }
-        let nested = inputs.iter().any(Tensor::is_tracer);
-        let entry = self.specialize(specs, nested, || Ok(inputs.to_vec()), trace)?;
+        let entry = self.specialize(inputs, Tensor::spec, nested, || Ok(inputs.to_vec()), trace)?;
         let values = if nested {
             // Rebind the stored primitives so AD or a surrounding trace sees
             // the whole function. PJRT accepts only concrete inputs.
@@ -108,7 +107,7 @@ impl<M: Clone> JitCache<M> {
             entry
                 .executable
                 .get_or_try_init(|| self.clients.compile(&entry.plan))?
-                .run(inputs)?
+                .run_concrete(inputs)?
         };
         Ok((values, entry.output.clone()))
     }
@@ -155,18 +154,19 @@ impl<M: Clone> JitCache<M> {
                 return Err(Error::BufferInput(i));
             }
         }
-        let specs = inputs.iter().map(|x| x.spec().clone()).collect();
         self.specialize(
-            specs,
+            inputs,
+            XlaBuffer::spec,
             false,
             || inputs.iter().map(XlaBuffer::to_device_tensor).collect(),
             trace,
         )
     }
 
-    fn specialize(
+    fn specialize<T>(
         &self,
-        specs: Vec<TensorSpec>,
+        inputs: &[T],
+        spec: fn(&T) -> &TensorSpec,
         nested: bool,
         runtime: impl FnOnce() -> Result<Vec<Tensor>>,
         trace: impl FnOnce(&[Tensor]) -> rivet_core::Result<(Vec<Tensor>, M)>,
@@ -175,11 +175,6 @@ impl<M: Clone> JitCache<M> {
         if TRACING.with_borrow(|s| s.contains(&id)) {
             return Err(Error::RecursiveJit);
         }
-        let cpu = !nested
-            && specs
-                .iter()
-                .all(|s| s.device.location() == DeviceLocation::Cpu)
-            && !matches!(&self.clients, Clients::Fixed(c) if c.device().location() != DeviceLocation::Cpu);
         // A value-dependent trace belongs to this invocation. Return it
         // outside the signature cache. The client still caches compiled
         // modules by content, including the specialized output shapes.
@@ -192,11 +187,18 @@ impl<M: Clone> JitCache<M> {
                 output = Some(meta);
                 Ok(ys)
             };
+            let cpu = !nested
+                && inputs
+                    .iter()
+                    .all(|x| spec(x).device.location() == DeviceLocation::Cpu)
+                && !matches!(&self.clients, Clients::Fixed(c) if c.device().location() != DeviceLocation::Cpu);
             let (plan, dynamic) = if cpu {
                 rivet_core::ir::trace_cpu_call(callback, &runtime()?)?
             } else {
+                let specs = inputs.iter().map(spec).cloned().collect::<Vec<_>>();
                 (trace_jit(callback, &specs)?, false)
             };
+            let plan = Arc::new(plan);
             let executable = if nested {
                 OnceCell::new()
             } else {
@@ -215,7 +217,7 @@ impl<M: Clone> JitCache<M> {
             Invocation(Arc<Specialization<M>>),
             Failure(Error),
         }
-        match self.plans.get(&specs, || match build() {
+        match self.plans.get_signature(inputs, spec, || match build() {
             Ok((entry, false)) => Ok(entry),
             Ok((entry, true)) => Err(Uncached::Invocation(Arc::new(entry))),
             Err(e) => Err(Uncached::Failure(e)),
@@ -265,11 +267,7 @@ impl<F> Jit<F> {
     {
         let (ys, ()) = self
             .cache
-            .run(inputs, |xs| Ok(((self.f)(xs)?.tensors(), ())))
-            .map_err(|err| match err {
-                Error::Tensor(e) => e,
-                e => rivet_core::Error::Ir(e.to_string()),
-            })?;
+            .run(inputs, |xs| Ok(((self.f)(xs)?.tensors(), ())))?;
         O::from_tensors(ys)
     }
     /// Trace with the physical device specs and keep the flat outputs on PJRT.

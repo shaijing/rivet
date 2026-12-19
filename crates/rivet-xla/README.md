@@ -134,6 +134,33 @@ outer transform. This allows `grad`, `jvp`, `vjp`, `jet`, `make_ir` and
 other JIT functions to see the computation. Native compilation is deferred
 until concrete execution. Recursive calls while tracing are unsupported.
 
+### Combining stages in one PJRT execution
+
+Executables from `compile` and `compile_frozen` retain the Rivet plan and
+its captures. Calling them with tracer tensors replays their primitives
+inside the outer transform. Wrap the complete expression in one JIT to
+avoid submitting each stage separately. For new code, writing the entire
+expression directly inside `jit` also avoids compiling individual stages.
+
+```python
+import rivet as rv
+
+client = rv.XlaClient.cpu()
+x = rv.Tensor.ones((64, 64)).to_device("xla:cpu")
+square = client.compile(rv.make_ir(lambda t: t.square(), x))
+step = client.jit(lambda t: square(t) + t)
+before = client.thread_execute_count()
+y = step(x)
+assert client.thread_execute_count() - before == 1
+```
+
+In Rust, use `client.jit(|xs| square.run(xs)?[0].add(&xs[0]))` and
+`XlaClient::thread_execute_count()`. The count includes successful PJRT
+Execute submissions across clients and devices on the calling thread.
+A single submission can run several kernels. Data-dependent shape tracing
+may execute extra work. Standalone StableHLO executables and buffer calls
+require concrete operands.
+
 To compile a VJP, apply the pullback inside the function and return its
 tensor results. Pass the cotangent as an input so its values can change
 without retracing.
@@ -600,9 +627,10 @@ is explicit on `XlaBuffer` calls. Ordinary tensor calls preserve their inputs.
 
 - Compilation verifies the static signature and lowers through StableHLO.
   Unsupported operations fail at compile time. Keep the executable for reuse.
-- Calls require concrete tensors matching the input shape, dtype and device.
-  Trace differentiation before compilation. Python preserves single, tuple
-  and list results. Rust returns flat vectors in signature order.
+- Calls require matching input shapes, dtypes and devices. Rivet executables
+  replay their plan on tracers. Standalone MLIR requires concrete inputs.
+  Python preserves single, tuple and list results. Rust returns flat vectors
+  in signature order.
 - Matching XLA tensor signatures reuse PJRT buffers directly and may
   return pending results. Host outputs wait for the download. Native CPU
   inputs are packed as needed. Transfers between CubeCL and PJRT currently

@@ -87,8 +87,9 @@ def test_input_validation_and_empty_tensors():
         exe(rv.Tensor.ones((0, 3), dtype="float64"))
     with pytest.raises(ValueError, match="input 0"):
         exe(rv.Tensor.ones((3, 0)))
-    with pytest.raises(ValueError, match="concrete"):
-        rv.make_ir(exe, x)
+    replayed = rv.make_ir(exe, x)
+    assert replayed.outputs == exe.outputs
+    assert client.compile(replayed)(x).shape == x.shape
     ints = x.astype("int32")
     with pytest.raises(RuntimeError, match="rivet.floor_divide"):
         client.compile(rv.make_ir(lambda t: t.floor_divide(t), ints))
@@ -966,3 +967,37 @@ def test_cpu_pool_concurrent_chains_keep_independent_results():
 
     with ThreadPoolExecutor(max_workers=4) as executor:
         list(executor.map(chain, range(1, 9)))
+
+
+def test_jit_fuses_compiled_stages_and_eager_ops():
+    client = rv.XlaClient.cpu()
+    data = np.array([-2, 3], dtype=np.float32)
+    x = rv.Tensor.from_numpy(data).to_device("xla:cpu")
+    stage = client.compile(rv.make_ir(lambda t: [t.square(), t + t], x))
+    finish = client.compile_frozen(rv.make_ir(lambda a, b: a + b, [x, x]).freeze())
+
+    def chain(t):
+        a, b = stage(t)
+        return finish(a, b) + t, a
+
+    fused = client.jit(chain)
+    for fn, count in ((chain, 3), (fused, 1), (fused, 1)):
+        before = client.thread_execute_count()
+        y, sq = fn(x)
+        assert client.thread_execute_count() - before == count
+        np.testing.assert_array_equal(y.cpu().numpy(), data**2 + 3 * data)
+        np.testing.assert_array_equal(sq.cpu().numpy(), data**2)
+
+    buf = client.put(x)
+    before = client.thread_execute_count()
+    out, _ = fused.run_buffers(buf)
+    assert client.thread_execute_count() - before == 1
+    np.testing.assert_array_equal(out.to_tensor().numpy(), data**2 + 3 * data)
+
+
+def test_raw_stablehlo_requires_concrete_operands():
+    client = rv.XlaClient.cpu()
+    x = rv.Tensor.ones((4,))
+    raw = client.compile_stablehlo(rv.make_ir(lambda t: t.square(), x).stablehlo_ir())
+    with pytest.raises((ValueError, RuntimeError), match="concrete tensor"):
+        client.jit(lambda t: raw(t))(x)

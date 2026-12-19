@@ -5,6 +5,7 @@ Run with .venv/bin/python bench/compare_cpu_ops.py --threads 1
 
 For JAX vs Rivet XLA build with --features xla and run
 .venv/bin/python bench/compare_cpu_ops.py --dispatch-only --threads 1
+Add --jit to compile each entire expression with explicit tensor inputs.
 Each framework and dispatch mode gets a separate process. Depth 1 waits on
 each output. Higher depths keep independent outputs alive and wait for the
 whole group. Report median microseconds per expression, including the wait.
@@ -16,7 +17,7 @@ Large K can make scalar runs slow.
 
 linear = A @ B + bias. full = tanh(linear). tail uses a precomputed A @ B.
 Sweep K at fixed M,N to vary only the matrix product workload. Timings include
-Python eager dispatch and completion, excluding compilation and transfers.
+Python dispatch and completion, excluding compilation and transfers.
 """
 
 import argparse
@@ -99,6 +100,40 @@ def benchmark_shape(dims, upload, wait, download, options):
         "tail": (lambda: tanh(p + c), expected),
         "full": (lambda: tanh(a @ b + c), expected),
     }
+    if options.jit:
+        from functools import partial
+
+        if options.worker.startswith("jax"):
+            from jax import jit
+        else:
+            from rivet import XlaClient
+
+            jit = XlaClient.cpu().jit
+
+        # Every operand stays dynamic. Closing over device values would let
+        # XLA constant-fold the expression and distort the comparison.
+        programs = {
+            "matmul": (lambda x, y: x @ y, (a, b)),
+            "linear": (lambda x, y, bias: x @ y + bias, (a, b, c)),
+            "add_bias": (lambda x, bias: x + bias, (p, c)),
+            "square": (lambda x: square(x), (p,)),
+            "tanh": (lambda x: tanh(x), (z,)),
+            "mean_last": (lambda x: x.mean(-1), (p,)),
+            "tail": (lambda x, bias: tanh(x + bias), (p, c)),
+            "full": (lambda x, y, bias: tanh(x @ y + bias), (a, b, c)),
+        }
+        cases = {
+            name: (partial(jit(fn), *args), cases[name][1])
+            for name, (fn, args) in programs.items()
+        }
+        cases["muladd"] = (
+            partial(jit(lambda x: x * x + x), p),
+            product * product + product,
+        )
+        cases["muladd2"] = (
+            partial(jit(lambda x, y: x * y + x), p, z),
+            product * preactivation + product,
+        )
     times = {}
     for name, (op, reference) in cases.items():
         # First call also warms the XLA executable cache.
@@ -145,7 +180,8 @@ def worker(options):
 
 
 def compare_dispatch(opt, run):
-    print(f"f32 eager | CPU budget={opt.threads} | median of {opt.repeats} | us/op")
+    kind = "jit" if opt.jit else "eager"
+    print(f"f32 {kind} | CPU budget={opt.threads} | median of {opt.repeats} | us/op")
     modes = ("jax", "jax_sync", "xla", "xla_sync")
     results = [run(mode) for mode in modes]
     rows = []
@@ -161,6 +197,7 @@ def compare_dispatch(opt, run):
                     {
                         "shape": label,
                         "op": op,
+                        "execution": kind,
                         "threads": opt.threads,
                         "depth": depth,
                         "jax_async_us": ja,
@@ -209,7 +246,12 @@ def main():
         choices=("default", "blas", "scalar", "xla", "xla_sync", "jax", "jax_sync"),
         help=argparse.SUPPRESS,
     )
+    parser.add_argument(
+        "--jit", action="store_true", help="JIT each expression in --dispatch-only mode"
+    )
     opt = parser.parse_args()
+    if opt.jit and not opt.dispatch_only:
+        parser.error("--jit requires --dispatch-only")
     if opt.depths and (not opt.dispatch_only or min(opt.depths) < 1):
         parser.error("--depths needs --dispatch-only and positive group sizes")
     opt.depths = opt.depths or [1, 16]

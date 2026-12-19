@@ -66,14 +66,33 @@ impl<K: Eq + Clone, V> Cache<K, V> {
     }
 
     pub fn get<E>(&self, key: &K, build: impl FnOnce() -> Result<V, E>) -> Result<Arc<V>, E> {
+        self.get_by(|k| k == key, || key.clone(), build)
+    }
+
+    // Compare borrowed keys in place and only allocate an owned key on a miss.
+    fn get_by<E>(
+        &self,
+        matches: impl Fn(&K) -> bool,
+        own: impl FnOnce() -> K,
+        build: impl FnOnce() -> Result<V, E>,
+    ) -> Result<Arc<V>, E> {
         let cell = {
             let mut state = self.0.lock().expect("poisoned XLA cache");
-            let entry = if let Some(i) = state.entries.iter().position(|(k, _)| k == key) {
+            let found = state.entries.iter().position(|(k, _)| matches(k));
+            // The most recent ready entry needs neither LRU movement nor
+            // another reference to the single-flight cell.
+            if found == Some(0)
+                && let Some(value) = state.entries[0].1.get().cloned()
+            {
+                state.hits += 1;
+                return Ok(value);
+            }
+            let entry = if let Some(i) = found {
                 state.hits += 1;
                 state.entries.remove(i).expect("matched cache entry")
             } else {
                 state.misses += 1;
-                (key.clone(), Arc::new(OnceCell::new()))
+                (own(), Arc::new(OnceCell::new()))
             };
             let cell = entry.1.clone();
             state.entries.push_front(entry);
@@ -110,9 +129,45 @@ impl<K: Eq + Clone, V> Cache<K, V> {
     }
 }
 
+impl<S: Eq + Clone, V> Cache<Vec<S>, V> {
+    /// Look up a flat signature without constructing a temporary vector.
+    /// The field accessor must be pure as it runs under the cache lock.
+    pub fn get_signature<T, E>(
+        &self,
+        inputs: &[T],
+        spec: fn(&T) -> &S,
+        build: impl FnOnce() -> Result<V, E>,
+    ) -> Result<Arc<V>, E> {
+        self.get_by(
+            |key| key.len() == inputs.len() && inputs.iter().map(spec).eq(key),
+            || inputs.iter().map(spec).cloned().collect(),
+            build,
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn borrowed_signatures_preserve_arity_order_and_cache_hits() {
+        let cache = Cache::new();
+        let lookup = |inputs: &[u32], value| {
+            *cache
+                .get_signature::<_, ()>(inputs, |x| x, || Ok(value))
+                .unwrap()
+        };
+        assert_eq!(lookup(&[1, 2], 10), 10);
+        assert_eq!(lookup(&[1, 2], 20), 10);
+        assert_eq!(lookup(&[2, 1], 30), 30);
+        assert_eq!(lookup(&[1], 40), 40);
+        assert_eq!(lookup(&[1, 2], 50), 10);
+        assert_eq!(cache.info().hits, 2);
+        assert_eq!(cache.info().misses, 3);
+        cache.clear();
+        assert_eq!(lookup(&[1, 2], 60), 60);
+    }
 
     #[test]
     fn pending_entry_survives_lru_pressure() {

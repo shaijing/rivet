@@ -93,7 +93,16 @@ pub struct PjrtClient {
     device: PjrtDevice,
 }
 
+thread_local! {
+    static EXECUTES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 impl PjrtClient {
+    /// Successful PJRT Execute submissions by the calling thread across all devices.
+    pub fn thread_execute_count() -> u64 {
+        EXECUTES.get()
+    }
+
     /// Select CPU dispatch before first CPU use. The process-wide choice is
     /// immutable. Repeating the same choice is allowed. Defaults to async.
     pub fn set_cpu_async_dispatch(enabled: bool) -> Result<()> {
@@ -295,6 +304,7 @@ impl PjrtExecutable {
             None,
             &[],
         )?;
+        EXECUTES.set(EXECUTES.get().wrapping_add(1));
         let (results, fence) = execution.into_parts();
         self.device().track(&fence);
         if self.outputs.is_empty() {
