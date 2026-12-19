@@ -6,6 +6,11 @@ use crate::tensor::random::STEP;
 mod multinomial;
 
 impl LoweringCall<'_, '_> {
+    pub(crate) fn rng_mix(self) -> Result<()> {
+        let mixed = self.b.mix_word(self.args[0]);
+        self.finish(mixed, None)
+    }
+
     pub(crate) fn sample(self) -> Result<()> {
         let b = &mut *self.b;
         let slot = self.step.results.start;
@@ -61,6 +66,8 @@ impl LoweringCall<'_, '_> {
                     let t = words.get_type(b.ctx);
                     let mask = b.splat(t, width.wrapping_sub(1));
                     (emit!(b, AndOp, words, mask, t), b.advance(state, n as u64))
+                } else if self.lowering.target == LoweringTarget::Cuda && !prefix.is_empty() {
+                    b.parallel_integers(state, &flat, width)?
                 } else {
                     b.map_states(state, prefix, n, |b, seed, _| {
                         b.integer_samples(seed, n, Some(width))
@@ -157,6 +164,84 @@ impl Lower<'_> {
     fn uniform_array(&mut self, state: Value, shape: &[i64], stride: u64, bits: u32) -> Value {
         let words = self.words(state, shape, stride);
         self.as_uniform(words, shape, bits)
+    }
+
+    // Draw all streams and columns in parallel. The common path only tests
+    // for rejection once. On retry, compact each row stably, then fill its
+    // vacant suffix from the next words of that row's stream. No valid word
+    // is skipped and the final state includes exactly the rejected draws.
+    fn parallel_integers(
+        &mut self,
+        state: Value,
+        shape: &[i64],
+        width: u64,
+    ) -> Result<(Value, Value)> {
+        let axis = shape.len() - 1;
+        let n = shape[axis] as u64;
+        let words = self.words(state, shape, 1);
+        let end = self.advance(state, n);
+        let row = state.get_type(self.ctx);
+        let t = words.get_type(self.ctx);
+        let unsigned = tensor(self.ctx, shape, ElementType::Ui64);
+        let op = WhileOp::new(self.ctx, vec![end, words], vec![row, t]);
+        for condition in [true, false] {
+            let region = if condition {
+                op.condition_region(self.ctx)
+            } else {
+                op.body_region(self.ctx)
+            };
+            let block = BasicBlock::new(self.ctx, None, vec![row, t]);
+            block.insert_at_back(region, self.ctx);
+            let [end, words] = [0, 1].map(|i| block.deref(self.ctx).get_argument(i));
+            let mut b = Lower {
+                ctx: self.ctx,
+                block,
+                status: None,
+            };
+            let bits = emit!(b, BitcastConvertOp, words, unsigned);
+            let threshold = b.splat(unsigned, width.wrapping_neg() % width);
+            let rejected = b.cmp(bits, threshold, DType::U32, Dir::Lt)?;
+            let flags = emit!(b, ConvertOp, rejected, t);
+            let outputs = if condition {
+                let any = b.reduce(
+                    flags,
+                    shape,
+                    I64,
+                    &(0..shape.len()).collect::<Vec<_>>(),
+                    OpId::Max,
+                )?;
+                let zero = b.splat(any.get_type(b.ctx), 0);
+                vec![b.cmp(any, zero, I64, Dir::Ne)?]
+            } else {
+                let count = b.reduce(flags, shape, I64, &[axis], OpId::Sum)?;
+                let step = b.splat(row, STEP);
+                let delta = emit!(b, MultiplyOp, count, step, row);
+                let next = emit!(b, AddOp, end, delta, row);
+                // Align the last replacement with the updated state. Only
+                // the last 'count' words will be used in each row.
+                let base = b.advance(next, n.wrapping_neg());
+                let fresh = b.words(base, shape, 1);
+                let (mask, packed) = if n == 1 {
+                    (flags, words)
+                } else {
+                    b.sort_pair((flags, I64), (words, I64), axis, false)?
+                };
+                let zero = b.splat(t, 0);
+                let retry = b.cmp(mask, zero, I64, Dir::Ne)?;
+                vec![next, emit!(b, SelectOp, retry, fresh, packed, t)]
+            };
+            ReturnOp::new_many(b.ctx, outputs)
+                .get_operation()
+                .insert_at_back(block, b.ctx);
+        }
+        let ptr = op.get_operation();
+        ptr.insert_at_back(self.block, self.ctx);
+        let next = ptr.deref(self.ctx).get_result(0);
+        let accepted = ptr.deref(self.ctx).get_result(1);
+        let bits = emit!(self, BitcastConvertOp, accepted, unsigned);
+        let w = self.splat(unsigned, width);
+        let values = emit!(self, RemainderOp, bits, w, unsigned);
+        Ok((emit!(self, BitcastConvertOp, values, t), next))
     }
 
     // Variable-consumption streams cannot share a counter. Run one compiled

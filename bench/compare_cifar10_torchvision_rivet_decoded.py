@@ -12,8 +12,13 @@ Rivet materializes the training split with ``cache("decoded")`` once, then
 runs the random transforms and normalization without a decode operation.
 Use ``--worker-sweep`` to compare both Rivet normalization orders across
 worker counts using the same decoded cache.
-Use --tensor-ir to compare CPU jit(vmap(preprocess)) with both worker pipelines.
-The timed JIT loop includes raw NHWC batching, random draws, tensor imports
+Use --tensor-ir to compare jit(vmap(preprocess)) with both worker pipelines.
+Use --device cuda:0 for CUDA. Workers transfer completed batches, while
+the JIT path transfers raw NHWC bytes and runs augmentation on the GPU.
+CUDA keeps four batches in flight and prefetches two raw batches for JIT.
+Use --device-prefetch 0 --in-flight 1 for synchronous execution.
+The torchvision baseline always runs on CPU.
+The timed JIT loop includes raw NHWC batching, stream derivation, random draws
 and synchronization. The first epoch includes compilation for the tail batch.
 
 Example:
@@ -32,7 +37,9 @@ from __future__ import annotations
 import argparse
 import os
 import time
+from collections import deque
 from collections.abc import Sequence
+from itertools import islice
 from pathlib import Path
 from typing import Any
 
@@ -89,8 +96,19 @@ def _check_torch_batch(batch: Any, crop_size: int) -> int:
     return int(images.shape[0])
 
 
+def _wait_batches(pending: deque, keep: int = 0) -> None:
+    while len(pending) > keep:
+        images, labels = pending.popleft()
+        images.block_until_ready()
+        labels.block_until_ready()
+
+
 def _check_rivet_batch(
-    batch: dict[str, Any], crop_size: int, device: str | None = None
+    batch: dict[str, Any],
+    crop_size: int,
+    device: str | None,
+    pending: deque,
+    in_flight: int,
 ) -> int:
     import numpy as np
 
@@ -100,9 +118,9 @@ def _check_rivet_batch(
         assert images.device == labels.device == device
         assert images.shape[1:] == (3, crop_size, crop_size)
         assert images.dtype == "float32"
-        if device == "cpu":
-            images.block_until_ready()
-            labels.block_until_ready()
+        if device != "host":
+            pending.append((images, labels))
+            _wait_batches(pending, in_flight - 1)
         return images.shape[0]
     assert isinstance(images, np.ndarray)
     assert images.shape[1:] == (3, crop_size, crop_size)
@@ -222,6 +240,8 @@ def _bench_cached_rivet(
     *,
     to_tensor_first: bool = False,
     device: str | None = None,
+    device_prefetch: int = 0,
+    in_flight: int = 1,
 ) -> dict[str, float]:
     epoch_seconds: list[float] = []
     epoch_rows: list[int] = []
@@ -240,10 +260,12 @@ def _bench_cached_rivet(
 
         rows = 0
         start = time.perf_counter()
-        for index, output in enumerate(pipeline.execute(device=device)):
-            if batches and index >= batches:
-                break
-            rows += _check_rivet_batch(output, crop_size, device)
+        pending = deque()
+        loader = pipeline.execute(device=device, device_prefetch=device_prefetch)
+        for output in islice(loader, batches or None):
+            rows += _check_rivet_batch(output, crop_size, device, pending, in_flight)
+        _wait_batches(pending)
+        del loader
         epoch_seconds.append(time.perf_counter() - start)
         epoch_rows.append(rows)
 
@@ -266,6 +288,8 @@ def bench_rivet_decoded(
     offline: bool = False,
     storage: str = "disk",
     device: str | None = None,
+    device_prefetch: int = 0,
+    in_flight: int = 1,
 ) -> dict[str, Any]:
     cached, preparation = _load_decoded_cache(
         source,
@@ -285,6 +309,8 @@ def bench_rivet_decoded(
             padding,
             batches,
             device=device,
+            device_prefetch=device_prefetch,
+            in_flight=in_flight,
         ),
     }
 
@@ -328,6 +354,8 @@ def _run_worker_sweep(args: argparse.Namespace, workers_to_test: Sequence[int]) 
                 args.batches,
                 to_tensor_first=to_tensor_first,
                 device=args.device,
+                device_prefetch=args.device_prefetch,
+                in_flight=args.in_flight,
             )
             steady = result["steady_images_per_second"]
             if baseline is None:
@@ -347,7 +375,7 @@ def _run_tensor_ir(args: argparse.Namespace) -> None:
         storage=args.storage,
     )
     print(
-        f"CPU batch={args.batch} workers={args.workers} epochs={args.epochs} "
+        f"{args.device} batch={args.batch} workers={args.workers} epochs={args.epochs} "
         f"crop={args.crop_size} padding={args.padding} cache={preparation['cache_seconds']:.3f}s"
     )
     print(
@@ -366,7 +394,9 @@ def _run_tensor_ir(args: argparse.Namespace) -> None:
             args.padding,
             args.batches,
             to_tensor_first=to_tensor_first,
-            device="cpu",
+            device=args.device,
+            device_prefetch=args.device_prefetch,
+            in_flight=args.in_flight,
         )
         ir = _bench_tensor_ir(cached, args, to_tensor_first)
         assert ir["rows"] == worker["rows"]
@@ -387,23 +417,29 @@ def _run_tensor_ir(args: argparse.Namespace) -> None:
 def _bench_tensor_ir(
     cached: rivet.Dataset, args: argparse.Namespace, to_tensor_first: bool
 ) -> dict[str, float]:
-    import numpy as np
-
-    rng = np.random.default_rng(42)
     size = (args.crop_size, args.crop_size)
 
-    def preprocess(image, origin, mask):
-        x = image.image_crop(origin, size, padding=args.padding).image_flip(mask=mask)
+    def preprocess(image, crop_state, flip_state):
+        x, _ = image.image_random_crop(crop_state, size, padding=args.padding)
+        x, _ = x.image_random_horizontal_flip(flip_state)
         if to_tensor_first:
             return x.image_to_tensor().image_normalize(
                 CIFAR10_MEAN, CIFAR10_STD, layout="chw"
             )
         return x.image_normalize(CIFAR10_MEAN, CIFAR10_STD).image_layout("hwc", "chw")
 
-    compiled = rivet.jit(rivet.vmap(preprocess))
+    mapped = rivet.vmap(preprocess)
+
+    @rivet.jit
+    def compiled(images, crops, flips, offset):
+        size = (images.shape[0],)
+        return mapped(
+            images, crops.dynamic_slice(offset, size), flips.dynamic_slice(offset, size)
+        )
+
     epoch_seconds = []
     epoch_rows = []
-    for _ in range(args.epochs):
+    for epoch in range(args.epochs):
         pipeline = (
             cached.pipeline()
             .workers(args.workers)
@@ -412,22 +448,40 @@ def _bench_tensor_ir(
         )
         rows = 0
         start = time.perf_counter()
-        for index, output in enumerate(pipeline.execute(device="cpu")):
-            if args.batches and index >= args.batches:
-                break
+        # The decoded reader is sequential. Derive streams for its logical
+        # row IDs once per epoch. Keep the offset dynamic across batches.
+        count = len(cached)
+        if args.batches:
+            count = min(count, args.batches * args.batch)
+        ids = rivet.Tensor.arange(0, count, dtype="int64", device=args.device)
+        context = rivet.RandomContext(42, epoch)
+        crops = context.batch_states(ids, "RandomCrop")
+        flips = context.batch_states(ids, "RandomHorizontalFlip")
+        pending = deque()
+        loader = pipeline.execute(device=args.device, device_prefetch=args.ir_prefetch)
+        for output in islice(loader, args.batches or None):
             images = output["images"]
-            n, h, w, _ = images.shape
-            assert h == w and images.dtype == "uint8"
-            high = h + 2 * args.padding - args.crop_size + 1
-            origins = rivet.Tensor.from_numpy(
-                rng.integers(high, size=(n, 2), dtype=np.int32)
+            offset = rivet.Tensor([rows], dtype="int64", device=args.device)
+            output["images"] = compiled(images, crops, flips, offset)
+            rows += _check_rivet_batch(
+                output, args.crop_size, args.device, pending, args.in_flight
             )
-            mask = rivet.Tensor.from_numpy(rng.integers(2, size=n, dtype=np.uint8))
-            output["images"] = compiled(images, origins, mask)
-            rows += _check_rivet_batch(output, args.crop_size, "cpu")
+        _wait_batches(pending)
+        del loader
         epoch_seconds.append(time.perf_counter() - start)
         epoch_rows.append(rows)
     return {**_summarize(epoch_seconds, epoch_rows), "rows": float(epoch_rows[0])}
+
+
+def _output_device(value: str) -> str:
+    if value in ("host", "cpu"):
+        return value
+    if value == "cuda":
+        return "cuda:0"
+    kind, _, index = value.partition(":")
+    if kind == "cuda" and index.isascii() and index.isdecimal():
+        return f"cuda:{int(index)}"
+    raise argparse.ArgumentTypeError("expected host, cpu, cuda or cuda:N")
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -442,9 +496,20 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     add_dataset_args(parser, "--rivet-root")
     parser.add_argument(
+        "--device-prefetch",
+        type=int,
+        help="Background upload depth (CUDA JIT 2, otherwise 0)",
+    )
+    parser.add_argument(
+        "--in-flight",
+        type=int,
+        help="Submitted batches before waiting for the oldest (CUDA 4, otherwise 1)",
+    )
+    parser.add_argument(
         "--device",
-        choices=("host", "cpu"),
-        help="Return Rivet tensors and wait for CPU batches (default: NumPy)",
+        type=_output_device,
+        metavar="{host,cpu,cuda,cuda:N}",
+        help="Return Rivet tensors and wait for device batches (default: NumPy)",
     )
     parser.add_argument(
         "--s3",
@@ -462,7 +527,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--tensor-ir",
         action="store_true",
-        help="compare worker and JIT transforms on CPU",
+        help="compare worker and JIT transforms on CPU (default) or CUDA",
     )
     parser.add_argument("--batch", type=int, default=128)
     parser.add_argument("--workers", type=int, default=4)
@@ -506,11 +571,30 @@ def main() -> None:
         raise SystemExit("--offline cannot be combined with --download")
     if args.offline and args.storage == "memory":
         raise SystemExit("--offline cannot be combined with --storage memory")
+    cuda = (args.device or "").startswith("cuda:")
+    args.ir_prefetch = args.device_prefetch
+    if args.device_prefetch is None:
+        args.device_prefetch = 0
+        args.ir_prefetch = 2 if cuda else 0
+    if args.in_flight is None:
+        args.in_flight = 4 if cuda else 1
+    if args.device_prefetch < 0 or args.in_flight < 1:
+        raise SystemExit(
+            "--device-prefetch must be nonnegative and --in-flight positive"
+        )
+    if args.device_prefetch and not (args.device or args.tensor_ir):
+        raise SystemExit("--device-prefetch requires --device or --tensor-ir")
+    if cuda:
+        print(
+            f"worker_prefetch={args.device_prefetch} in_flight={args.in_flight}"
+            + (f" jit_prefetch={args.ir_prefetch}" if args.tensor_ir else "")
+        )
     if args.tensor_ir:
         if args.device == "host" or args.worker_sweep is not None or args.epochs < 2:
             raise SystemExit(
-                "--tensor-ir requires CPU, a single worker count and at least two epochs"
+                "--tensor-ir requires CPU or CUDA, a single worker count and at least two epochs"
             )
+        args.device = args.device or "cpu"
         _run_tensor_ir(args)
         return
     if args.device:
@@ -550,6 +634,8 @@ def main() -> None:
         offline=args.offline,
         storage=args.storage,
         device=args.device,
+        device_prefetch=args.device_prefetch,
+        in_flight=args.in_flight,
     )
 
     print(f"torchvision root        : {torch_root}")

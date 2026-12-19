@@ -21,7 +21,7 @@ pub use crate::pipeline::{
     Compose, ImageConcat, ImageGraphInfo, ImageOptimizationOptions, ImagePipeline, ImageTransform,
     TransformSequence,
 };
-pub use crate::runtime::{ImageDataLoader, RuntimeConfig};
+pub use crate::runtime::{ImageDataLoader, PrefetchedImageLoader, RuntimeConfig};
 pub use crate::sample::image::{
     DecodedSample, EncodedImageSample, ImageAxisOrder, ImageBatch, ImageSample,
 };

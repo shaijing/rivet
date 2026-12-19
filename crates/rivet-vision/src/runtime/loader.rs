@@ -138,7 +138,84 @@ pub struct ImageDataLoader {
     mix_failed: bool,
 }
 
+/// Ordered image batches submitted to a device by a background thread.
+pub struct PrefetchedImageLoader {
+    receiver: Option<std::sync::mpsc::Receiver<RivetResult<ImageBatch>>>,
+    worker: Option<std::thread::JoinHandle<()>>,
+}
+
+impl PrefetchedImageLoader {
+    /// Returns device tensors without waiting for their PJRT completion fences.
+    pub fn next_batch(&mut self) -> RivetResult<Option<ImageBatch>> {
+        if let Some(rx) = &self.receiver {
+            if let Ok(batch) = rx.recv() {
+                return batch.map(Some);
+            }
+            self.receiver.take();
+            if self.worker.take().unwrap().join().is_err() {
+                return Err(RivetError::Worker("device prefetch thread panicked".into()));
+            }
+        }
+        Ok(None)
+    }
+}
+
+impl Iterator for PrefetchedImageLoader {
+    type Item = RivetResult<ImageBatch>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.next_batch().transpose()
+    }
+}
+
+impl Drop for PrefetchedImageLoader {
+    fn drop(&mut self) {
+        // Disconnect before joining, including when the producer is blocked on send.
+        self.receiver.take();
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
 impl ImageDataLoader {
+    /// Prepare and upload at most `depth` batches ahead of the consumer.
+    /// This budget is independent of host worker prefetch.
+    pub fn prefetch_to_device(
+        mut self,
+        device: rivet_core::Device,
+        depth: usize,
+    ) -> RivetResult<PrefetchedImageLoader> {
+        if depth == 0 {
+            return Err(crate::errors::invalid_argument(
+                "device prefetch depth must be positive",
+            ));
+        }
+        // The producer itself holds one batch, even with a rendezvous channel.
+        let capacity = (depth - 1).min(self.graph.source.len().div_ceil(self.graph.batch.size));
+        let (tx, receiver) = std::sync::mpsc::sync_channel(capacity);
+        let worker = std::thread::Builder::new()
+            .name("rivet-device-prefetch".into())
+            .spawn(move || {
+                loop {
+                    let result = match self.next_batch() {
+                        Ok(Some(batch)) => batch.to_device(&device),
+                        Ok(None) => break,
+                        Err(error) => Err(error),
+                    };
+                    let failed = result.is_err();
+                    if tx.send(result).is_err() || failed {
+                        break;
+                    }
+                }
+            })
+            .map_err(|error| RivetError::Worker(error.to_string()))?;
+        Ok(PrefetchedImageLoader {
+            receiver: Some(receiver),
+            worker: Some(worker),
+        })
+    }
+
     pub(crate) fn new(
         graph: Arc<ImageExecutionGraph>,
         sampler: IndexSampler,
@@ -989,6 +1066,50 @@ mod tests {
             Ok(_) => panic!("expected a worker panic error"),
         };
         assert!(err.to_string().contains("panicked"), "got: {err}");
+    }
+
+    #[test]
+    fn device_prefetch_preserves_order_tail_and_exhaustion() {
+        let make = || pipeline(23, 2).batch(5, false).compile().unwrap();
+        let expected = drain(&mut make());
+        let device = rivet_core::Device::Host;
+        assert!(make().prefetch_to_device(device.clone(), 0).is_err());
+        for depth in [1, 3] {
+            let mut loader = make().prefetch_to_device(device.clone(), depth).unwrap();
+            let actual = loader.by_ref().collect::<RivetResult<Vec<_>>>().unwrap();
+            assert_batches_equal(&expected, &actual);
+            assert!(loader.next_batch().unwrap().is_none());
+            let mut early = make().prefetch_to_device(device.clone(), depth).unwrap();
+            assert!(early.next_batch().unwrap().is_some());
+            drop(early);
+        }
+    }
+
+    #[test]
+    fn device_prefetch_forwards_worker_error_once() {
+        let dataset = Arc::new(SampleDataset {
+            len: 20,
+            err_at: Some(1),
+            panic_at: None,
+            slow_first_batch_ms: 0,
+        });
+        let mut loader = ImagePipeline::new(dataset)
+            .decode_image()
+            .workers(2)
+            .batch(4, false)
+            .compile()
+            .unwrap()
+            .prefetch_to_device(rivet_core::Device::Host, 1)
+            .unwrap();
+        assert!(
+            loader
+                .next_batch()
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("boom")
+        );
+        assert!(loader.next_batch().unwrap().is_none());
     }
 
     #[test]

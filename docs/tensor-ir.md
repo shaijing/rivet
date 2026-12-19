@@ -209,7 +209,60 @@ an explicit sample function use HWC or CHW.
 Call `batch` inside the same traced function as the model to give XLA
 the opportunity to fuse operations across that boundary. Actual fusion depends
 on the backend. The existing DataLoader worker transforms continue to run on
-the host. The caller supplies random draws for origins and masks.
+the host.
+
+### Reproducible random image transforms
+
+To draw windows and flip decisions inside the compiled program, pass logical
+sample IDs as I64 tensors. Keep each ID paired with its image when shuffling.
+
+```python
+context = rv.RandomContext(42, epoch=3)
+
+def augment(image, sample_id):
+    crop = context.batch_states(sample_id, "RandomCrop")
+    flip = context.batch_states(sample_id, "RandomHorizontalFlip")
+    image, crop = image.image_random_crop(crop, (32, 32), padding=4)
+    image, flip = image.image_random_horizontal_flip(flip, probability=0.5)
+    return image, crop, flip
+
+compiled = rv.jit(rv.vmap(augment))
+```
+
+Rust exposes `rivet_vision::pipeline::op::SampleContext::batch_states`
+with a `RandomContext`, a tensor of IDs and an `OpKey`. The result preserves
+the IDs' shape and device. Each element contains the same 64 state bits as
+the corresponding Host stream. Repeated IDs replay the same decisions. Use
+the zero-based `occurrence` to distinguish operators of the same kind.
+The context in the example is fixed at trace time. To reuse a compiled
+function across epochs, derive the states with `context.with_epoch(epoch)`
+outside the function and pass the two state tensors as runtime inputs.
+
+Both transforms return the image and the next state. A scalar state shares
+a decision across the batch. Pass a vector of length B for independent draws.
+Crop sizes use [height, width] with symmetric zero padding. The sampler draws
+top then left, even for a single valid window. Flip consumes one F64 draw
+even at probabilities 0 and 1.
+
+CUDA draws integer candidates for all batched streams together. When a
+candidate is rejected, each stream retains its accepted draws in order and
+refills only its missing positions. The returned state counts every draw,
+including rejections.
+
+### Overlapping image uploads and execution
+
+Use `pipeline.execute(device="cuda:0", device_prefetch=2)` in Python or
+`loader.prefetch_to_device(device, 2)?` on a compiled Rust image loader.
+The producer prepares and submits up to two batches ahead, including the
+batch being transferred. This limit is independent of host worker prefetch.
+The iterator preserves sampler order and stops after a producer error.
+Dropping it disconnects the queue and joins the producer.
+
+Consume the returned tensors directly in compiled operations. PJRT tracks
+readiness. To bound device work, retain a small queue of results, wait for
+the oldest result when the queue fills, then drain it before ending a timer.
+The decoded CIFAR benchmark accepts `--device-prefetch 0 --in-flight 1`
+for a synchronous comparison.
 
 ### Tensor IR coverage
 

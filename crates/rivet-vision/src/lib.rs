@@ -37,7 +37,7 @@ pub use rivet_core::Generator;
 pub use rivet_data::random::{
     OpKey, RNG_ALGORITHM_VERSION, RandomContext, RandomDomain, SampleKey,
 };
-pub use runtime::ImageDataLoader;
+pub use runtime::{ImageDataLoader, PrefetchedImageLoader};
 pub use sample::image::{
     DecodedSample, EncodedImageSample, ImageAxisOrder, ImageBatch, ImageSample,
 };

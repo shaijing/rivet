@@ -138,3 +138,79 @@ pub fn normalize(x: &Tensor, config: &NormalizeConfig, order: ImageAxisOrder) ->
         }
     })
 }
+
+fn check_stream(x: &Tensor, state: &Tensor) -> Result<()> {
+    if !matches!(x.rank(), 3 | 4) {
+        return Err(invalid("expected a rank-3 image or rank-4 batch"));
+    }
+    if state.dtype() != DType::I64
+        || !(state.rank() == 0 || (x.rank() == 4 && state.dims() == &x.dims()[..1]))
+    {
+        return Err(invalid(
+            "expected a scalar i64 state or one i64 state per image",
+        ));
+    }
+    if x.device() != state.device() {
+        return Err(invalid("image and RNG state must be on the same device"));
+    }
+    Ok(())
+}
+
+/// Draw a [top, left] window in the symmetrically zero-padded image.
+/// Size is [height, width]. A scalar state shares one window across a batch.
+/// A vector of states selects independent windows and returns one next state per image.
+pub fn random_crop(
+    x: &Tensor,
+    state: &Tensor,
+    size: [usize; 2],
+    padding: usize,
+    order: ImageAxisOrder,
+) -> Result<(Tensor, Tensor)> {
+    check_stream(x, state)?;
+    if size.contains(&0) {
+        return Err(invalid("crop dimensions must be positive"));
+    }
+    let start = x.rank() - 3 + usize::from(order == Chw);
+    let extent = |axis: usize| -> Result<i128> {
+        let padded = x.dims()[start + axis]
+            .checked_add(padding)
+            .and_then(|v| v.checked_add(padding))
+            .filter(|&v| v <= i64::MAX as usize)
+            .ok_or(Error::RangeOverflow)?;
+        let last = padded
+            .checked_sub(size[axis])
+            .ok_or(invalid("crop exceeds padded image"))?;
+        Ok(last as i128 + 1)
+    };
+    let (h, w) = (extent(0)?, extent(1)?);
+    // Match the Host generator's y/x order, including single-window draws.
+    let (origins, next) = if h == w {
+        state.rng_randint(0, h, [2], DType::I64)?
+    } else {
+        let (y, next) = state.rng_randint(0, h, [], DType::I64)?;
+        let (x, next) = next.rng_randint(0, w, [], DType::I64)?;
+        (Tensor::stack(&[&y, &x], state.rank())?, next)
+    };
+    Ok((crop(x, &origins, size, padding, order)?, next))
+}
+
+/// Flip horizontally with the same F64 draw as Generator::gen_bool.
+/// A scalar state shares one decision across a batch. Probabilities zero
+/// and one still advance each stream by one word.
+pub fn random_horizontal_flip(
+    x: &Tensor,
+    state: &Tensor,
+    probability: f64,
+    order: ImageAxisOrder,
+) -> Result<(Tensor, Tensor)> {
+    check_stream(x, state)?;
+    if !(0.0..=1.0).contains(&probability) {
+        return Err(invalid("probability must be finite and in [0, 1]"));
+    }
+    let (u, next) = state.rng_rand([], DType::F64)?;
+    let mask = u.lt_scalar(probability)?;
+    Ok((
+        flip(x, FlipDirection::Horizontal, Some(&mask), order)?,
+        next,
+    ))
+}

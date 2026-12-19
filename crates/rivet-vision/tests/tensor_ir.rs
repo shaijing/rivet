@@ -72,3 +72,68 @@ fn batch_convenience_and_explicit_maps_use_the_same_sample_program() -> Result<(
     assert!(!hlo.contains("custom_call"));
     Ok(())
 }
+
+#[test]
+fn random_image_ir_matches_host_streams_and_pixels() -> rivet_vision::VisionResult<()> {
+    use rivet_vision::{
+        DecodedSample, ImageSample, OpKey, RandomContext, SampleKey,
+        pipeline::op::SampleContext,
+        transforms::{RandomCropConfig, RandomHorizontalFlipConfig},
+    };
+    let random = RandomContext::new(u64::MAX).with_epoch(3);
+    let crop_key = OpKey::from_parts("RandomCrop", 1);
+    let flip_key = OpKey::from_parts("RandomHorizontalFlip", 0);
+    let ids = [7i64, 0, 7, -1];
+    let samples = Tensor::from_slice(&ids, ids.len(), &Device::Cpu)?;
+    let data = (0..60u8).collect::<Vec<_>>();
+    let x = Tensor::from_vec(data.repeat(ids.len()), (ids.len(), 4, 5, 3), &Device::Cpu)?;
+    for (h, w, pad) in [(3, 4, 1), (2, 4, 2), (4, 5, 0)] {
+        let augment = |xs: &[Tensor]| {
+            let crop = SampleContext::batch_states(random, &xs[1], crop_key)?;
+            let flip = SampleContext::batch_states(random, &xs[1], flip_key)?;
+            let (image, crop_next) = tensor::random_crop(&xs[0], &crop, [h, w], pad, Hwc)?;
+            let (image, flip_next) = tensor::random_horizontal_flip(&image, &flip, 0.5, Hwc)?;
+            Ok([image, crop_next, flip_next])
+        };
+        let ir = make_ir(augment, &[x.spec().clone(), samples.spec().clone()])?;
+        let hlo = ir.stablehlo_ir()?;
+        assert!(!hlo.contains("custom_call"));
+        for op in [
+            "stablehlo.xor",
+            "stablehlo.gather",
+            "stablehlo.reverse",
+            "stablehlo.select",
+        ] {
+            assert!(hlo.contains(op), "missing {op}");
+        }
+        let [out, crops, flips] = augment(&[x.clone(), samples.clone()])?;
+        let mut expected = Vec::new();
+        let mut crop_states = Vec::new();
+        let mut flip_states = Vec::new();
+        for id in ids {
+            let ctx = SampleContext {
+                random,
+                sample_key: SampleKey::from_u64(id as u64),
+            };
+            let mut crop = ctx.stream(crop_key);
+            let mut flip = ctx.stream(flip_key);
+            let sample = ImageSample::Decoded(DecodedSample {
+                image: Tensor::from_slice(&data, (4, 5, 3), &Device::Host)?,
+                label: 0,
+            });
+            let sample = RandomCropConfig::new(w as u32, h as u32, pad as u32)
+                .apply(sample, &mut crop, Hwc)?;
+            let image = RandomHorizontalFlipConfig::new(0.5)
+                .apply(sample, &mut flip)?
+                .into_decoded()?
+                .image;
+            expected.extend(image.to_vec::<u8>()?);
+            crop_states.push(crop.state() as i64);
+            flip_states.push(flip.state() as i64);
+        }
+        assert_eq!(out.to_vec::<u8>()?, expected);
+        assert_eq!(crops.to_vec::<i64>()?, crop_states);
+        assert_eq!(flips.to_vec::<i64>()?, flip_states);
+    }
+    Ok(())
+}

@@ -15,17 +15,41 @@ use std::sync::Arc;
 #[pyclass(name = "_DataLoader")]
 pub(crate) struct PyDataLoader {
     inner: Option<ImageDataLoader>,
+    prefetched: Option<std::sync::Mutex<rivet_vision::PrefetchedImageLoader>>,
+    views: usize,
 }
 
 impl PyDataLoader {
     pub(crate) fn from_inner(inner: ImageDataLoader) -> Self {
-        Self { inner: Some(inner) }
+        Self {
+            views: inner.info.views_per_sample,
+            inner: Some(inner),
+            prefetched: None,
+        }
+    }
+
+    fn pull_host(&mut self) -> rivet_vision::api::VisionResult<Option<ImageBatch>> {
+        let batch = self.pull()?;
+        if self.prefetched.is_some() {
+            batch
+                .map(|b| b.to_device(&rivet_core::Device::Host))
+                .transpose()
+        } else {
+            Ok(batch)
+        }
+    }
+
+    fn pull(&mut self) -> rivet_vision::api::VisionResult<Option<ImageBatch>> {
+        match &mut self.prefetched {
+            Some(loader) => loader.get_mut().unwrap().next_batch(),
+            None => self.inner.as_mut().expect("live data loader").next_batch(),
+        }
     }
 }
 
 impl Drop for PyDataLoader {
     fn drop(&mut self) {
-        let mut inner = self.inner.take();
+        let mut inner = Some((self.inner.take(), self.prefetched.take()));
         // Native workers may need to attach to finish an in-flight callback.
         Python::try_attach(|py| py.detach(|| drop(inner.take())));
     }
@@ -44,17 +68,29 @@ impl PyDataLoader {
         ))
     }
 
+    fn prefetch_to_device(&mut self, py: Python<'_>, device: &str, depth: usize) -> PyResult<()> {
+        let device = crate::tensor::device_from_name(device)?;
+        let inner = self
+            .inner
+            .take()
+            .ok_or_else(|| to_py_err(invalid_argument("device prefetch already enabled")))?;
+        let loader = py
+            .detach(move || inner.prefetch_to_device(device, depth))
+            .map_err(to_py_err)?;
+        self.prefetched = Some(std::sync::Mutex::new(loader));
+        Ok(())
+    }
+
     fn __iter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
         slf
     }
 
     fn __next__(&mut self, py: Python<'_>) -> PyResult<Option<Py<PyDict>>> {
-        let inner = self.inner.as_mut().expect("live data loader");
-        let batch = py.detach(|| inner.next_batch()).map_err(to_py_err)?;
+        let batch = py.detach(|| self.pull_host()).map_err(to_py_err)?;
 
         batch
             .map(|batch| {
-                let count = inner.info.views_per_sample;
+                let count = self.views;
                 let source_count = batch.images.dims()[0] / count;
                 annotate_views(py, image_batch_to_py(py, batch)?, count, source_count)
             })
@@ -63,18 +99,22 @@ impl PyDataLoader {
 
     fn next_tensors(&mut self, py: Python<'_>, device: &str) -> PyResult<Option<Py<PyDict>>> {
         let device = crate::tensor::device_from_name(device)?;
-        let inner = self.inner.as_mut().expect("live data loader");
         let batch = py
             .detach(|| {
-                inner
-                    .next_batch()?
-                    .map(|batch| batch.to_device(&device))
+                self.pull()?
+                    .map(|batch| {
+                        if batch.images.device() == &device && batch.labels.device() == &device {
+                            Ok(batch)
+                        } else {
+                            batch.to_device(&device)
+                        }
+                    })
                     .transpose()
             })
             .map_err(to_py_err)?;
         batch
             .map(|batch| {
-                let count = inner.info.views_per_sample;
+                let count = self.views;
                 let source_count = batch.images.dims()[0] / count;
                 annotate_views(
                     py,
@@ -87,11 +127,10 @@ impl PyDataLoader {
     }
 
     fn next_dlpack(&mut self, py: Python<'_>) -> PyResult<Option<Py<PyDict>>> {
-        let inner = self.inner.as_mut().expect("live data loader");
-        let batch = py.detach(|| inner.next_batch()).map_err(to_py_err)?;
+        let batch = py.detach(|| self.pull_host()).map_err(to_py_err)?;
         batch
             .map(|batch| {
-                let count = inner.info.views_per_sample;
+                let count = self.views;
                 let source_count = batch.images.dims()[0] / count;
                 annotate_views(py, image_batch_to_dlpack(py, batch)?, count, source_count)
             })

@@ -83,7 +83,9 @@ class Pipeline:
             x, y = scale_range["x"], scale_range["y"]
         else:
             x, y = scale_range, None
-        return Pipeline(self._inner.random_scale(x, y, interpolation), as_numpy=self.as_numpy)
+        return Pipeline(
+            self._inner.random_scale(x, y, interpolation), as_numpy=self.as_numpy
+        )
 
     def longest_max_size(
         self,
@@ -98,8 +100,14 @@ class Pipeline:
         None leaves one axis unconstrained. The limiting axis is reached when
         upscaling or downscaling. Structured masks use nearest sampling.
         """
-        sizes = None if max_size is None else ([max_size] if isinstance(max_size, int) else list(max_size))
-        inner = self._inner.longest_max_size(sizes, max_size_hw=max_size_hw, interpolation=interpolation)
+        sizes = (
+            None
+            if max_size is None
+            else ([max_size] if isinstance(max_size, int) else list(max_size))
+        )
+        inner = self._inner.longest_max_size(
+            sizes, max_size_hw=max_size_hw, interpolation=interpolation
+        )
         return Pipeline(inner, as_numpy=self.as_numpy)
 
     def pad_if_needed(
@@ -121,22 +129,32 @@ class Pipeline:
         use fill_mask for constant padding.
         """
         inner = self._inner.pad_if_needed(
-            min_height, min_width, pad_height_divisor=pad_height_divisor,
-            pad_width_divisor=pad_width_divisor, position=position,
-            padding_mode=padding_mode, fill=_normalize_fill(fill), fill_mask=fill_mask,
+            min_height,
+            min_width,
+            pad_height_divisor=pad_height_divisor,
+            pad_width_divisor=pad_width_divisor,
+            position=position,
+            padding_mode=padding_mode,
+            fill=_normalize_fill(fill),
+            fill_mask=fill_mask,
         )
         return Pipeline(inner, as_numpy=self.as_numpy)
 
     def random_crop_from_borders(
-        self, crop_left: float = 0.1, crop_right: float = 0.1,
-        crop_top: float = 0.1, crop_bottom: float = 0.1,
+        self,
+        crop_left: float = 0.1,
+        crop_right: float = 0.1,
+        crop_top: float = 0.1,
+        crop_bottom: float = 0.1,
     ) -> Pipeline:
         """Remove random border strips up to the given fractions of each axis.
 
         Output dimensions may vary by sample. At least one pixel is kept
         on each axis. Structured composition crops image and annotations.
         """
-        inner = self._inner.random_crop_from_borders(crop_left, crop_right, crop_top, crop_bottom)
+        inner = self._inner.random_crop_from_borders(
+            crop_left, crop_right, crop_top, crop_bottom
+        )
         return Pipeline(inner, as_numpy=self.as_numpy)
 
     def crop_and_pad(
@@ -161,12 +179,16 @@ class Pipeline:
         With keep_size, uint8 RGB is required and masks resize by nearest neighbor.
         """
         inner = self._inner.crop_and_pad(
-            _crop_pad_side_ranges(px), _crop_pad_side_ranges(percent),
+            _crop_pad_side_ranges(px),
+            _crop_pad_side_ranges(percent),
             None if px_choices is None else list(px_choices),
             None if percent_choices is None else list(percent_choices),
-            keep_size=keep_size, sample_independently=sample_independently,
-            padding_mode=padding_mode, fill=_normalize_fill(fill),
-            fill_mask=fill_mask, interpolation=interpolation,
+            keep_size=keep_size,
+            sample_independently=sample_independently,
+            padding_mode=padding_mode,
+            fill=_normalize_fill(fill),
+            fill_mask=fill_mask,
+            interpolation=interpolation,
         )
         return Pipeline(inner, as_numpy=self.as_numpy)
 
@@ -467,7 +489,9 @@ class Pipeline:
         Structured composition also supports CHW and resizes masks with
         nearest-neighbor sampling.
         """
-        inner = self._inner.random_sized_crop(min_max_height, size, w2h_ratio, interpolation)
+        inner = self._inner.random_sized_crop(
+            min_max_height, size, w2h_ratio, interpolation
+        )
         return Pipeline(inner, as_numpy=self.as_numpy)
 
     def random_resized_crop(self, width: int, height: int) -> Pipeline:
@@ -524,7 +548,13 @@ class Pipeline:
         )
 
     def lambda_transform(
-        self, image=None, *, mask=None, bboxes=None, keypoints=None, labels=None,
+        self,
+        image=None,
+        *,
+        mask=None,
+        bboxes=None,
+        keypoints=None,
+        labels=None,
         probability: float = 1.0,
     ) -> Pipeline:
         """Apply optional per-target callbacks at this position in the transform.
@@ -533,7 +563,9 @@ class Pipeline:
         seed keyword. Return an array with the same shape and dtype.
         Calls may run on loader workers. Use the seed for reproducible sampling.
         """
-        inner = self._inner.lambda_transform(image, mask, bboxes, keypoints, labels, probability)
+        inner = self._inner.lambda_transform(
+            image, mask, bboxes, keypoints, labels, probability
+        )
         return Pipeline(inner, as_numpy=self.as_numpy)
 
     def compose(self, sequence: Transform) -> Pipeline:
@@ -653,7 +685,13 @@ class Pipeline:
 
     def annotation_artifacts(
         self,
-        element_types: Iterable[str] = ("text", "rectangle", "arrow", "line", "callout"),
+        element_types: Iterable[str] = (
+            "text",
+            "rectangle",
+            "arrow",
+            "line",
+            "callout",
+        ),
         element_probabilities: Iterable[float] | None = None,
         *,
         count_range: tuple[int, int] = (1, 3),
@@ -669,13 +707,21 @@ class Pipeline:
         """
         types = list(element_types)
         weights = (
-            [0.35, 0.2, 0.2, 0.15, 0.1]
-            if types == ["text", "rectangle", "arrow", "line", "callout"]
-            else [1.0] * len(types)
-        ) if element_probabilities is None else list(element_probabilities)
+            (
+                [0.35, 0.2, 0.2, 0.15, 0.1]
+                if types == ["text", "rectangle", "arrow", "line", "callout"]
+                else [1.0] * len(types)
+            )
+            if element_probabilities is None
+            else list(element_probabilities)
+        )
         inner = self._inner.annotation_artifacts(
-            types, weights, count_range=count_range, thickness_range=thickness_range,
-            corner_prob=corner_prob, black_white_prob=black_white_prob,
+            types,
+            weights,
+            count_range=count_range,
+            thickness_range=thickness_range,
+            corner_prob=corner_prob,
+            black_white_prob=black_white_prob,
         )
         return Pipeline(inner, as_numpy=self.as_numpy)
 
@@ -688,7 +734,9 @@ class Pipeline:
         normalized float32 HWC with matching reference channels. Beta in
         [0, 0.5] controls the frequency window; zero keeps the input.
         """
-        return Pipeline(self._inner.fda(list(references), beta_range), as_numpy=self.as_numpy)
+        return Pipeline(
+            self._inner.fda(list(references), beta_range), as_numpy=self.as_numpy
+        )
 
     def pixel_distribution_adaptation(
         self,
@@ -702,11 +750,15 @@ class Pipeline:
         pca, standard (mean and spread), and minmax. Constant source axes
         use the target center or minimum. Output is blended and clipped.
         """
-        inner = self._inner.pixel_distribution_adaptation(list(references), blend_range, transform_type)
+        inner = self._inner.pixel_distribution_adaptation(
+            list(references), blend_range, transform_type
+        )
         return Pipeline(inner, as_numpy=self.as_numpy)
 
     def histogram_matching(
-        self, references: Iterable[NDArray], blend_range: tuple[float, float] = (0.5, 1.0)
+        self,
+        references: Iterable[NDArray],
+        blend_range: tuple[float, float] = (0.5, 1.0),
     ) -> Pipeline:
         """Match channel histograms to a seeded choice of decoded NumPy references.
 
@@ -714,7 +766,10 @@ class Pipeline:
         channel counts must match the HWC input. A blend of zero is identity.
         Float32 histogram matching uses 1024 intensity bins.
         """
-        return Pipeline(self._inner.histogram_matching(list(references), blend_range), as_numpy=self.as_numpy)
+        return Pipeline(
+            self._inner.histogram_matching(list(references), blend_range),
+            as_numpy=self.as_numpy,
+        )
 
     def water_refraction(
         self,
@@ -733,8 +788,12 @@ class Pipeline:
         amplitude is identity, and out-of-bounds samples use constant fill.
         """
         inner = self._inner.water_refraction(
-            amplitude_range, wavelength_range, num_waves_range,
-            interpolation=interpolation, fill=fill, fill_mask=fill_mask,
+            amplitude_range,
+            wavelength_range,
+            num_waves_range,
+            interpolation=interpolation,
+            fill=fill,
+            fill_mask=fill_mask,
         )
         return Pipeline(inner, as_numpy=self.as_numpy)
 
@@ -748,7 +807,12 @@ class Pipeline:
         return Pipeline(self._inner.random_grid_shuffle(grid), as_numpy=self.as_numpy)
 
     def pixel_spread(
-        self, radius: int = 2, *, padding_mode: str = "reflect", fill: int = 0, fill_mask: int = 0,
+        self,
+        radius: int = 2,
+        *,
+        padding_mode: str = "reflect",
+        fill: int = 0,
+        fill_mask: int = 0,
     ) -> Pipeline:
         """Sample each output pixel from a seeded square neighborhood.
 
@@ -756,7 +820,9 @@ class Pipeline:
         and masks use the same integer map. A keypoint uses the closest
         output pixel sampling its source, or stays put if none does.
         """
-        inner = self._inner.pixel_spread(radius, padding_mode=padding_mode, fill=fill, fill_mask=fill_mask)
+        inner = self._inner.pixel_spread(
+            radius, padding_mode=padding_mode, fill=fill, fill_mask=fill_mask
+        )
         return Pipeline(inner, as_numpy=self.as_numpy)
 
     def thin_plate_spline(
@@ -776,8 +842,11 @@ class Pipeline:
         the same spline used for image sampling.
         """
         inner = self._inner.thin_plate_spline(
-            scale_range, num_control_points, interpolation=interpolation,
-            fill=fill, fill_mask=fill_mask,
+            scale_range,
+            num_control_points,
+            interpolation=interpolation,
+            fill=fill,
+            fill_mask=fill_mask,
         )
         return Pipeline(inner, as_numpy=self.as_numpy)
 
@@ -797,7 +866,11 @@ class Pipeline:
         Structured masks and keypoints use the same control grid.
         """
         inner = self._inner.grid_elastic_deform(
-            num_grid_xy, magnitude, interpolation=interpolation, fill=fill, fill_mask=fill_mask
+            num_grid_xy,
+            magnitude,
+            interpolation=interpolation,
+            fill=fill,
+            fill_mask=fill_mask,
         )
         return Pipeline(inner, as_numpy=self.as_numpy)
 
@@ -820,15 +893,25 @@ class Pipeline:
         of the same triangle mapping.
         """
         inner = self._inner.piecewise_affine(
-            scale_range, nb_rows_range, nb_cols_range, absolute_scale=absolute_scale,
-            interpolation=interpolation, fill=fill, fill_mask=fill_mask,
+            scale_range,
+            nb_rows_range,
+            nb_cols_range,
+            absolute_scale=absolute_scale,
+            interpolation=interpolation,
+            fill=fill,
+            fill_mask=fill_mask,
         )
         return Pipeline(inner, as_numpy=self.as_numpy)
 
     def grid_distortion(
-        self, num_steps: int = 5, distort_range: tuple[float, float] = (-0.3, 0.3),
-        *, normalized: bool = True, interpolation: str = "bilinear",
-        fill: int = 0, fill_mask: int = 0,
+        self,
+        num_steps: int = 5,
+        distort_range: tuple[float, float] = (-0.3, 0.3),
+        *,
+        normalized: bool = True,
+        interpolation: str = "bilinear",
+        fill: int = 0,
+        fill_mask: int = 0,
     ) -> Pipeline:
         """Apply seeded piecewise-linear distortion to uint8 HWC or CHW.
 
@@ -837,14 +920,23 @@ class Pipeline:
         nearest sampling, and boxes bound their visible output pixels.
         """
         inner = self._inner.grid_distortion(
-            num_steps, distort_range, normalized=normalized,
-            interpolation=interpolation, fill=fill, fill_mask=fill_mask,
+            num_steps,
+            distort_range,
+            normalized=normalized,
+            interpolation=interpolation,
+            fill=fill,
+            fill_mask=fill_mask,
         )
         return Pipeline(inner, as_numpy=self.as_numpy)
 
     def optical_distortion(
-        self, distort_range: tuple[float, float] = (-0.05, 0.05), mode: str = "camera",
-        *, interpolation: str = "bilinear", fill: int = 0, fill_mask: int = 0,
+        self,
+        distort_range: tuple[float, float] = (-0.05, 0.05),
+        mode: str = "camera",
+        *,
+        interpolation: str = "bilinear",
+        fill: int = 0,
+        fill_mask: int = 0,
     ) -> Pipeline:
         """Apply a seeded uint8 radial warp in HWC or CHW layout.
 
@@ -853,7 +945,11 @@ class Pipeline:
         and boxes bound visible output pixel centers.
         """
         inner = self._inner.optical_distortion(
-            distort_range, mode, interpolation=interpolation, fill=fill, fill_mask=fill_mask
+            distort_range,
+            mode,
+            interpolation=interpolation,
+            fill=fill,
+            fill_mask=fill_mask,
         )
         return Pipeline(inner, as_numpy=self.as_numpy)
 
@@ -882,7 +978,9 @@ class Pipeline:
         plane, so semantic class IDs are ordered by their numeric value.
         """
         size = (scale, scale) if isinstance(scale, int) else scale
-        return Pipeline(self._inner.morphological(size, operation), as_numpy=self.as_numpy)
+        return Pipeline(
+            self._inner.morphological(size, operation), as_numpy=self.as_numpy
+        )
 
     def safe_rotate(
         self,
@@ -898,7 +996,10 @@ class Pipeline:
         image use constant fill. Structured masks use nearest sampling.
         """
         inner = self._inner.safe_rotate(
-            angle_range, interpolation=interpolation, fill=_normalize_fill(fill), fill_mask=fill_mask
+            angle_range,
+            interpolation=interpolation,
+            fill=_normalize_fill(fill),
+            fill_mask=fill_mask,
         )
         return Pipeline(inner, as_numpy=self.as_numpy)
 
@@ -909,7 +1010,9 @@ class Pipeline:
         h (mirror across the horizontal axis), t, or hvt. None samples
         uniformly. Axis-swapping elements also work on rectangular images.
         """
-        return Pipeline(self._inner.square_symmetry(group_element), as_numpy=self.as_numpy)
+        return Pipeline(
+            self._inner.square_symmetry(group_element), as_numpy=self.as_numpy
+        )
 
     def d4(self, group_element: str | None = None) -> Pipeline:
         """Alias for square_symmetry."""
@@ -1057,7 +1160,10 @@ class Pipeline:
         )
 
     def additive_noise(
-        self, noise_type: str = "uniform", spatial_mode: str = "constant", *,
+        self,
+        noise_type: str = "uniform",
+        spatial_mode: str = "constant",
+        *,
         ranges: list[tuple[float, float]] | None = None,
         mean_range: tuple[float, float] = (0.0, 0.0),
         scale_range: tuple[float, float] = (0.1, 0.1),
@@ -1080,10 +1186,17 @@ class Pipeline:
         Set per_channel in patch mode to sample each channel independently.
         """
         inner = self._inner.additive_noise(
-            noise_type, spatial_mode, ranges=ranges, mean_range=mean_range,
-            scale_range=scale_range, alpha_range=alpha_range, beta_range=beta_range,
-            patch_count_range=patch_count_range, patch_height_range=patch_height_range,
-            patch_width_range=patch_width_range, per_channel=per_channel,
+            noise_type,
+            spatial_mode,
+            ranges=ranges,
+            mean_range=mean_range,
+            scale_range=scale_range,
+            alpha_range=alpha_range,
+            beta_range=beta_range,
+            patch_count_range=patch_count_range,
+            patch_height_range=patch_height_range,
+            patch_width_range=patch_width_range,
+            per_channel=per_channel,
         )
         return Pipeline(inner, as_numpy=self.as_numpy)
 
@@ -1119,7 +1232,14 @@ class Pipeline:
         Angles are fractions of a turn, radius is in pixels, and color is RGB.
         Set physics_based for diffraction rays and screen blending.
         """
-        inner = self._inner.random_sun_flare(flare_roi, angle_range, num_flare_circles_range, src_radius, src_color, physics_based)
+        inner = self._inner.random_sun_flare(
+            flare_roi,
+            angle_range,
+            num_flare_circles_range,
+            src_radius,
+            src_color,
+            physics_based,
+        )
         return Pipeline(inner, as_numpy=self.as_numpy)
 
     def lens_flare(
@@ -1135,7 +1255,9 @@ class Pipeline:
         Source-position coordinates and bloom radius are normalized.
         Ghosts and starburst rays use screen blending.
         """
-        inner = self._inner.lens_flare(flare_roi, num_ghosts_range, intensity_range, num_rays_range, bloom_range)
+        inner = self._inner.lens_flare(
+            flare_roi, num_ghosts_range, intensity_range, num_rays_range, bloom_range
+        )
         return Pipeline(inner, as_numpy=self.as_numpy)
 
     def random_brightness_contrast(
@@ -1155,7 +1277,9 @@ class Pipeline:
         that maps [0, 1] into [0, 1].
         """
         inner = self._inner.random_brightness_contrast(
-            brightness_range, contrast_range, brightness_by_max=brightness_by_max,
+            brightness_range,
+            contrast_range,
+            brightness_by_max=brightness_by_max,
             ensure_safe_output=ensure_safe_output,
         )
         return Pipeline(inner, as_numpy=self.as_numpy)
@@ -1187,7 +1311,9 @@ class Pipeline:
         image. Mean cell luma controls radius. Edge cells use their actual
         dimensions. A blend of one keeps the original.
         """
-        return Pipeline(self._inner.halftone(dot_size_range, blend_range), as_numpy=self.as_numpy)
+        return Pipeline(
+            self._inner.halftone(dot_size_range, blend_range), as_numpy=self.as_numpy
+        )
 
     def dithering(
         self,
@@ -1206,8 +1332,13 @@ class Pipeline:
         Grayscale repeats dithered luma across the input channels.
         """
         inner = self._inner.dithering(
-            method, n_colors, color_mode, error_diffusion_algorithm,
-            bayer_matrix_size, serpentine, noise_range,
+            method,
+            n_colors,
+            color_mode,
+            error_diffusion_algorithm,
+            bayer_matrix_size,
+            serpentine,
+            noise_range,
         )
         return Pipeline(inner, as_numpy=self.as_numpy)
 
@@ -1221,7 +1352,10 @@ class Pipeline:
         Sample an odd kernel size and a cutoff in radians per pixel from
         (0, pi). Use reflected borders and clip the final output.
         """
-        return Pipeline(self._inner.ringing_overshoot(blur_range, cutoff_range), as_numpy=self.as_numpy)
+        return Pipeline(
+            self._inner.ringing_overshoot(blur_range, cutoff_range),
+            as_numpy=self.as_numpy,
+        )
 
     def enhance(
         self, mode: str = "edge", alpha_range: tuple[float, float] = (0.5, 1.0)
@@ -1245,7 +1379,9 @@ class Pipeline:
         with the original; strength scales the diagonal differences.
         The filter uses reflected borders and clips its final output.
         """
-        return Pipeline(self._inner.emboss(alpha_range, strength_range), as_numpy=self.as_numpy)
+        return Pipeline(
+            self._inner.emboss(alpha_range, strength_range), as_numpy=self.as_numpy
+        )
 
     def exposure_matching(
         self,
@@ -1272,8 +1408,14 @@ class Pipeline:
 
     def colorize(
         self,
-        black_range: tuple[tuple[int, int, int], tuple[int, int, int]] = ((0, 0, 0), (0, 0, 0)),
-        white_range: tuple[tuple[int, int, int], tuple[int, int, int]] = ((255, 255, 255), (255, 255, 255)),
+        black_range: tuple[tuple[int, int, int], tuple[int, int, int]] = (
+            (0, 0, 0),
+            (0, 0, 0),
+        ),
+        white_range: tuple[tuple[int, int, int], tuple[int, int, int]] = (
+            (255, 255, 255),
+            (255, 255, 255),
+        ),
         mid_range: tuple[tuple[int, int, int], tuple[int, int, int]] | None = None,
         mid_value_range: tuple[int, int] = (127, 127),
     ) -> Pipeline:
@@ -1282,7 +1424,9 @@ class Pipeline:
         RGB anchors and the optional midpoint use inclusive 8-bit ranges.
         Each anchor is sampled per image, then interpolated by intensity.
         """
-        inner = self._inner.colorize(black_range, white_range, mid_range, mid_value_range)
+        inner = self._inner.colorize(
+            black_range, white_range, mid_range, mid_value_range
+        )
         return Pipeline(inner, as_numpy=self.as_numpy)
 
     def to_sepia(self, alpha: float = 1.0) -> Pipeline:
@@ -1322,7 +1466,9 @@ class Pipeline:
 
         Both coefficients are in [0, 1]. Zero intensity or opacity is identity.
         """
-        return Pipeline(self._inner.random_fog(fog_coef_range, alpha_coef), as_numpy=self.as_numpy)
+        return Pipeline(
+            self._inner.random_fog(fog_coef_range, alpha_coef), as_numpy=self.as_numpy
+        )
 
     def atmospheric_fog(
         self,
@@ -1335,7 +1481,10 @@ class Pipeline:
         Density is finite and nonnegative. Synthetic depth increases toward
         the top (linear), top-left (diagonal), or corners (radial).
         """
-        return Pipeline(self._inner.atmospheric_fog(density_range, fog_color, depth_mode), as_numpy=self.as_numpy)
+        return Pipeline(
+            self._inner.atmospheric_fog(density_range, fog_color, depth_mode),
+            as_numpy=self.as_numpy,
+        )
 
     def spatter(
         self,
@@ -1352,7 +1501,15 @@ class Pipeline:
         Threshold controls drop coverage, sigma controls edge softness, and
         intensity scales the overlay. Color, when supplied, is uint8 RGB.
         """
-        inner = self._inner.spatter(mean_range, std_range, gauss_sigma_range, cutout_threshold_range, intensity_range, mode, color)
+        inner = self._inner.spatter(
+            mean_range,
+            std_range,
+            gauss_sigma_range,
+            cutout_threshold_range,
+            intensity_range,
+            mode,
+            color,
+        )
         return Pipeline(inner, as_numpy=self.as_numpy)
 
     def random_gravel(
@@ -1365,7 +1522,10 @@ class Pipeline:
         The ROI is (left, top, right, bottom) in normalized coordinates.
         Zero patches leaves the image unchanged.
         """
-        return Pipeline(self._inner.random_gravel(gravel_roi, number_of_patches), as_numpy=self.as_numpy)
+        return Pipeline(
+            self._inner.random_gravel(gravel_roi, number_of_patches),
+            as_numpy=self.as_numpy,
+        )
 
     def random_snow(
         self,
@@ -1400,8 +1560,13 @@ class Pipeline:
         density and default streak length.
         """
         inner = self._inner.random_rain(
-            slant_range, drop_length, drop_width, drop_color, blur_value,
-            brightness_coefficient, rain_type,
+            slant_range,
+            drop_length,
+            drop_width,
+            drop_color,
+            blur_value,
+            brightness_coefficient,
+            rain_type,
         )
         return Pipeline(inner, as_numpy=self.as_numpy)
 
@@ -1423,29 +1588,44 @@ class Pipeline:
         return Pipeline(inner, as_numpy=self.as_numpy)
 
     def plasma_shadow(
-        self, shadow_intensity_range: tuple[float, float] = (0.3, 0.7),
-        plasma_size: int = 256, roughness: float = 3.0,
+        self,
+        shadow_intensity_range: tuple[float, float] = (0.3, 0.7),
+        plasma_size: int = 256,
+        roughness: float = 3.0,
     ) -> Pipeline:
         """Darken pixels proportionally to a seeded plasma field.
 
         Accepts uint8 or normalized float32 HWC. Plasma size sets the field
         resolution (2–1024), and larger roughness preserves more fine detail.
         """
-        return Pipeline(self._inner.plasma_shadow(shadow_intensity_range, plasma_size, roughness), as_numpy=self.as_numpy)
+        return Pipeline(
+            self._inner.plasma_shadow(shadow_intensity_range, plasma_size, roughness),
+            as_numpy=self.as_numpy,
+        )
 
     def plasma_brightness_contrast(
-        self, brightness_range: tuple[float, float] = (-0.3, 0.3), contrast_range: tuple[float, float] = (-0.3, 0.3),
-        plasma_size: int = 256, roughness: float = 3.0,
+        self,
+        brightness_range: tuple[float, float] = (-0.3, 0.3),
+        contrast_range: tuple[float, float] = (-0.3, 0.3),
+        plasma_size: int = 256,
+        roughness: float = 3.0,
     ) -> Pipeline:
         """Vary brightness and contrast about midgray using a seeded plasma field.
 
         Accepts uint8 or normalized float32 HWC. Plasma size sets the field
         resolution (2–1024), and larger roughness preserves more fine detail.
         """
-        return Pipeline(self._inner.plasma_brightness_contrast(brightness_range, contrast_range, plasma_size, roughness), as_numpy=self.as_numpy)
+        return Pipeline(
+            self._inner.plasma_brightness_contrast(
+                brightness_range, contrast_range, plasma_size, roughness
+            ),
+            as_numpy=self.as_numpy,
+        )
 
     def illumination(
-        self, mode: str = "linear", intensity_range: tuple[float, float] = (0.01, 0.2),
+        self,
+        mode: str = "linear",
+        intensity_range: tuple[float, float] = (0.01, 0.2),
         effect_type: str = "both",
     ) -> Pipeline:
         """Apply a seeded smooth gain to uint8 or normalized float32 HWC.
@@ -1455,7 +1635,10 @@ class Pipeline:
         the peak gain change. Effect selects brightening, darkening, or
         a random choice of the two.
         """
-        return Pipeline(self._inner.illumination(mode, intensity_range, effect_type), as_numpy=self.as_numpy)
+        return Pipeline(
+            self._inner.illumination(mode, intensity_range, effect_type),
+            as_numpy=self.as_numpy,
+        )
 
     def film_grain(
         self,
@@ -1470,7 +1653,9 @@ class Pipeline:
         Grain amplitude is proportional to inverse luma. Set per_channel to
         sample independent fields for each channel. Output is clipped.
         """
-        inner = self._inner.film_grain(intensity_range, grain_size_range, per_channel=per_channel)
+        inner = self._inner.film_grain(
+            intensity_range, grain_size_range, per_channel=per_channel
+        )
         return Pipeline(inner, as_numpy=self.as_numpy)
 
     def iso_noise(
@@ -1484,7 +1669,10 @@ class Pipeline:
         color shift controls chroma rotation in fractions of a turn. Luma
         noise grows with the square root of luma. Output is clipped.
         """
-        return Pipeline(self._inner.iso_noise(color_shift_range, intensity_range), as_numpy=self.as_numpy)
+        return Pipeline(
+            self._inner.iso_noise(color_shift_range, intensity_range),
+            as_numpy=self.as_numpy,
+        )
 
     def glass_blur(
         self, sigma: float = 0.7, max_delta: int = 4, iterations: int = 2
@@ -1495,7 +1683,9 @@ class Pipeline:
         each axis, clipped to the image. Sigma is in [0, 10]; zero skips
         smoothing. Use a positive max_delta and 1–32 passes.
         """
-        return Pipeline(self._inner.glass_blur(sigma, max_delta, iterations), as_numpy=self.as_numpy)
+        return Pipeline(
+            self._inner.glass_blur(sigma, max_delta, iterations), as_numpy=self.as_numpy
+        )
 
     def zoom_blur(
         self,
@@ -1508,7 +1698,10 @@ class Pipeline:
         the original with factors 1 + n * step up to the maximum. The ranges
         may allow at most 128 zoomed samples per image.
         """
-        return Pipeline(self._inner.zoom_blur(max_factor_range, step_factor_range), as_numpy=self.as_numpy)
+        return Pipeline(
+            self._inner.zoom_blur(max_factor_range, step_factor_range),
+            as_numpy=self.as_numpy,
+        )
 
     def stochastic_convolution(
         self,
@@ -1526,7 +1719,10 @@ class Pipeline:
         the normalized [0, 1] range. Zero strength gives exact identity.
         """
         inner = self._inner.stochastic_convolution(
-            kernel_range, strength_range, per_channel=per_channel, padding_mode=padding_mode
+            kernel_range,
+            strength_range,
+            per_channel=per_channel,
+            padding_mode=padding_mode,
         )
         return Pipeline(inner, as_numpy=self.as_numpy)
 
@@ -1546,7 +1742,12 @@ class Pipeline:
         tap before normalization. Borders reflect without repeating the edge.
         """
         inner = self._inner.advanced_blur(
-            kernel_range, sigma_x_range, sigma_y_range, rotate_range, beta_range, noise_range
+            kernel_range,
+            sigma_x_range,
+            sigma_y_range,
+            rotate_range,
+            beta_range,
+            noise_range,
         )
         return Pipeline(inner, as_numpy=self.as_numpy)
 
@@ -1574,7 +1775,9 @@ class Pipeline:
         keeping green fixed. Inputs are uint8 or normalized float32 sRGB
         in HWC order. Output is clipped to the input's nominal range.
         """
-        return Pipeline(self._inner.planckian_jitter(temperature_range), as_numpy=self.as_numpy)
+        return Pipeline(
+            self._inner.planckian_jitter(temperature_range), as_numpy=self.as_numpy
+        )
 
     def vignetting(
         self,
@@ -1587,7 +1790,8 @@ class Pipeline:
         pixel axis. Intensity is the fractional loss at the farthest corner.
         """
         return Pipeline(
-            self._inner.vignetting(intensity_range, center_range), as_numpy=self.as_numpy
+            self._inner.vignetting(intensity_range, center_range),
+            as_numpy=self.as_numpy,
         )
 
     def random_tone_curve(self, scale: float = 0.1) -> Pipeline:
@@ -1646,7 +1850,10 @@ class Pipeline:
         each selected channel's spatial mean. Preserves HWC and CHW.
         """
         eligible = None if channels_to_drop is None else list(channels_to_drop)
-        return Pipeline(self._inner.channel_dropout(eligible, dropout_ratio, fill), as_numpy=self.as_numpy)
+        return Pipeline(
+            self._inner.channel_dropout(eligible, dropout_ratio, fill),
+            as_numpy=self.as_numpy,
+        )
 
     def grid_mask(
         self,
@@ -1664,7 +1871,11 @@ class Pipeline:
         image center. Structured masks can share the covered region.
         """
         inner = self._inner.grid_mask(
-            num_grid_range, line_width_range, rotation_range, fill=fill, fill_mask=fill_mask
+            num_grid_range,
+            line_width_range,
+            rotation_range,
+            fill=fill,
+            fill_mask=fill_mask,
         )
         return Pipeline(inner, as_numpy=self.as_numpy)
 
@@ -1686,8 +1897,12 @@ class Pipeline:
         Preserves uint8 or float32 and HWC or CHW layout.
         """
         inner = self._inner.xy_masking(
-            num_masks_x_range, num_masks_y_range, mask_x_length_range,
-            mask_y_length_range, fill=fill, fill_mask=fill_mask,
+            num_masks_x_range,
+            num_masks_y_range,
+            mask_x_length_range,
+            mask_y_length_range,
+            fill=fill,
+            fill_mask=fill_mask,
         )
         return Pipeline(inner, as_numpy=self.as_numpy)
 
@@ -1708,7 +1923,10 @@ class Pipeline:
         """
         fill = None if drop_value is None else _normalize_fill(drop_value)
         inner = self._inner.pixel_dropout(
-            dropout_prob, per_channel=per_channel, drop_value=fill, mask_drop_value=mask_drop_value
+            dropout_prob,
+            per_channel=per_channel,
+            drop_value=fill,
+            mask_drop_value=mask_drop_value,
         )
         return Pipeline(inner, as_numpy=self.as_numpy)
 
@@ -1814,7 +2032,9 @@ class Pipeline:
     ) -> Pipeline:
         """Inject conjugate-paired spikes into the spatial Fourier spectrum."""
         return Pipeline(
-            self._inner.k_space_spike_noise(num_spikes_range, intensity_range, per_channel),
+            self._inner.k_space_spike_noise(
+                num_spikes_range, intensity_range, per_channel
+            ),
             as_numpy=self.as_numpy,
         )
 
@@ -1831,8 +2051,13 @@ class Pipeline:
     ) -> Pipeline:
         """Perturb hematoxylin and eosin concentrations in RGB optical density."""
         inner = self._inner.he_stain(
-            method, preset, stain_matrix, intensity_scale_range, intensity_shift_range,
-            augment_background, residual_mode,
+            method,
+            preset,
+            stain_matrix,
+            intensity_scale_range,
+            intensity_shift_range,
+            augment_background,
+            residual_mode,
         )
         return Pipeline(inner, as_numpy=self.as_numpy)
 
@@ -1840,7 +2065,9 @@ class Pipeline:
         self, retained_fraction_range: tuple[float, float] = (0.5, 0.9)
     ) -> Pipeline:
         """Simulate ringing by retaining a rectangular region of spatial frequencies."""
-        return Pipeline(self._inner.gibbs_ringing(retained_fraction_range), as_numpy=self.as_numpy)
+        return Pipeline(
+            self._inner.gibbs_ringing(retained_fraction_range), as_numpy=self.as_numpy
+        )
 
     def bias_field(
         self,
@@ -1850,13 +2077,21 @@ class Pipeline:
         per_channel: bool = False,
     ) -> Pipeline:
         """Multiply intensities by a smooth gain field sampled on a coarse grid."""
-        return Pipeline(self._inner.bias_field(std_range, scale_range, per_channel), as_numpy=self.as_numpy)
+        return Pipeline(
+            self._inner.bias_field(std_range, scale_range, per_channel),
+            as_numpy=self.as_numpy,
+        )
 
     def rician_noise(
-        self, std_range: tuple[float, float] = (0.05, 0.15), *, per_channel: bool = False
+        self,
+        std_range: tuple[float, float] = (0.05, 0.15),
+        *,
+        per_channel: bool = False,
     ) -> Pipeline:
         """Simulate MRI magnitude reconstruction from Gaussian real and imaginary noise."""
-        return Pipeline(self._inner.rician_noise(std_range, per_channel), as_numpy=self.as_numpy)
+        return Pipeline(
+            self._inner.rician_noise(std_range, per_channel), as_numpy=self.as_numpy
+        )
 
     def shot_noise(self, intensity: float = 0.2) -> Pipeline:
         """Add Gaussian noise scaled by intensity * sqrt(max(pixel, 0) + 0.5).
@@ -1871,7 +2106,10 @@ class Pipeline:
         Quality is sampled once per image from inclusive bounds in [1, 100].
         Preserves CHW or HWC layout and the input channel count.
         """
-        return Pipeline(self._inner.webp(_normalize_compression_quality(quality, "WebP")), as_numpy=self.as_numpy)
+        return Pipeline(
+            self._inner.webp(_normalize_compression_quality(quality, "WebP")),
+            as_numpy=self.as_numpy,
+        )
 
     def jpeg(self, quality: int | Iterable[int]) -> Pipeline:
         """JPEG encode/decode uint8 gray/RGB pixels; quality bounds are inclusive.
@@ -2114,15 +2352,24 @@ class Pipeline:
         return Pipeline(self._inner, as_numpy=enabled)
 
     def execute(
-        self, *, as_numpy: bool | None = None, device: str | None = None
+        self,
+        *,
+        as_numpy: bool | None = None,
+        device: str | None = None,
+        device_prefetch: int = 0,
     ) -> DataLoader:
-        """Return a loader, optionally placing each completed tensor batch on device."""
+        """Return a loader, optionally placing each tensor batch on device.
+
+        Set device_prefetch to the number of batches to submit ahead on
+        a background thread. Zero keeps transfers on demand.
+        """
         from ._loader import DataLoader
 
         return DataLoader(
             self,
             as_numpy=self.as_numpy if as_numpy is None else as_numpy,
             device=device,
+            device_prefetch=device_prefetch,
         )
 
     def explain(self) -> str:

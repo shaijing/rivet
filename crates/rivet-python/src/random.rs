@@ -1,7 +1,8 @@
-use crate::error::to_py_err;
+use crate::{error::to_py_err, tensor::PyTensor};
 use pyo3::{exceptions::PyValueError, prelude::*, types::PyList};
 use rivet_core::Generator;
 use rivet_data::{OpKey, RandomContext, SampleKey};
+use rivet_vision::pipeline::op::SampleContext;
 use std::sync::Mutex;
 
 #[pyclass(name = "Generator", module = "rivet", frozen)]
@@ -108,6 +109,21 @@ impl PyRandomContext {
 
     fn tensor_stream(&self) -> PyGenerator {
         PyGenerator(Mutex::new(self.0.tensor_stream()))
+    }
+
+    /// Return one i64 stream state per logical ID, preserving shape and device.
+    #[pyo3(signature=(samples,op,occurrence=0))]
+    fn batch_states(
+        &self,
+        py: Python<'_>,
+        samples: &PyTensor,
+        op: &str,
+        occurrence: u32,
+    ) -> PyResult<PyTensor> {
+        let key = OpKey::from_parts(op, occurrence);
+        py.detach(|| SampleContext::batch_states(self.0, &samples.inner, key))
+            .map(PyTensor::from)
+            .map_err(to_py_err)
     }
 
     #[pyo3(signature = (sample, op, occurrence=0))]

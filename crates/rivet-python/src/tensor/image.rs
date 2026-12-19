@@ -16,6 +16,37 @@ fn order(layout: &str, rank: usize) -> PyResult<ImageAxisOrder> {
 
 #[pymethods]
 impl PyTensor {
+    /// Draw a random [height, width] crop and return the advanced RNG state.
+    #[pyo3(signature=(state,size,*,padding=0,layout="hwc"))]
+    fn image_random_crop(
+        &self,
+        py: Python<'_>,
+        state: &Self,
+        size: [usize; 2],
+        padding: usize,
+        layout: &str,
+    ) -> PyResult<(Self, Self)> {
+        let layout = order(layout, self.inner.rank())?;
+        py.detach(|| tensor::random_crop(&self.inner, &state.inner, size, padding, layout))
+            .map(sampling::pair)
+            .map_err(input_error)
+    }
+
+    /// Draw a horizontal flip decision and return the advanced RNG state.
+    #[pyo3(signature=(state,probability=0.5,*,layout="hwc"))]
+    fn image_random_horizontal_flip(
+        &self,
+        py: Python<'_>,
+        state: &Self,
+        probability: f64,
+        layout: &str,
+    ) -> PyResult<(Self, Self)> {
+        let layout = order(layout, self.inner.rank())?;
+        py.detach(|| tensor::random_horizontal_flip(&self.inner, &state.inner, probability, layout))
+            .map(sampling::pair)
+            .map_err(input_error)
+    }
+
     #[pyo3(signature=(origins, size, *, padding=0, layout="hwc"))]
     fn image_crop(
         &self,

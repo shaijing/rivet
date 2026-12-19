@@ -243,3 +243,168 @@ def test_image_vmap_ad_both_orders_and_portable_stablehlo():
         for call in (f, rv.jit(f), *portable):
             for actual, ref in zip(call(*args), expected, strict=True):
                 np.testing.assert_array_equal(actual.numpy(), ref)
+
+
+def signed_states(values):
+    return np.asarray(values, dtype=np.uint64).view(np.int64)
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda:0"])
+def test_random_image_ir_matches_semantic_streams(device):
+    if device != "cpu" and not rv.XlaClient.cuda_device_count():
+        pytest.skip("requires PJRT CUDA")
+    client = rv.XlaClient.cpu() if device == "cpu" else rv.XlaClient.cuda(0)
+    ctx = rv.RandomContext(2**64 - 1, 7)
+
+    def augment(x, sample_id):
+        crop = ctx.batch_states(sample_id, "RandomCrop", 1)
+        flip = ctx.batch_states(sample_id, "RandomHorizontalFlip")
+        y, crop = x.image_random_crop(crop, (2, 4), padding=1)
+        y, flip = y.image_random_horizontal_flip(flip, 0.37)
+        return y, crop, flip
+
+    images = np.arange(4 * 3 * 4 * 3, dtype=np.uint8).reshape(4, 3, 4, 3)
+    padded = np.pad(images, ((0, 0), (1, 1), (1, 1), (0, 0)))
+    ids = [7, 2**64 - 1, 0, 7]
+    pixels, crops, flips = [], [], []
+    for image, sample_id in zip(padded, ids, strict=True):
+        crop = ctx.stream(sample_id, "RandomCrop", 1)
+        flip = ctx.stream(sample_id, "RandomHorizontalFlip")
+        top = crop.gen_range_usize(0, 4)
+        left = crop.gen_range_usize(0, 3)
+        y = image[top : top + 2, left : left + 4]
+        pixels.append(y[:, ::-1] if flip.gen_bool(0.37) else y)
+        crops.append(crop.state)
+        flips.append(flip.state)
+    expected = np.stack(pixels), signed_states(crops), signed_states(flips)
+    host = [tensor(images), tensor(signed_states(ids))]
+    hlo = rv.make_ir(rv.vmap(augment), host).stablehlo_ir()
+    assert "custom_call" not in hlo and "stablehlo.xor" in hlo
+    args = [x.to_device(device) for x in host]
+    for outputs in (
+        augment(*args),
+        client.jit(rv.vmap(augment))(*args),
+        rv.vmap(client.jit(augment))(*args),
+        client.compile_stablehlo(hlo)(*host),
+    ):
+        for actual, ref in zip(outputs, expected, strict=True):
+            np.testing.assert_array_equal(actual.cpu().numpy(), ref)
+
+
+def test_random_state_reordering_and_nested_maps():
+    context = rv.RandomContext(42)
+    ids = np.array([[7, 9, 0], [1, 0, 7]], dtype=np.int64)
+    for epoch in [0, 1]:
+        ctx = context.with_epoch(epoch)
+        for occurrence in [0, 1]:
+
+            def states(x, ctx=ctx, occurrence=occurrence):
+                return ctx.batch_states(x, "RandomCrop", occurrence)
+
+            expected = signed_states(
+                [ctx.stream(int(i), "RandomCrop", occurrence).state for i in ids.flat]
+            ).reshape(ids.shape)
+            np.testing.assert_array_equal(
+                rv.jit(rv.vmap(rv.vmap(states)))(tensor(ids)).numpy(), expected
+            )
+            for row, ref in zip(ids, expected, strict=True):
+                np.testing.assert_array_equal(states(tensor(row)).numpy(), ref)
+    assert context.batch_states(
+        tensor(np.empty(0, dtype=np.int64)), "RandomCrop"
+    ).shape == (0,)
+
+
+@pytest.mark.parametrize("probability", [0.0, 1.0])
+def test_shared_state_chw_and_single_window(probability):
+    x = np.arange(36, dtype=np.uint8).reshape(2, 3, 2, 3)
+    state = rv.Tensor.rng_state(72)
+    g = rv.Generator(72)
+    y, state = tensor(x).image_random_crop(state, (2, 3), layout="nchw")
+    for _ in range(2):
+        g.gen_range_usize(0, 1)
+    y, state = y.image_random_horizontal_flip(state, probability, layout="nchw")
+    ref = x[:, :, :, ::-1] if g.gen_bool(probability) else x
+    np.testing.assert_array_equal(y.numpy(), ref)
+    assert state.shape == () and state.numpy() == signed_states(g.state)
+
+
+def test_random_image_validation_and_empty_batches():
+    x = rv.Tensor.ones((2, 4, 4, 3), dtype="uint8")
+    state = rv.Tensor.rng_state(0)
+    for invalid in [float("nan"), -0.1, 1.1]:
+        with pytest.raises((ValueError, RuntimeError), match="probability"):
+            x.image_random_horizontal_flip(state, invalid)
+    for bad in [rv.Tensor.ones((2,)), rv.Tensor.ones((1,), dtype="int64")]:
+        with pytest.raises((ValueError, RuntimeError), match="state"):
+            x.image_random_crop(bad, (1, 1))
+    for size in [(0, 1), (5, 4)]:
+        with pytest.raises((ValueError, RuntimeError), match="crop"):
+            x.image_random_crop(state, size)
+    states = rv.Tensor.ones((0,), dtype="int64")
+    y, next_state = x.narrow(0, 0, 0).image_random_crop(states, (2, 2))
+    z, next_state = y.image_random_horizontal_flip(next_state)
+    assert z.shape == (0, 2, 2, 3) and next_state.shape == (0,)
+
+
+def test_random_ir_replays_worker_pipeline_across_batch_boundaries(tmp_path):
+    from PIL import Image
+
+    folder = tmp_path / "images"
+    (folder / "class").mkdir(parents=True)
+    images = np.arange(7 * 4 * 5 * 3, dtype=np.uint8).reshape(7, 4, 5, 3)
+    for i, image in enumerate(images):
+        Image.fromarray(image).save(folder / "class" / f"{i}.png")
+    pipeline = (
+        rv.scan_image_folder(folder)
+        .decode_image()
+        .random_crop(4, 3, 1)
+        .random_horizontal_flip(0.5)
+        .seed(42)
+        .epoch(3)
+    )
+    context = rv.RandomContext(42, 3)
+
+    @rv.jit
+    def augment(x, ids):
+        crop = context.batch_states(ids, "RandomCrop")
+        flip = context.batch_states(ids, "RandomHorizontalFlip")
+        x, _ = x.image_random_crop(crop, (3, 4), padding=1)
+        return x.image_random_horizontal_flip(flip)[0]
+
+    expected = augment(tensor(images), tensor(np.arange(7, dtype=np.int64))).numpy()
+    for workers, batch_size in [(0, 3), (2, 4)]:
+        batches = pipeline.workers(workers).batch(batch_size).execute()
+        actual = np.concatenate([b["images"] for b in batches])
+        np.testing.assert_array_equal(actual, expected)
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda:0"])
+def test_device_prefetch_order_tail_and_early_drop(tmp_path, device):
+    from PIL import Image
+
+    if device != "cpu" and not rv.XlaClient.cuda_device_count():
+        pytest.skip("requires PJRT CUDA")
+    folder = tmp_path / "images"
+    (folder / "class").mkdir(parents=True)
+    images = np.arange(7 * 4 * 5 * 3, dtype=np.uint8).reshape(7, 4, 5, 3)
+    for i, image in enumerate(images):
+        Image.fromarray(image).save(folder / "class" / f"{i}.png")
+    pipeline = rv.scan_image_folder(folder).decode_image().workers(2).batch(2)
+    with pytest.raises(ValueError, match="device_prefetch"):
+        pipeline.execute(device_prefetch=1)
+    with pytest.raises(ValueError, match="device_prefetch"):
+        pipeline.execute(device=device, device_prefetch=-1)
+    loader = pipeline.execute(device=device, device_prefetch=2)
+    batches = list(loader)
+    assert next(loader, None) is None
+    assert all(b["images"].device == b["labels"].device == device for b in batches)
+    np.testing.assert_array_equal(
+        np.concatenate([b["images"].cpu().numpy() for b in batches]), images
+    )
+    np.testing.assert_array_equal(
+        np.concatenate([b["labels"].cpu().numpy() for b in batches]), np.zeros(7)
+    )
+    early = pipeline.execute(device=device, device_prefetch=1)
+    first = next(early)
+    del early
+    np.testing.assert_array_equal(first["images"].cpu().numpy(), images[:2])

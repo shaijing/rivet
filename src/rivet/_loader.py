@@ -24,6 +24,10 @@ class DataLoader:
     device="cpu" or device="cuda:N", Rust transfers each completed batch
     to PJRT. Setting device takes precedence over as_numpy.
 
+    With a device set, positive ``device_prefetch`` lets a Rust thread
+    prepare and submit up to that many batches ahead in order. The default
+    of zero transfers on demand. Device tensors may still be in flight.
+
     NumPy batches are read-only zero-copy views over Rust-owned host memory.
     keep a reference to the batch while using the views. Use
     :meth:`next_dlpack` for a zero-copy framework handoff or
@@ -47,7 +51,12 @@ class DataLoader:
         batch_size: int | None = None,
         as_numpy: bool = True,
         device: str | None = None,
+        device_prefetch: int = 0,
     ) -> None:
+        if device_prefetch < 0 or (device_prefetch and device is None):
+            raise ValueError(
+                "device_prefetch must be nonnegative and requires a device when enabled"
+            )
         if isinstance(source, Pipeline):
             if batch_size is not None:
                 raise ValueError("batch_size belongs in pipeline.batch(size)")
@@ -61,6 +70,8 @@ class DataLoader:
 
         self.as_numpy = as_numpy
         self.device = device
+        if device_prefetch:
+            self._inner.prefetch_to_device(device, device_prefetch)
 
     def __iter__(self) -> DataLoader:
         return self

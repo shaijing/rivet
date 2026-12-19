@@ -312,6 +312,7 @@ pub(super) fn verify(id: OpId, device: Device) -> Result<bool> {
             },
         ),
         Solve => (vec![x()?, v()?], P::None),
+        RngMix => (vec![i()?], P::None),
         RngRand | RngRandn => (
             vec![seed()?],
             P::RngFloat {

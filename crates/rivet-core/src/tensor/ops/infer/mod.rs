@@ -259,6 +259,7 @@ impl Context<'_> {
 pub(crate) fn preserve(c: &Context) -> Result<Vec<InferredTensor>> {
     c.uniform()?;
     match c.id {
+        RngMix => c.require(c.x().dtype == DType::I64, "expected i64 RNG words")?,
         SliceAssign | SliceFill => {
             let target = Layout::contiguous(&c.x().shape)
                 .as_ref()

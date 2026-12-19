@@ -49,7 +49,7 @@ impl Lower<'_> {
         self.sort_pair((x, d), (indices, I64), axis, descending)
     }
 
-    fn sort_pair(
+    pub(in crate::ir::hlo) fn sort_pair(
         &mut self,
         (x, d): (Value, DType),
         (y, e): (Value, DType),

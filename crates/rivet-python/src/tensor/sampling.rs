@@ -132,12 +132,19 @@ impl PyTensor {
     }
 }
 
-fn pair((values, state): (Tensor, Tensor)) -> (PyTensor, PyTensor) {
+pub(super) fn pair((values, state): (Tensor, Tensor)) -> (PyTensor, PyTensor) {
     (values.into(), state.into())
 }
 
 #[pymethods]
 impl PyTensor {
+    /// Mix i64 words using the SplitMix64 finalizer.
+    fn rng_mix(&self, py: Python<'_>) -> PyResult<Self> {
+        py.detach(|| self.inner.rng_mix())
+            .map(Self::from)
+            .map_err(input_error)
+    }
+
     /// Create a scalar state for pure draws returning (samples, next_state).
     #[staticmethod]
     #[pyo3(signature=(seed, *, device="cpu"))]

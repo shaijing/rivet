@@ -93,5 +93,7 @@ def test_functional_rng_ir_replay_and_validation():
         )
     with pytest.raises(ValueError):
         state.rng_randint(2, 2, (3,))
-    with pytest.raises(ValueError):
-        Tensor([1], dtype="int64").rng_rand((3,))
+    values, next_state = Tensor([1], dtype="int64").rng_rand((3,))
+    assert values.shape == (1, 3) and next_state.shape == (1,)
+    with pytest.raises((ValueError, RuntimeError)):
+        Tensor([1], dtype="int32").rng_rand((3,))

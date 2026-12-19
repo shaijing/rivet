@@ -6,6 +6,8 @@ use crate::{DType, Device, Error, Generator, Result, Shape};
 use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Sampling;
+    /// Apply the SplitMix64 finalizer to each i64 word without advancing a stream.
+    388: RngMix => Tensor::rng_mix, Kernel, Fixed(1) -> Tensor [] => preserve, auto jvp(Zero) batch(Elementwise) ir(Plain "rivet.rng_mix") lowering(Decomposition shared(rng_state) => rng_mix);
     382: RngRand => Tensor::rng_rand, Composite, Fixed(1) -> Pair [shape, dtype] => special jvp(Zero) batch(Random) ir(RngFloat "rivet.rng_rand") lowering(Decomposition shared(rng_state) => sample);
     383: RngRandn => Tensor::rng_randn, Composite, Fixed(1) -> Pair [shape, dtype] => special jvp(Zero) batch(Random) ir(RngFloat "rivet.rng_randn") lowering(Decomposition shared(rng_state) => sample);
     384: RngRandint => Tensor::rng_randint, Composite, Fixed(1) -> Pair [low, high, shape, dtype] => special jvp(Zero) batch(Random) ir(RngInteger "rivet.rng_randint") lowering(Decomposition shared(rng_state) => sample);

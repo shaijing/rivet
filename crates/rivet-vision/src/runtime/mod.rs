@@ -1,6 +1,6 @@
 mod loader;
 
-pub use loader::ImageDataLoader;
+pub use loader::{ImageDataLoader, PrefetchedImageLoader};
 
 /// Runtime-level execution configuration, separate from batch semantics.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -112,3 +112,30 @@ def test_subnormal_quantization(client):
         np.testing.assert_array_equal(z.cpu().numpy(), [1, 0])
         np.testing.assert_array_equal(q2.cpu().numpy(), q.cpu().numpy())
         np.testing.assert_array_equal(decoded.cpu().numpy(), data)
+
+
+@pytest.mark.parametrize("count", [1, 2, 17])
+def test_short_batched_integer_rejection(client, count):
+    # Almost half of all words are rejected. Each lane must keep its own
+    # position in the stream across retries and successive coordinates.
+    seeds = np.arange(24, dtype=np.int64).reshape(2, 3, 4)
+    values, next_states = [], []
+    for seed in seeds.flat:
+        g = rv.Generator(int(seed))
+        values.append([g.gen_range_usize(0, 2**63 + 1) - 2**63 for _ in range(count)])
+        next_states.append(g.state)
+
+    def draw(states):
+        return states.rng_randint(-(2**63), 1, (count,))
+
+    compare(
+        client,
+        draw,
+        [T.from_numpy(seeds)],
+        [
+            np.asarray(values, dtype=np.int64).reshape(*seeds.shape, count),
+            np.asarray(next_states, dtype=np.uint64)
+            .view(np.int64)
+            .reshape(seeds.shape),
+        ],
+    )
