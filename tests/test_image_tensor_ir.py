@@ -185,3 +185,61 @@ def test_empty_batch_and_invalid_parameters():
         x.image_crop(tensor(np.int32([[1, 1]])), (2, 2))
     with pytest.raises(ValueError):
         x.image_flip(mask=tensor(np.uint8([1])))
+
+
+def test_image_vmap_ad_both_orders_and_portable_stablehlo():
+    # Distinct channels, padding and a nonuniform cotangent make layout and
+    # crop mistakes observable even in the reverse pass.
+    x = np.arange(36, dtype=np.float32).reshape(2, 3, 3, 2) % 9
+    dx, ddx = x % 3 - 1, x % 5 - 2
+    origins = np.int32([[0, 1], [2, 2]])
+    flags = np.uint8([0, 1])
+    seed = np.arange(16, dtype=np.float32).reshape(2, 2, 2, 2) - 6
+    args = [tensor(a) for a in (x, origins, flags, dx, ddx, seed)]
+
+    def sample(image, origin, flag):
+        crop = image.image_crop(origin, (2, 2), padding=1).image_flip(mask=flag)
+        y = crop.image_normalize([1.0, 2.0], [2.0, 0.5])
+        return y.image_layout("hwc", "chw").square()
+
+    def derivatives(f, image, direction, acceleration, cotangent):
+        y, dy = rv.jvp(f, image, direction)
+        _, pullback = rv.vjp(f, image)
+        adjoint = pullback(cotangent)
+        _, (first, second) = rv.jet(f, image, [direction, acceleration])
+        return y, dy, adjoint, first, second
+
+    def inner(image, origin, flag, *tangents):
+        return derivatives(lambda t: sample(t, origin, flag), image, *tangents)
+
+    def outer(images, starts, masks, *tangents):
+        return derivatives(
+            lambda t: rv.vmap(sample)(t, starts, masks), images, *tangents
+        )
+
+    def window(values):
+        padded = np.pad(values, ((0, 0), (1, 1), (1, 1), (0, 0)))
+        return np.stack([padded[0, :2, 1:3], padded[1, 2:4, 2:4][:, ::-1]]).transpose(
+            0, 3, 1, 2
+        )
+
+    mean = np.float32([1, 2])[:, None, None]
+    std = np.float32([2, 0.5])[:, None, None]
+    z = (window(x) - mean) / std
+    dz, ddz = window(dx) / std, window(ddx) / std
+    dz_seed = (2 * z * seed / std).transpose(0, 2, 3, 1)
+    adjoint = np.zeros_like(x)
+    adjoint[0, 0, :2] = dz_seed[0, 1]
+    adjoint[1, 1:, 1:] = dz_seed[1, :, ::-1]
+    expected = (z**2, 2 * z * dz, adjoint, 2 * z * dz, 2 * (dz**2 + z * ddz))
+
+    clients = [rv.XlaClient.cpu()]
+    if rv.XlaClient.cuda_device_count():
+        clients.append(rv.XlaClient.cuda())
+    for f in (outer, rv.vmap(inner)):
+        hlo = rv.make_ir(f, args).stablehlo_ir()
+        assert "custom_call" not in hlo
+        portable = [client.compile_stablehlo(hlo) for client in clients]
+        for call in (f, rv.jit(f), *portable):
+            for actual, ref in zip(call(*args), expected, strict=True):
+                np.testing.assert_array_equal(actual.numpy(), ref)

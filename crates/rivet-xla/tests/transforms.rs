@@ -74,3 +74,126 @@ fn pjrt_cuda_transforms() -> Result<()> {
     }
     Ok(())
 }
+
+// The two transform orders should agree because each window is local to
+// one sample. Nonuniform directions and cotangents expose axis mix-ups.
+fn window_energy(x: &Tensor, start: &Tensor) -> rivet_core::Result<Tensor> {
+    x.dynamic_slice(start, &[2])?.square()?.sum_all()
+}
+
+fn derivatives(
+    f: impl Fn(&Tensor) -> rivet_core::Result<Tensor>,
+    [x, _, dx, ddx, seed]: &[Tensor; 5],
+) -> rivet_core::Result<[Tensor; 5]> {
+    let (y, dy) = jvp(&f, x, dx)?;
+    let (_, pull) = vjp(&f, x)?;
+    let adjoint = pull.call(seed)?;
+    let (_, series) = rivet_core::jet(f, x, &[dx.clone(), ddx.clone()])?;
+    Ok([y, dy, adjoint, series[0].clone(), series[1].clone()])
+}
+
+fn mapped_derivatives(xs: &[Tensor]) -> rivet_core::Result<[Tensor; 5]> {
+    rivet_core::vmap(
+        |args: &[Tensor; 5]| derivatives(|x| window_energy(x, &args[1]), args),
+        &std::array::from_fn(|i| xs[i].clone()),
+    )
+}
+
+fn derivatives_of_map(xs: &[Tensor]) -> rivet_core::Result<[Tensor; 5]> {
+    derivatives(
+        |x| rivet_core::vmap(|(a, i)| window_energy(a, i), &(x.clone(), xs[1].clone())),
+        &std::array::from_fn(|i| xs[i].clone()),
+    )
+}
+
+fn check_vmap_ad(client: rivet_xla::XlaClient) -> Result<()> {
+    use rivet_core::{LoweringContext, LoweringTarget, make_ir};
+    let device = client.device();
+    let x = [1., -2., 3., 4., 5., 6., -7., 8., 9., -10., 11., 12.];
+    let dx = [-2., 1., 3., 4., 1., -3., 2., 1., 2., -1., 3., -2.];
+    let ddx = [3., 2., 1., 4., -2., 3., 1., -1., 3., -1., 2., 0.];
+    let seed = [2f32, -1., 3.];
+    for f in [mapped_derivatives, derivatives_of_map] {
+        let compiled = client.jit(f);
+        let mut portable = None;
+        for starts in [[-1i32, 1, 9], [2, 0, 1]] {
+            let matrix = |values: &[f32]| Tensor::from_slice(values, (3, 4), &Device::Cpu);
+            let inputs = [
+                matrix(&x)?,
+                Tensor::from_slice(&starts, (3, 1), &Device::Cpu)?,
+                matrix(&dx)?,
+                matrix(&ddx)?,
+                Tensor::from_slice(&seed, 3, &Device::Cpu)?,
+            ];
+            let args = inputs
+                .iter()
+                .map(|x| x.to_device(device))
+                .collect::<rivet_core::Result<Vec<_>>>()?;
+            if portable.is_none() {
+                // Trace from CPU specs even for CUDA. Compile the exported
+                // module directly so execution cannot fall back to IR replay.
+                let plan = make_ir(f, &inputs.each_ref().map(|x| x.spec().clone()))?;
+                plan.verify()?;
+                let hlo = plan.stablehlo_ir_with(LoweringContext {
+                    target: LoweringTarget::Portable,
+                })?;
+                assert!(hlo.contains("stablehlo.gather"));
+                assert!(hlo.contains("stablehlo.scatter"));
+                assert!(!hlo.contains("custom_call"));
+                portable = Some(client.compile_stablehlo(&hlo)?);
+            }
+            let mut y = vec![0.; 3];
+            let mut dy = vec![0.; 3];
+            let mut ddy = vec![0.; 3];
+            let mut adjoint = vec![0.; 12];
+            for (b, start) in starts.into_iter().enumerate() {
+                let offset = 4 * b + start.clamp(0, 2) as usize;
+                for k in offset..offset + 2 {
+                    y[b] += x[k] * x[k];
+                    dy[b] += 2. * x[k] * dx[k];
+                    ddy[b] += 2. * (dx[k] * dx[k] + x[k] * ddx[k]);
+                    adjoint[k] = 2. * x[k] * seed[b];
+                }
+            }
+            let expected = [y, dy.clone(), adjoint, dy, ddy];
+            let eager = f(&args)?;
+            let jitted = compiled.call(&args)?;
+            let exported = portable.as_ref().unwrap().run(&inputs)?;
+            for (mode, results, location) in [
+                ("eager", eager.as_slice(), device),
+                ("jit", jitted.as_slice(), device),
+                ("portable", exported.as_slice(), &Device::Cpu),
+            ] {
+                assert_eq!(results.len(), expected.len());
+                for (k, (t, values)) in results.iter().zip(&expected).enumerate() {
+                    assert_eq!(t.device(), location);
+                    let shape: &[usize] = if k == 2 { &[3, 4] } else { &[3] };
+                    assert_eq!(t.dims(), shape);
+                    assert_eq!(
+                        &t.cpu()?.to_vec::<f32>()?,
+                        values,
+                        "{device:?} {mode} output {k}"
+                    );
+                }
+                assert_eq!(TransformContext::depth(), 0);
+            }
+        }
+        assert_eq!(compiled.cache_info().misses, 1);
+        assert_eq!(compiled.cache_info().hits, 1);
+    }
+    Ok(())
+}
+
+#[test]
+fn cpu_vmap_ad_and_portable() -> Result<()> {
+    check_vmap_ad(rivet_xla::XlaClient::cpu()?)
+}
+
+#[cfg(feature = "cuda-13")]
+#[test]
+fn cuda_vmap_ad_and_portable() -> Result<()> {
+    if rivet_xla::XlaClient::cuda_device_count()? > 0 {
+        check_vmap_ad(rivet_xla::XlaClient::cuda(0)?)?;
+    }
+    Ok(())
+}
