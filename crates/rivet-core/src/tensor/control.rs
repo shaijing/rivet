@@ -3,7 +3,7 @@
 use crate::{
     DType, Device, Result, Tensor, TensorSpec, TransformContext as Trace,
     ir::{
-        control::{Control, Kind, Region},
+        control::{Control, Region, RegionPrimitive, verify_carry},
         invalid,
     },
 };
@@ -169,7 +169,7 @@ pub fn cond<O: LoopValue>(
         Ok(y.leaves())
     })?;
     let control = Arc::new(Control {
-        kind: Kind::Cond,
+        kind: RegionPrimitive::Cond,
         a: a.region,
         b: b.region,
         checkpoint: false,
@@ -180,7 +180,7 @@ pub fn cond<O: LoopValue>(
 
 pub(crate) fn loop_flat(
     init: &[Tensor],
-    kind: Kind,
+    kind: RegionPrimitive,
     checkpoint: bool,
     condition: impl FnOnce(&[Tensor]) -> Result<Tensor>,
     body: impl FnOnce(&[Tensor]) -> Result<Vec<Tensor>>,
@@ -226,7 +226,7 @@ pub fn while_loop<I: LoopValue>(
     max_steps.map(checked).transpose()?;
     let out = loop_flat(
         &init.leaves(),
-        Kind::While { max_steps },
+        RegionPrimitive::While { max_steps },
         checkpoint,
         |xs| condition(&init.replace_leaves(xs.to_vec())?),
         |xs| {
@@ -298,9 +298,11 @@ pub fn fori_loop<I: LoopValue>(
         out.extend(next.leaves());
         Ok(out)
     })?;
-    if step.region.signature.outputs != specs(&initial) {
-        return Err(invalid("fori carry signature changed"));
-    }
+    step.region.verify_device(*device)?;
+    verify_carry(
+        &step.region.signature.inputs[1..initial.len()],
+        &step.region.signature.outputs[1..],
+    )?;
     if n == Some(0) {
         return init.replace_leaves(initial[1..].to_vec());
     }
@@ -312,8 +314,8 @@ pub fn fori_loop<I: LoopValue>(
         end.clone()
     };
     let kind = match length {
-        Some(length) => Kind::Scan { length },
-        None => Kind::While {
+        Some(length) => RegionPrimitive::Scan { length },
+        None => RegionPrimitive::While {
             max_steps: options.max_steps,
         },
     };
@@ -388,18 +390,17 @@ pub fn scan<I: LoopValue, X: LoopValue, Y: LoopValue>(
         )?;
         init.check_structure(&c)?;
         let mut out = c.leaves();
-        if specs(&out) != sig[..m] {
-            return Err(invalid("scan carry signature changed"));
-        }
+        verify_carry(&sig[..m], &specs(&out))?;
         out.extend(y.leaves());
         tree = Some(y);
         Ok(out)
     })?;
+    step.region.verify_device(*device)?;
+    let end = checked(n)?;
     let mut state = carry.clone();
     for s in &step.region.signature.outputs[m..] {
         state.push(history(n, s)?);
     }
-    let end = checked(n)?;
     let last = scalar(end - 1, device)?;
     let out = if n == 0 {
         state
@@ -460,7 +461,7 @@ fn vectorized(c: &Control, xs: &[Tensor], size: usize) -> Result<Vec<Tensor>> {
             })
             .collect::<Result<Vec<_>>>()
     };
-    if matches!(c.kind, Kind::Cond) {
+    if matches!(c.kind, RegionPrimitive::Cond) {
         return select(&carry[0], &mapped(&c.a, &[], a)?, &mapped(&c.b, &[], b)?);
     }
     loop_flat(
@@ -470,7 +471,7 @@ fn vectorized(c: &Control, xs: &[Tensor], size: usize) -> Result<Vec<Tensor>> {
         |v| mapped(&c.a, v, a)?.remove(0).any(),
         |v| {
             let next = mapped(&c.b, v, b)?;
-            if matches!(c.kind, Kind::Scan { .. }) {
+            if matches!(c.kind, RegionPrimitive::Scan { .. }) {
                 return Ok(next);
             }
             select(&mapped(&c.a, v, a)?.remove(0), &next, v)
@@ -498,7 +499,7 @@ pub(crate) fn batch(c: &Arc<Control>, xs: &[Tensor]) -> Result<Vec<Tensor>> {
             && c.a.program.can_vectorize(false)
             && c.b
                 .program
-                .can_vectorize(matches!(c.kind, Kind::Scan { .. }))
+                .can_vectorize(matches!(c.kind, RegionPrimitive::Scan { .. }))
         {
             let mut lanes = mapped.iter();
             let args = values

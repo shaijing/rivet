@@ -11,7 +11,9 @@ use pyo3::{
 };
 use rivet_core as core;
 
+mod regions;
 mod xla;
+use regions::{NestedRegion, RegionCapture, RegionSignature};
 
 #[pyclass(module = "rivet", unsendable, frozen)]
 struct Program {
@@ -85,6 +87,16 @@ pub(super) fn lowering(target: &str) -> PyResult<core::LoweringContext> {
 
 #[pymethods]
 impl Program {
+    #[getter]
+    fn regions(&self) -> PyResult<Vec<NestedRegion>> {
+        Ok(self
+            .inner
+            .regions()
+            .map_err(input_error)?
+            .into_iter()
+            .map(NestedRegion)
+            .collect())
+    }
     #[pyo3(signature=(*,target="portable"))]
     fn stablehlo_ir(&self, target: &str) -> PyResult<String> {
         self.inner
@@ -133,6 +145,10 @@ impl Program {
 }
 #[pymethods]
 impl FrozenProgram {
+    #[getter]
+    fn regions(&self) -> Vec<NestedRegion> {
+        self.inner.regions().into_iter().map(NestedRegion).collect()
+    }
     #[pyo3(signature=(*,target="portable"))]
     fn stablehlo_ir(&self, target: &str) -> PyResult<String> {
         self.inner
@@ -168,6 +184,9 @@ impl FrozenProgram {
 
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     xla::register(m)?;
+    m.add_class::<NestedRegion>()?;
+    m.add_class::<RegionCapture>()?;
+    m.add_class::<RegionSignature>()?;
     m.add_class::<Program>()?;
     m.add_class::<FrozenProgram>()?;
     m.add_function(wrap_pyfunction!(trace_jit, m)?)?;

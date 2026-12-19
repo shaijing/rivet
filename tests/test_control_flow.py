@@ -304,3 +304,94 @@ def test_bounded_while_reverse_over_reverse(checkpoint):
     second = rv.jit(lambda x: rv.grad(lambda y: rv.grad(f, y), x))
     assert second(rv.Tensor(2.0, dtype="float32")).item() == 2.0
     assert second(rv.Tensor(1.5, dtype="float32")).item() == 27.0
+
+
+def test_nested_regions_freeze_and_replay_with_new_captures():
+    def run(x, upper, threshold, step):
+        def body(y):
+            return rv.cond(y < threshold, lambda: y + step, lambda: y + y)
+
+        return rv.while_loop(lambda y: y < upper, body, x, max_steps=6, checkpoint=True)
+
+    ir = rv.make_ir(run, [integer(0)] * 4)
+    ir.verify()
+    assert "rivet.cond" in ir.pliron_ir()
+    predicate, body = ir.regions
+    assert isinstance(body, rv.NestedRegion)
+    assert body.instruction == predicate.instruction
+    assert body.primitive == "while_loop"
+    assert body.max_steps == 6 and body.checkpoint
+    assert isinstance(predicate.signature, rv.RegionSignature)
+    assert predicate.signature.inputs == predicate.program.inputs
+    assert isinstance(predicate.captures[0], rv.RegionCapture)
+    assert [(v.input, v.parent_slot) for v in predicate.captures] == [(1, 1)]
+    frozen = ir.freeze()
+    del ir
+    yes, no = frozen.regions[1].program.regions
+    assert yes.role == "true_branch" and no.role == "false_branch"
+    assert yes.program(integer(2), integer(5))[0].item() == 7
+    assert no.program(integer(2))[0].item() == 4
+    assert frozen(*map(integer, [0, 5, 3, 1])).item() == 6
+    assert frozen(*map(integer, [0, 7, 3, 2])).item() == 8
+
+
+def test_fori_selects_scan_or_while_regions():
+    def add(i, x):
+        return x + i
+
+    fixed = rv.trace_jit(lambda x: rv.fori_loop(0, 5, add, x), integer(0))
+    dynamic = rv.trace_jit(
+        lambda x, n: rv.fori_loop(0, n, add, x), [integer(0), integer(5)]
+    )
+    for plan, name in [(fixed, "scan"), (dynamic, "while_loop")]:
+        assert [r.role for r in plan.regions] == ["condition", "body"]
+        assert all(r.primitive == name for r in plan.regions)
+    assert fixed.regions[1].length == 5
+    assert dynamic.regions[1].length is None
+    assert fixed(integer(2)).item() == dynamic(integer(2), integer(5)).item() == 12
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda:0"])
+def test_nested_runtime_check_in_loop_body_and_final_condition(device):
+    if device != "cpu" and not rv.XlaClient.cuda_device_count():
+        pytest.skip("requires PJRT CUDA")
+    zero, one = integer(0, device), integer(1, device)
+
+    @rv.jit
+    def run(x, denominator):
+        def step(i):
+            return rv.cond(i == zero, lambda: one / denominator, lambda: i + one)
+
+        return rv.while_loop(lambda i: i < one, step, x, max_steps=2)
+
+    assert run(one, zero).cpu().item() == 1
+    with pytest.raises(RuntimeError, match="division by zero"):
+        run(zero, zero).block_until_ready()
+
+    @rv.jit
+    def check_final(x):
+        return rv.while_loop(
+            lambda i: one / i > zero, lambda i: i - one, x, max_steps=1
+        )
+
+    with pytest.raises(RuntimeError, match="division by zero"):
+        check_final(one).block_until_ready()
+
+
+@pytest.mark.parametrize("op", ["while", "fori", "scan"])
+def test_loop_carry_signature_checked_even_without_iterations(op):
+    initial = integer(1)
+
+    def run(replacement):
+        if op == "while":
+            return rv.while_loop(lambda x: x < initial, lambda x: replacement, initial)
+        if op == "fori":
+            return rv.fori_loop(0, 0, lambda i, x: replacement, initial)
+        return rv.scan(lambda x, item: (replacement, x), initial, length=0)
+
+    for value in [integer([1]), rv.Tensor(1.0, dtype="float32")]:
+        with pytest.raises(RuntimeError, match="carry leaf 0"):
+            run(value)
+    if rv.XlaClient.cuda_device_count():
+        with pytest.raises(RuntimeError, match="device"):
+            run(integer(1, "cuda:0"))

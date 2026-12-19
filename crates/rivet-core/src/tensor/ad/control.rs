@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     LoopBound, LoopOptions, TransformKind, cond, fori_loop,
-    ir::control::{Control, Kind, Region},
+    ir::control::{Control, Region, RegionPrimitive},
     tensor::control::{history, lane, loop_flat, scalar, write},
 };
 use std::sync::Arc;
@@ -129,7 +129,7 @@ fn forward(
             })
         }
     };
-    if matches!(c.kind, Kind::Cond) {
+    if matches!(c.kind, RegionPrimitive::Cond) {
         return cond(
             &carry[0],
             || run(&c.a, a, n, &[]),
@@ -162,10 +162,10 @@ struct Residuals {
 fn record(c: &Control, xs: &[Tensor]) -> Result<(Values, Option<Residuals>)> {
     let (init, a, b) = c.split(xs);
     let limit = match c.kind {
-        Kind::While {
+        RegionPrimitive::While {
             max_steps: Some(limit),
         }
-        | Kind::Scan { length: limit } => limit,
+        | RegionPrimitive::Scan { length: limit } => limit,
         _ => {
             return Err(invalid(
                 "reverse mode requires a static loop length or max_steps",
@@ -212,7 +212,7 @@ fn linearize_region(
     frame: TransformFrame,
 ) -> Result<Values> {
     let (ys, residuals) = match c.kind {
-        Kind::Cond | Kind::While { max_steps: None } => (c.bind(&xs)?, None),
+        RegionPrimitive::Cond | RegionPrimitive::While { max_steps: None } => (c.bind(&xs)?, None),
         _ => record(c, &xs)?,
     };
     let residuals = Arc::new(residuals);
@@ -312,7 +312,7 @@ fn reverse(
             .collect::<Result<Values>>()?;
     seed[output] = v.clone();
     let zero = || xs[input].zeros_like();
-    if matches!(c.kind, Kind::Cond) {
+    if matches!(c.kind, RegionPrimitive::Cond) {
         return cond(
             &init[0],
             || {
@@ -337,8 +337,8 @@ fn reverse(
         return zero();
     }
     let end = match c.kind {
-        Kind::Scan { length } => LoopBound::Static(length as i64),
-        Kind::While { max_steps: Some(0) } => {
+        RegionPrimitive::Scan { length } => LoopBound::Static(length as i64),
+        RegionPrimitive::While { max_steps: Some(0) } => {
             return if input < n {
                 Ok(seed.remove(input))
             } else {
@@ -352,9 +352,9 @@ fn reverse(
     // length is a dynamic residual from an earlier iteration.
     let options = LoopOptions {
         max_steps: match c.kind {
-            Kind::Scan { length } => Some(length),
-            Kind::While { max_steps } => max_steps,
-            Kind::Cond => unreachable!(),
+            RegionPrimitive::Scan { length } => Some(length),
+            RegionPrimitive::While { max_steps } => max_steps,
+            RegionPrimitive::Cond => unreachable!(),
         },
         ..Default::default()
     };

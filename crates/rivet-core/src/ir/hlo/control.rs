@@ -1,7 +1,7 @@
 //! Lower closed subprograms into the current StableHLO module. Status is
 //! carried through the selected branch and through completed iterations.
 use super::*;
-use crate::ir::control::{Control, Kind, Region};
+use crate::ir::control::{Control, Region, RegionPrimitive};
 
 impl Lower<'_> {
     fn nested(
@@ -48,7 +48,7 @@ impl Lower<'_> {
         let (carry, a, b) = c.split(args);
         let status_ty = tensor(self.ctx, &[], ElementType::I32);
         let zero = self.splat(status_ty, 0);
-        if matches!(c.kind, Kind::Cond) {
+        if matches!(c.kind, RegionPrimitive::Cond) {
             let pred = self.mask(carry[0], &[], &[])?;
             let mut types =
                 c.a.signature
@@ -89,7 +89,7 @@ impl Lower<'_> {
         // Evaluate the condition before entry and after each update. This lets
         // a checked predicate return its error even on the final false test.
         let bound = match c.kind {
-            Kind::While { max_steps } => max_steps,
+            RegionPrimitive::While { max_steps } => max_steps,
             _ => None,
         };
         let n = carry.len();

@@ -122,6 +122,38 @@ compiled = rv.XlaClient.cpu().compile_stablehlo(hlo)
 assert compiled(x, limit).item() == 16.0
 ```
 
+### Inspecting nested programs
+
+Rust exposes `Program::regions()?` and `FrozenProgram::regions()`. Python
+exposes the same immediate children through `.regions`. Each
+`NestedRegion` identifies its parent instruction and its role. In Rust,
+`RegionPrimitive` carries the scan length or optional while bound. Python
+exposes these as `primitive`, `length` and `max_steps`. The length counts
+executions of the grouped body after unrolling. Remainder steps appear
+in the enclosing program.
+
+`RegionSignature` describes all block inputs and results. Carry leaves
+come first, followed by captures in first-use order. For each
+`RegionCapture`, `parent_slot` indexes the enclosing frozen program's
+SSA values and `input` indexes the child block arguments. A child
+`program` accepts these inputs explicitly and returns a flat tuple in
+Python or a vector in Rust. The outer Python program retains the original
+output tree.
+
+```python
+import rivet as rv
+
+def advance(x, limit, step):
+    return rv.while_loop(lambda y: y < limit, lambda y: y + step, x, max_steps=8)
+
+x = rv.Tensor(1, dtype="int64")
+ir = rv.make_ir(advance, [x, x, x])
+condition, body = ir.freeze().regions
+assert condition.captures[0].parent_slot == 1
+assert body.captures[0].parent_slot == 2
+assert body.program(x, x)[0].item() == 2
+```
+
 ## Rust
 
 ```rust
@@ -157,8 +189,9 @@ differentiability requirement. Both execution APIs return `Vec<Tensor>`.
   the builder and program. Ordinary traces reject unrelated tracers and
   unbound abstract inputs. A control-flow region lifts values from its
   enclosing trace to explicit arguments after the carry leaves.
-- Each `rivet.cond`, `rivet.while_loop` or `rivet.scan` instruction holds
-  typed, frozen subprograms. Lowering inlines their operations into
+- Each `rivet.cond`, `rivet.while_loop` or `rivet.scan` operation owns two
+  single-block Pliron regions. Freezing reconstructs typed child programs
+  from block arguments, operations and returns. Lowering emits them into
   StableHLO regions and propagates the first failing runtime check through
   the selected branch or loop carry. The exported module is self-contained.
 - An `ir(Plain "rivet.sin")` declaration in `define_ops!` generates the

@@ -20,7 +20,7 @@ pub fn cuda_device_count() -> Result<usize> {
     rivet_pjrt::PjrtClient::cuda_device_count().map_err(Error::Pjrt)
 }
 pub use error::{Error, Result};
-pub use ir::control::RegionSignature;
+pub use ir::control::{NestedRegion, RegionCapture, RegionPrimitive, RegionRole, RegionSignature};
 pub use rivet_host::{HOST_STORAGE_ALIGNMENT, TensorAllocator, allocator};
 pub use rivet_kernels::lapack::openblas_info;
 pub use tensor::ad::{

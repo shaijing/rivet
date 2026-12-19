@@ -174,3 +174,51 @@ fn bounded_reverse_over_reverse() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn nested_regions_are_typed_and_replayable() -> Result<()> {
+    let p = make_ir(
+        |xs| {
+            while_loop(
+                |x| x.lt(&xs[1]),
+                |x| cond(&x.lt(&xs[2])?, || x.add(&xs[3]), || x.add(&xs[3])),
+                &xs[0],
+                Some(8),
+            )
+        },
+        &vec![int(0)?.spec().clone(); 4],
+    )?;
+    let text = p.pliron_ir();
+    for name in ["rivet.while_loop", "rivet.cond", "rivet.lt", "rivet.add"] {
+        assert!(text.contains(name), "{text}");
+    }
+    let children = p.regions()?;
+    assert_eq!(
+        children[0].primitive,
+        RegionPrimitive::While { max_steps: Some(8) }
+    );
+    assert_eq!(
+        children[0].captures,
+        [RegionCapture {
+            input: 1,
+            parent_slot: 1
+        }]
+    );
+    assert_eq!(children[1].role, RegionRole::Body);
+    let nested = children[1].program.regions();
+    assert_eq!(nested[0].role, RegionRole::TrueBranch);
+    assert_eq!(nested[0].signature.inputs.len(), 2);
+    assert_eq!(
+        nested[0].program.eval(&[int(2)?, int(5)?])?[0].to_scalar::<i64>()?,
+        7
+    );
+    let plan = p.freeze()?;
+    drop(p);
+    for (limit, delta, expected) in [(5, 2, 6), (7, 3, 9)] {
+        assert_eq!(
+            plan.eval(&[int(0)?, int(limit)?, int(3)?, int(delta)?])?[0].to_scalar::<i64>()?,
+            expected
+        );
+    }
+    Ok(())
+}

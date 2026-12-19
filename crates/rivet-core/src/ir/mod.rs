@@ -78,7 +78,6 @@ pub struct Program {
     inputs: Vec<TensorSpec>,
     outputs: Vec<TensorSpec>,
     constants: Vec<Tensor>,
-    regions: HashMap<Ptr<Operation>, std::sync::Arc<Control>>,
     // Concrete extents for a single value-specialized invocation.
     extents: HashMap<Ptr<Operation>, Vec<TensorSpec>>,
 }
@@ -290,7 +289,6 @@ impl Builder {
                 outputs: vec![],
                 constants: vec![],
                 extents: HashMap::new(),
-                regions: HashMap::new(),
             },
             runtime: None,
             region: false,
@@ -489,13 +487,31 @@ impl Program {
     }
 
     fn plan(&self, prefix: Option<&[Value]>, lift: bool) -> Result<FrozenProgram> {
+        self.plan_block(self.entry(), &self.inputs, prefix, lift)
+    }
+
+    fn plan_block(
+        &self,
+        entry: Ptr<pliron::basic_block::BasicBlock>,
+        inputs: &[TensorSpec],
+        prefix: Option<&[Value]>,
+        lift: bool,
+    ) -> Result<FrozenProgram> {
         let ctx = &self.ctx;
-        let block = self.entry().deref(ctx);
+        let block = entry.deref(ctx);
+        let root = entry == self.entry();
+        if !block
+            .arguments()
+            .map(|v| v.get_type(ctx))
+            .eq(inputs.iter().map(|s| tensor_type(ctx, s)))
+        {
+            return Err(invalid("region block argument signature mismatch"));
+        }
         let mut ids: HashMap<Value, usize> =
             block.arguments().enumerate().map(|(i, v)| (v, i)).collect();
         let mut plan = FrozenProgram {
-            inputs: self.inputs.len(),
-            specs: self.inputs.clone(),
+            inputs: inputs.len(),
+            specs: inputs.to_vec(),
             constants: vec![],
             steps: vec![],
             outputs: vec![],
@@ -516,7 +532,7 @@ impl Program {
                 })
                 .collect::<Result<Vec<_>>>()?;
             if Operation::get_op::<Return>(ptr, ctx).is_some() {
-                if !args.iter().map(|&i| &plan.specs[i]).eq(&self.outputs) {
+                if root && !args.iter().map(|&i| &plan.specs[i]).eq(&self.outputs) {
                     return Err(invalid("return signature mismatch"));
                 }
                 // Keep returned values alive even when returned repeatedly.
@@ -537,6 +553,9 @@ impl Program {
             }
             let start = plan.specs.len();
             let results = if Operation::get_op::<Capture>(ptr, ctx).is_some() {
+                if !root {
+                    return Err(invalid("nested regions require explicit capture arguments"));
+                }
                 let slot = op
                     .attributes
                     .get::<Slot>(&ident!("slot"))
@@ -551,7 +570,8 @@ impl Program {
                 }
                 plan.constants.push((start, x.clone()));
                 vec![x.spec().clone()]
-            } else if let Some(control) = self.regions.get(&ptr) {
+            } else if op.num_regions() != 0 {
+                let control = Control::decode(self, ptr, &args, &plan.specs)?;
                 let results = control.verify(
                     &args
                         .iter()
@@ -559,7 +579,7 @@ impl Program {
                         .collect::<Vec<_>>(),
                 )?;
                 plan.steps.push(Instruction::Region {
-                    control: control.clone(),
+                    control: std::sync::Arc::new(control),
                     inputs: args,
                     results: start..start + results.len(),
                     release: vec![],
@@ -735,6 +755,31 @@ mod tests {
         parsed.verify()?;
         let x = Tensor::ones((2, 3), DType::F32, &Device::Cpu)?;
         assert_eq!(parsed.eval(&[x])?[0].to_vec::<f32>()?, [-3.5; 3]);
+        Ok(())
+    }
+
+    #[test]
+    fn nested_control_roundtrips_without_operation_handles() -> Result<()> {
+        let p = make_ir(
+            |xs| {
+                crate::while_loop(
+                    |v| v.lt(&xs[1]),
+                    |v| crate::cond(&v.lt(&xs[2])?, || v.add(&xs[3]), || v.add(&xs[4])),
+                    &xs[0],
+                    Some(6),
+                )
+            },
+            &vec![TensorSpec::new((), DType::I64, Device::Cpu); 5],
+        )?;
+        let text = p.pliron_ir();
+        let mut ctx = Context::new();
+        let root = parse_from_str(spaced(Operation::top_level_parser()), &mut ctx, &text)
+            .map_err(|e| Error::Ir(e.disp(&ctx).to_string()))?;
+        let parsed = Program { ctx, root, ..p };
+        let plan = parsed.freeze()?;
+        assert_eq!(plan.regions()[1].program.regions().len(), 2);
+        let args = [0i64, 6, 3, 1, 4].map(|v| Tensor::from_slice(&[v], (), &Device::Cpu).unwrap());
+        assert_eq!(plan.eval(&args)?[0].to_scalar::<i64>()?, 7);
         Ok(())
     }
 }
