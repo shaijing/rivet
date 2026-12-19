@@ -86,10 +86,21 @@ def _check_torch_batch(batch: Any, crop_size: int) -> int:
     return int(images.shape[0])
 
 
-def _check_rivet_batch(batch: dict[str, Any], crop_size: int) -> int:
+def _check_rivet_batch(
+    batch: dict[str, Any], crop_size: int, device: str | None = None
+) -> int:
     import numpy as np
 
     images = batch["images"]
+    if device is not None:
+        labels = batch["labels"]
+        assert images.device == labels.device == device
+        assert images.shape[1:] == (3, crop_size, crop_size)
+        assert images.dtype == "float32"
+        if device == "cpu":
+            images.block_until_ready()
+            labels.block_until_ready()
+        return images.shape[0]
     assert isinstance(images, np.ndarray)
     assert images.shape[1:] == (3, crop_size, crop_size)
     assert images.dtype == np.float32
@@ -207,6 +218,7 @@ def _bench_cached_rivet(
     batches: int,
     *,
     to_tensor_first: bool = False,
+    device: str | None = None,
 ) -> dict[str, float]:
     epoch_seconds: list[float] = []
     epoch_rows: list[int] = []
@@ -225,10 +237,10 @@ def _bench_cached_rivet(
 
         rows = 0
         start = time.perf_counter()
-        for index, output in enumerate(pipeline.execute()):
+        for index, output in enumerate(pipeline.execute(device=device)):
             if batches and index >= batches:
                 break
-            rows += _check_rivet_batch(output, crop_size)
+            rows += _check_rivet_batch(output, crop_size, device)
         epoch_seconds.append(time.perf_counter() - start)
         epoch_rows.append(rows)
 
@@ -250,6 +262,7 @@ def bench_rivet_decoded(
     *,
     offline: bool = False,
     storage: str = "disk",
+    device: str | None = None,
 ) -> dict[str, Any]:
     cached, preparation = _load_decoded_cache(
         source,
@@ -261,7 +274,14 @@ def bench_rivet_decoded(
     return {
         **preparation,
         **_bench_cached_rivet(
-            cached, batch_size, workers, epochs, crop_size, padding, batches
+            cached,
+            batch_size,
+            workers,
+            epochs,
+            crop_size,
+            padding,
+            batches,
+            device=device,
         ),
     }
 
@@ -304,6 +324,7 @@ def _run_worker_sweep(args: argparse.Namespace, workers_to_test: Sequence[int]) 
                 args.padding,
                 args.batches,
                 to_tensor_first=to_tensor_first,
+                device=args.device,
             )
             steady = result["steady_images_per_second"]
             if baseline is None:
@@ -325,6 +346,11 @@ def _build_parser() -> argparse.ArgumentParser:
         help="torchvision dataset root (default: the Rivet-managed raw CIFAR-10 cache)",
     )
     add_dataset_args(parser, "--rivet-root")
+    parser.add_argument(
+        "--device",
+        choices=("host", "cpu"),
+        help="Return Rivet tensors and wait for CPU batches (default: NumPy)",
+    )
     parser.add_argument(
         "--s3",
         dest="dataset",
@@ -380,6 +406,8 @@ def main() -> None:
         raise SystemExit("--offline cannot be combined with --download")
     if args.offline and args.storage == "memory":
         raise SystemExit("--offline cannot be combined with --storage memory")
+    if args.device:
+        print(f"Rivet output device: {args.device}")
     if args.worker_sweep is not None:
         workers_to_test = args.worker_sweep or DEFAULT_WORKER_SWEEP
         if min(workers_to_test) < 0 or args.epochs < 2:
@@ -414,6 +442,7 @@ def main() -> None:
         args.max_bytes,
         offline=args.offline,
         storage=args.storage,
+        device=args.device,
     )
 
     print(f"torchvision root        : {torch_root}")

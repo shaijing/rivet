@@ -126,21 +126,23 @@ impl XlaExecutable {
         for alias in aliases {
             key.update([alias.is_some() as u8]);
         }
-        self.client.cache.get(&key.finalize().into(), || {
-            let module = alias_module(&self.module, aliases)?;
-            let client = &self.client.target.client;
-            if self.plan.is_none() {
-                return Ok(client.compile_stablehlo(&module)?);
-            }
-            let sizes = self.outputs.iter().enumerate().map(|(i, s)| {
-                if aliases.contains(&Some(i)) {
-                    0
-                } else {
-                    s.shape.elem_count().saturating_mul(s.dtype.size_in_bytes())
+        self.client
+            .cache
+            .get(&(key.finalize().into(), Default::default()), || {
+                let module = alias_module(&self.module, aliases)?;
+                let client = &self.client.target.client;
+                if self.plan.is_none() {
+                    return Ok(client.compile_stablehlo(&module)?);
                 }
-            });
-            Ok(client.compile_generated(&module, sizes)?)
-        })
+                let sizes = self.outputs.iter().enumerate().map(|(i, s)| {
+                    if aliases.contains(&Some(i)) {
+                        0
+                    } else {
+                        s.shape.elem_count().saturating_mul(s.dtype.size_in_bytes())
+                    }
+                });
+                Ok(client.compile_generated(&module, sizes)?)
+            })
     }
 }
 

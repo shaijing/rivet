@@ -161,3 +161,38 @@ fn batch_wait_preserves_views_and_independent_outputs() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn physical_views_and_consumers_run_in_one_dispatch() -> Result<()> {
+    use rivet_pjrt::PjrtClient;
+    let base = Tensor::from_slice(&[1f32, 2., 3., 4., 5., 6., 7., 8.], (4, 2), &Device::Host)?;
+    let client = XlaClient::cpu()?;
+    let f = client.jit(|xs| xs[0].square()?.add(&xs[1]));
+    let bias = Tensor::from_slice(&[1f32, 2.], (1, 2), &Device::Host)?
+        .broadcast_as((2, 2))?
+        .cpu()?;
+    for start in [0, 1, 2, 1] {
+        let x = base.narrow(0, start, 2)?.t()?.cpu()?;
+        let values = x.to_vec::<f32>()?;
+        let before = PjrtClient::thread_execute_count();
+        let eager = x.square()?;
+        assert_eq!(PjrtClient::thread_execute_count(), before + 1);
+        assert_eq!(
+            eager.to_vec::<f32>()?,
+            values.iter().map(|v| v * v).collect::<Vec<_>>()
+        );
+        let before = PjrtClient::thread_execute_count();
+        let result = f.call(&[x, bias.clone()])?;
+        assert_eq!(PjrtClient::thread_execute_count(), before + 1);
+        assert_eq!(
+            result.to_vec::<f32>()?,
+            values
+                .iter()
+                .enumerate()
+                .map(|(i, v)| v * v + 1. + (i % 2) as f32)
+                .collect::<Vec<_>>()
+        );
+    }
+    assert_eq!(f.cache_info().misses, 1);
+    Ok(())
+}

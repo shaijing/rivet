@@ -732,9 +732,15 @@ assert result.numpy().tolist() == [[1., 4.]]
 Host tensors. Set `device="cpu"` or `device="cuda:0"` to transfer whole batches.
 Omit the device to preserve the existing NumPy or bytes interface.
 
-Host views, full-buffer exports and dense CPU imports share one
+Host views, full-buffer exports and CPU imports share one
 `Arc<rivet_host::HostBuffer>`. Use `Storage::from_host(buffer)` with an
 owned buffer or `Storage::Host(shared)` with an existing `Arc`.
+
+Calling `cpu()` on a Host view retains its strides, offset and whole backing
+allocation. Even a small slice can keep the entire source alive. Use
+`copy_to("cpu")` for a compact independent copy. Generated CPU programs
+lower input views alongside their consumers. An explicit dense buffer
+export materializes logical order when necessary.
 
 When stacking or concatenating along axis zero on Host, each contiguous
 input is copied directly to the final allocation. Strided inputs are packed

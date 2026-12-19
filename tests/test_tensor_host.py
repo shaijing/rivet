@@ -60,3 +60,26 @@ def test_leading_host_join_mixes_contiguous_and_strided_inputs():
     assert stacked.device == joined.device == "host"
     np.testing.assert_array_equal(stacked.numpy(), np.stack(arrays))
     np.testing.assert_array_equal(joined.numpy(), np.concatenate(arrays))
+
+
+def test_cpu_preserves_host_views_and_fuses_layout_with_compute():
+    host = rv.Tensor.arange(24, dtype="float32", device="host").reshape((6, 4))
+    compute = rv.jit(lambda x: x.square() + x)
+    for view in (host[1:5].t(), host[2:6].t(), host[:1].broadcast_to((4, 4))):
+        cpu = view.cpu()
+        assert cpu.same_storage(host)
+        assert cpu.strides == view.strides
+        assert cpu.storage_offset == view.storage_offset
+        assert cpu.storage_bytes == host.storage_bytes
+        values = view.numpy()
+        np.testing.assert_array_equal(compute(cpu).numpy(), values**2 + values)
+        np.testing.assert_array_equal(cpu.square().numpy(), values**2)
+
+
+def test_cpu_imported_views_keep_jit_runtime_checks():
+    divide = rv.jit(lambda x, y: x.floor_divide(y))
+    base = rv.Tensor.arange(6, dtype="int32", device="host").reshape((3, 2))
+    x = base[1:].t().cpu()
+    np.testing.assert_array_equal(divide(x, x).numpy(), np.ones((2, 2)))
+    with pytest.raises(RuntimeError, match="division by zero"):
+        divide(x, base[:2].t().cpu())

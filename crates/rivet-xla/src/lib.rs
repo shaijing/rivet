@@ -1,5 +1,5 @@
 //! Asynchronous, single-device execution of static Rivet programs on OpenXLA CPU or CUDA 13.
-use rivet_core::backend::xla::cache;
+use rivet_core::backend::xla::{InputViews, cache};
 use rivet_core::{DType, Device, FrozenProgram, Program, Tensor, TensorSpec};
 use rivet_pjrt::{PjrtClient, PjrtExecutable};
 use sha2::{Digest, Sha256};
@@ -78,7 +78,7 @@ impl From<rivet_pjrt::Error> for Error {
 /// A single-device target on a shared PJRT client.
 #[derive(Clone)]
 pub struct XlaClient {
-    cache: Arc<cache::Cache<[u8; 32], PjrtExecutable>>,
+    cache: Arc<cache::Cache<([u8; 32], InputViews), PjrtExecutable>>,
     target: Target,
 }
 
@@ -302,14 +302,16 @@ impl XlaClient {
         // Destinations are private to PJRT. Identical exported text and
         // generated plans still share one executable and public signature.
         let key = Sha256::digest(text.as_bytes()).into();
-        let executable = self.cache.get(&key, || match plan {
-            Some(plan) => self.target.client.compile_generated(
-                text,
-                plan.outputs()
-                    .map(|s| s.shape.elem_count().saturating_mul(s.dtype.size_in_bytes())),
-            ),
-            None => self.target.client.compile_stablehlo(text),
-        })?;
+        let executable = self
+            .cache
+            .get(&(key, InputViews::default()), || match plan {
+                Some(plan) => self.target.client.compile_generated(
+                    text,
+                    plan.outputs()
+                        .map(|s| s.shape.elem_count().saturating_mul(s.dtype.size_in_bytes())),
+                ),
+                None => self.target.client.compile_stablehlo(text),
+            })?;
         Ok((key, executable))
     }
 }
@@ -341,7 +343,7 @@ impl XlaExecutable {
     /// With tracer inputs, replay Rivet primitives into the enclosing transform
     /// so an outer JIT can compile the entire expression as one executable.
     /// Standalone StableHLO has no Rivet plan and requires concrete inputs.
-    /// CPU inputs are copied for donation. Exact CUDA inputs share their PJRT buffers.
+    /// Generated CPU programs lower input views alongside their consumers.
     pub fn run(&self, inputs: &[Tensor]) -> Result<Vec<Tensor>> {
         if inputs.len() != self.inputs.len() {
             return Err(Error::Arity {
@@ -376,6 +378,24 @@ impl XlaExecutable {
                     && let (Ok(x), Ok(y)) = (a.pjrt_buffer(), b.pjrt_buffer()) =>
             {
                 self.executable.run_refs([x, y].into_iter())?
+            }
+            _ if self.client.device().is_cpu()
+                && let Some(plan) = &self.plan
+                && let Some((views, buffers)) = InputViews::collect(inputs.iter())? =>
+            {
+                let key = (self.module_key, views);
+                let program = self.client.cache.get(&key, || -> Result<_> {
+                    let text = plan.stablehlo_with_views(
+                        rivet_core::LoweringContext::for_location(Device::Cpu)?,
+                        &key.1,
+                    )?;
+                    Ok(self.client.target.client.compile_generated(
+                        &text,
+                        plan.outputs()
+                            .map(|s| s.shape.elem_count().saturating_mul(s.dtype.size_in_bytes())),
+                    )?)
+                })?;
+                program.run_refs(buffers.into_iter())?
             }
             _ => {
                 let buffers = inputs

@@ -214,11 +214,13 @@ def test_jit_specialization_and_cache_clear():
         np.testing.assert_allclose(y.numpy(), np.sin(t.numpy()), atol=1e-6)
     info = f.cache_info()
     assert (info.hits, info.misses, info.size) == (3, 3, 3)
-    assert len(traces) == client.cache_info().misses == 3
+    # Transpose and reshape each specialize a physical signature without retracing.
+    assert len(traces) == 3
+    assert (client.cache_info().misses, client.cache_info().hits) == (5, 1)
     f.clear_cache()
     assert f.cache_info().size == 0
     f(x)
-    assert client.cache_info().hits == 1 and len(traces) == 4
+    assert client.cache_info().hits == 2 and len(traces) == 4
     client.clear_cache()
     assert client.cache_info().size == 0
     f(x)
@@ -493,7 +495,8 @@ def test_single_primitive_cache(platform):
     y = x.square()
     assert (info().misses, info().hits, info().size) == (1, 0, 1)
     np.testing.assert_array_equal(y.t().square().cpu().numpy(), [[1, 81], [16, 256]])
-    assert (info().misses, info().hits) == (1, 1)
+    layouts = int(platform == "cpu")
+    assert (info().misses, info().hits) == (1 + layouts, 1 - layouts)
     x.reshape((4,)).square()
     x.astype("float64").square()
     x.sum(0)
@@ -503,9 +506,10 @@ def test_single_primitive_cache(platform):
     negative = x * -0.0
     assert not np.signbit(positive.cpu().numpy()).any()
     assert np.signbit(negative.cpu().numpy()).all()
-    assert (info().misses, info().hits, info().size) == (8, 1, 8)
+    expected = 8 + layouts
+    assert (info().misses, info().hits, info().size) == (expected, 1 - layouts, expected)
     client.clear_cache()
-    assert info().size == 8
+    assert info().size == expected
     rv.XlaClient.clear_primitive_cache()
     assert (info().misses, info().hits, info().size) == (0, 0, 0)
     np.testing.assert_array_equal(y.cpu().numpy(), [[1, 4], [9, 16]])
@@ -919,7 +923,7 @@ def test_cpu_pool_reuses_only_released_outputs():
         client.set_cpu_pool_capacity(original)
 
 
-def test_cpu_jit_donates_private_temporaries_only():
+def test_cpu_jit_fuses_input_views_without_donating_storage():
     client = rv.XlaClient.cpu()
     data = np.arange(128 * 128, dtype=np.float32).reshape(128, 128)
     host = rv.Tensor.from_numpy(data)
@@ -935,8 +939,8 @@ def test_cpu_jit_donates_private_temporaries_only():
         np.testing.assert_array_equal(added.cpu().numpy(), expected + data)
         np.testing.assert_array_equal(squared.cpu().numpy(), expected**2)
         np.testing.assert_allclose(mean.cpu().numpy(), data.mean(-1))
-    # Host inputs now retain their uploaded buffer. Only the packed transpose is private.
-    assert client.cpu_pool_info()["donations"] == before + 1
+    # The transpose is part of the computation and needs no donated temporary.
+    assert client.cpu_pool_info()["donations"] == before
     np.testing.assert_array_equal(host.numpy(), data)
     np.testing.assert_array_equal(resident.cpu().numpy(), data)
 

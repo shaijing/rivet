@@ -3,7 +3,7 @@ use super::*;
 use crate::LayoutRef;
 use stablehlo::attributes::GatherDimensionNumbersAttr;
 
-fn dims(shape: &[usize]) -> Result<Vec<i64>> {
+pub(super) fn dims(shape: &[usize]) -> Result<Vec<i64>> {
     shape
         .iter()
         .map(|&n| i64::try_from(n).map_err(|_| invalid("view dimension exceeds i64")))

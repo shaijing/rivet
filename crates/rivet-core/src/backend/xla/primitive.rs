@@ -1,5 +1,4 @@
-//! Single-primitive PJRT execution. Specialize on logical inputs, never on
-//! buffer identities or views. Packing a view has its own compilation cache.
+//! Single-primitive PJRT execution with layout-specialized CPU inputs.
 use super::{cache::Cache, client};
 use crate::tensor::ops::{Eager, infer::check_dtype};
 use crate::{DType, Device, Error, OpId, OpParams, Result, Tensor, TensorSpec};
@@ -41,6 +40,7 @@ pub(crate) fn supported_dtypes(id: OpId, location: Device) -> &'static [DType] {
 
 #[derive(Clone, PartialEq, Eq)]
 struct Key {
+    views: super::InputViews,
     id: OpId,
     inputs: Vec<TensorSpec>,
     params: Params,
@@ -165,19 +165,26 @@ fn execute(location: Device, id: OpId, xs: &[&Tensor], params: OpParams) -> Resu
             rhs: s.dtype(),
         });
     }
-    // Keep the lookup borrowed. Neither tensor handles nor their views
-    // belong in the cache. Only a miss needs owned input specs.
+    let physical = if location.is_cpu() {
+        super::InputViews::collect(xs.iter().copied())?
+    } else {
+        None
+    };
+    let exact = super::InputViews::default();
+    let views = physical.as_ref().map_or(&exact, |(views, _)| views);
     let options = Params::key(&params)?;
     let specs = || xs.iter().map(|x| x.spec());
     let program = PROGRAMS.get_by(
         |key| {
             key.id == id
+                && &key.views == views
                 && key.params == options
                 && key.dynamic == dynamic
                 && key.inputs.len() == xs.len()
                 && specs().eq(&key.inputs)
         },
         || Key {
+            views: views.clone(),
             id,
             inputs: specs().cloned().collect(),
             params: options.clone(),
@@ -186,7 +193,8 @@ fn execute(location: Device, id: OpId, xs: &[&Tensor], params: OpParams) -> Resu
         || -> Result<_> {
             let inputs = specs().cloned().collect::<Vec<_>>();
             let plan = crate::ir::primitive_program(id, &inputs, params.clone(), dynamic.clone())?;
-            let text = plan.stablehlo_ir_with(crate::LoweringContext::for_location(location)?)?;
+            let text =
+                plan.stablehlo_with_views(crate::LoweringContext::for_location(location)?, views)?;
             client(location)?
                 .compile_generated(
                     &text,
@@ -196,86 +204,88 @@ fn execute(location: Device, id: OpId, xs: &[&Tensor], params: OpParams) -> Resu
                 .map_err(Error::Pjrt)
         },
     )?;
-    // Keep common arities on the stack, including mixed exact/view inputs.
-    let buffers: &[_] = match xs {
-        [a] => &[a.pjrt_input()?],
-        [a, b] => &[a.pjrt_input()?, b.pjrt_input()?],
-        [a, b, c] => &[a.pjrt_input()?, b.pjrt_input()?, c.pjrt_input()?],
-        _ => &xs
-            .iter()
-            .map(|x| x.pjrt_input())
-            .collect::<Result<Vec<_>>>()?,
-    };
-    let results = program
-        .run_refs(buffers.iter().map(|b| b.as_ref()))
-        .map_err(|e| {
-            if let rivet_pjrt::Error::Check(check) = e {
-                let dtype = x.dtype();
-                match check {
-                    RuntimeCheck::DivisionByZero => Error::DivisionByZero { dtype },
-                    RuntimeCheck::RoundingOverflow => Error::RoundingOverflow { dtype },
-                    RuntimeCheck::InvalidIndex => {
-                        crate::ir::hlo::index_order::diagnose(id, xs, &params)
-                            .unwrap_or(Error::Pjrt(e))
-                    }
-                    RuntimeCheck::InvalidClass => {
-                        super::diagnostic::class_error(x, &params).unwrap_or(Error::Pjrt(e))
-                    }
-                    RuntimeCheck::InvalidScale
-                    | RuntimeCheck::InvalidZeroPoint
-                    | RuntimeCheck::NonfiniteQuantization
-                    | RuntimeCheck::InvalidWeight
-                    | RuntimeCheck::InsufficientWeight
-                    | RuntimeCheck::NegativeLength
-                    | RuntimeCheck::ExcessLength
-                    | RuntimeCheck::InvalidBins
-                    | RuntimeCheck::InvalidEdges
-                    | RuntimeCheck::DynamicShape => Error::InvalidArgument {
+    let results = if let Some((_, buffers)) = physical {
+        program.run_refs(buffers.into_iter())
+    } else {
+        // Keep common arities on the stack, including mixed exact/view inputs.
+        let buffers: &[_] = match xs {
+            [a] => &[a.pjrt_input()?],
+            [a, b] => &[a.pjrt_input()?, b.pjrt_input()?],
+            [a, b, c] => &[a.pjrt_input()?, b.pjrt_input()?, c.pjrt_input()?],
+            _ => &xs
+                .iter()
+                .map(|x| x.pjrt_input())
+                .collect::<Result<Vec<_>>>()?,
+        };
+        program.run_refs(buffers.iter().map(|b| b.as_ref()))
+    }
+    .map_err(|e| {
+        if let rivet_pjrt::Error::Check(check) = e {
+            let dtype = x.dtype();
+            match check {
+                RuntimeCheck::DivisionByZero => Error::DivisionByZero { dtype },
+                RuntimeCheck::RoundingOverflow => Error::RoundingOverflow { dtype },
+                RuntimeCheck::InvalidIndex => {
+                    crate::ir::hlo::index_order::diagnose(id, xs, &params).unwrap_or(Error::Pjrt(e))
+                }
+                RuntimeCheck::InvalidClass => {
+                    super::diagnostic::class_error(x, &params).unwrap_or(Error::Pjrt(e))
+                }
+                RuntimeCheck::InvalidScale
+                | RuntimeCheck::InvalidZeroPoint
+                | RuntimeCheck::NonfiniteQuantization
+                | RuntimeCheck::InvalidWeight
+                | RuntimeCheck::InsufficientWeight
+                | RuntimeCheck::NegativeLength
+                | RuntimeCheck::ExcessLength
+                | RuntimeCheck::InvalidBins
+                | RuntimeCheck::InvalidEdges
+                | RuntimeCheck::DynamicShape => Error::InvalidArgument {
+                    op: id.name(),
+                    reason: check.message(),
+                },
+                RuntimeCheck::SingularPivot
+                | RuntimeCheck::ZeroDiagonal
+                | RuntimeCheck::NotPositiveDefinite => {
+                    super::diagnostic::matrix_error(id, xs).unwrap_or(Error::Pjrt(e))
+                }
+                RuntimeCheck::NegativeExponent | RuntimeCheck::ExponentOutOfRange => {
+                    // Preserve the offending value for eager diagnostics. The
+                    // success path only transfers the shared scalar status.
+                    let value = xs[1]
+                        .cpu()
+                        .and_then(|v| v.to_dtype(I64))
+                        .and_then(|v| v.to_vec::<i64>())
+                        .ok()
+                        .and_then(|values| {
+                            values.into_iter().find(|&v| {
+                                if dtype.is_int() {
+                                    v < 0
+                                } else {
+                                    i32::try_from(v).is_err()
+                                }
+                            })
+                        });
+                    let Some(value) = value else {
+                        return Error::Pjrt(e);
+                    };
+                    Error::InvalidIntegerOperand {
                         op: id.name(),
-                        reason: check.message(),
-                    },
-                    RuntimeCheck::SingularPivot
-                    | RuntimeCheck::ZeroDiagonal
-                    | RuntimeCheck::NotPositiveDefinite => {
-                        super::diagnostic::matrix_error(id, xs).unwrap_or(Error::Pjrt(e))
-                    }
-                    RuntimeCheck::NegativeExponent | RuntimeCheck::ExponentOutOfRange => {
-                        // Preserve the offending value for eager diagnostics. The
-                        // success path only transfers the shared scalar status.
-                        let value = xs[1]
-                            .cpu()
-                            .and_then(|v| v.to_dtype(I64))
-                            .and_then(|v| v.to_vec::<i64>())
-                            .ok()
-                            .and_then(|values| {
-                                values.into_iter().find(|&v| {
-                                    if dtype.is_int() {
-                                        v < 0
-                                    } else {
-                                        i32::try_from(v).is_err()
-                                    }
-                                })
-                            });
-                        let Some(value) = value else {
-                            return Error::Pjrt(e);
-                        };
-                        Error::InvalidIntegerOperand {
-                            op: id.name(),
-                            value,
-                            reason: if dtype.is_int() {
-                                "integer bases require nonnegative exponents"
-                            } else {
-                                "floating bases require a signed 32-bit exponent"
-                            },
-                        }
+                        value,
+                        reason: if dtype.is_int() {
+                            "integer bases require nonnegative exponents"
+                        } else {
+                            "floating bases require a signed 32-bit exponent"
+                        },
                     }
                 }
-            } else if x.device().is_host_accessible() {
-                super::diagnostic::restore(e, id, x.dtype())
-            } else {
-                Error::Pjrt(e)
             }
-        })?;
+        } else if x.device().is_host_accessible() {
+            super::diagnostic::restore(e, id, x.dtype())
+        } else {
+            Error::Pjrt(e)
+        }
+    })?;
     // Input validation inside FFI can fail asynchronously. Surface the
     // producer error at the operation boundary for host-accessible tensors.
     if x.device().is_host_accessible()

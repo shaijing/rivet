@@ -145,3 +145,33 @@ fn cpu_cast_is_owned_regardless_of_source() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn cpu_import_retains_physical_backing_until_logical_export() -> Result<()> {
+    let base = Tensor::from_slice(&[0i32, 1, 2, 3, 4, 5, 6, 7], (4, 2), &Device::Host)?;
+    let transpose = base.narrow(0, 1, 2)?.t()?;
+    for host in [
+        transpose,
+        base.narrow(0, 2, 1)?.broadcast_as((3, 2))?,
+        base.narrow(0, 2, 0)?,
+    ] {
+        let expected = host.to_vec::<i32>()?;
+        let before = rivet_pjrt::PjrtClient::thread_execute_count();
+        let cpu = host.cpu()?;
+        assert_eq!(rivet_pjrt::PjrtClient::thread_execute_count(), before);
+        assert!(cpu.same_storage(&base));
+        assert_eq!(cpu.storage_base_ptr(), base.storage_base_ptr());
+        assert_eq!(cpu.storage_len(), base.storage_len());
+        assert_eq!(cpu.layout()?, host.layout()?);
+        assert_eq!(cpu.to_vec::<i32>()?, expected);
+        assert!(cpu.pjrt_buffer().is_err());
+        let packed = Tensor::from_pjrt_buffer(cpu.to_pjrt_buffer()?)?;
+        assert!(packed.is_contiguous());
+        assert_eq!(packed.to_vec::<i32>()?, expected);
+        let copy = host.copy_to(&Device::Cpu)?;
+        assert!(!copy.same_storage(&host));
+        assert!(copy.is_contiguous());
+        assert_eq!(copy.to_vec::<i32>()?, expected);
+    }
+    Ok(())
+}

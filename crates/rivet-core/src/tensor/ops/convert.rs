@@ -35,9 +35,8 @@ impl Tensor {
         self.device().synchronize()
     }
 
-    /// Copies the logical tensor to `device` and returns a contiguous result.
-    /// Calling this with the same logical device keeps the existing shared
-    /// storage, matching the cheap-view behavior of the tensor API.
+    /// Same-device and Host-to-CPU transfers share storage and preserve
+    /// strides and offset. Use copy_to for an independent contiguous result.
     pub fn to_device(&self, device: &Device) -> Result<Self> {
         bind(primitives::ToDevice, [self], device)
     }
@@ -83,7 +82,16 @@ impl Eager<[&Tensor; 1], &Device> for primitives::ToDevice {
             return Ok(this.clone());
         }
 
-        let storage = this.storage()?.to_device(this.layout()?, device)?;
+        let layout = this.layout()?;
+        let storage = this.storage()?.to_device(layout, device)?;
+        if this.device().is_host() && device.is_cpu() {
+            return Tensor::from_parts_checked(
+                storage,
+                layout.to_owned(),
+                this.dtype(),
+                Device::Cpu,
+            );
+        }
         Tensor::from_exact_owned_storage(storage, this.shape().clone())
     }
 }

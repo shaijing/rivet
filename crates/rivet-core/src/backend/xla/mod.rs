@@ -58,6 +58,41 @@ pub fn cpu_client() -> rivet_pjrt::Result<PjrtClient> {
         .cloned()
 }
 
+/// Physical input layouts for one generated CPU executable. Never cache
+/// tensor handles or data pointers with the compiled program.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct InputViews(pub(crate) Vec<(usize, Vec<usize>, crate::Layout)>);
+
+impl InputViews {
+    /// Borrow physical inputs only when the program needs a view prologue.
+    pub fn collect<'a>(
+        inputs: impl Iterator<Item = &'a Tensor> + Clone,
+    ) -> Result<Option<(Self, Vec<&'a PjrtBuffer>)>> {
+        if !inputs.clone().any(|x| x.pjrt_buffer().is_err()) {
+            return Ok(None);
+        }
+        let mut views = Vec::new();
+        let buffers = inputs
+            .enumerate()
+            .map(|(i, x)| {
+                let storage = x.storage()?;
+                let layout = x.layout()?;
+                let buffer = storage.buffer(layout)?;
+                if !storage.matches(layout) {
+                    if layout.checked_elem_count()?
+                        > (isize::MAX as usize) / x.dtype().size_in_bytes()
+                    {
+                        return Err(Error::StorageOutOfBounds);
+                    }
+                    views.push((i, buffer.spec().dims.clone(), layout.to_owned()));
+                }
+                Ok(buffer)
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Some((Self(views), buffers)))
+    }
+}
+
 // Cache programs only. Aliases, inputs and execution results stay out of the cache.
 #[derive(Clone, PartialEq, Eq)]
 struct ViewKey {

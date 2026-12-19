@@ -109,7 +109,8 @@ fn main() -> Result<()> {
 
 For static results, each JIT function caches a frozen program and its executable by ordered
 input shapes, dtypes and devices. Changing values or strides reuses the
-same specialization. Pass changing parameters as inputs. Captured tensors
+same trace. The CPU client may compile an additional executable for a
+new physical layout. Pass changing parameters as inputs. Captured tensors
 and host decisions are fixed at trace time. After changing a capture, call
 `energy.clear_cache()` to force tracing again.
 
@@ -567,8 +568,9 @@ exclusive. Compiled programs do not check dynamic counts on the host.
 
 The process-wide primitive cache holds up to 64 ready executables. Keys
 include the operation, ordered input shapes, dtypes, devices and exact
-parameters, including scalar bits, reduction axes and variance correction. Different tensor
-values and strides reuse the same executable. The cache retains no input
+parameters, including scalar bits, reduction axes and variance correction.
+CPU views also key on backing shape, strides and offset. Different tensor
+values reuse the same executable. The cache retains no input
 or result buffers. Concurrent requests for a key share compilation.
 Failed builds can be retried without displacing a ready executable.
 
@@ -619,8 +621,10 @@ index the logical row-major sequence. They cannot be used for pointer access.
 
 JIT calls and executables share matching complete buffers. Explicit
 `client.put` copies CPU inputs so the uploaded buffer can be donated.
-For other views they automatically run a cached StableHLO program on the
-same device. Dense ranges and permutations use reshape, slice and transpose.
+Generated CPU programs specialize on physical input shapes, strides
+and offsets. The view and its consumers execute in one PJRT launch.
+Standalone modules and CUDA use a separate cached program to pack views.
+Dense ranges and permutations use reshape, slice and transpose.
 General strides, including broadcasts and overlapping windows, use gather.
 Rust's `pjrt_buffer()` borrows only an exact buffer. Use `to_pjrt_buffer()`
 to share or materialize a view.
@@ -777,8 +781,9 @@ for submitted input donors. A donation permits reuse without guaranteeing
 the compiler will choose it. Use `bench/profile_pjrt_buffers.py` on Linux
 to compare elapsed time, page faults and pool activity.
 
-For a compiled CPU tensor call, Rivet may donate a private host upload or
-packed view of at least 64 KiB at its last use. Each unique temporary must
+For a standalone CPU module, Rivet may donate a private packed view of
+at least 64 KiB at its last use. Generated CPU programs borrow physical
+inputs directly. Each unique temporary must
 match a separate output by shape and dtype. A borrowed device tensor
 remains valid even if the caller currently holds its only reference.
 Inside a compiled function XLA handles intermediate lifetimes and fusion.

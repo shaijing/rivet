@@ -5,13 +5,16 @@ impl Storage {
         layout.validate_for_storage(self.len())?;
         match (self, *device) {
             (Self::Host(host), Device::Host) => Ok(Self::from_host(host.copy_logical(layout)?)),
-            (Self::Host(host), Device::Cpu)
-                if layout.contiguous_offsets() == Some((0, self.len())) =>
-            {
-                Self::import_cpu(Arc::clone(host), layout.dims())
-            }
             (Self::Host(host), Device::Cpu) => {
-                Self::import_cpu(Arc::new(host.copy_logical(layout)?), layout.dims())
+                // PJRT borrows the entire allocation. Tensor owns the logical
+                // layout, including any offset, broadcast or permutation.
+                let flat = [host.len()];
+                let physical = if layout.contiguous_offsets() == Some((0, host.len())) {
+                    layout.dims()
+                } else {
+                    &flat
+                };
+                Self::import_cpu(Arc::clone(host), physical)
             }
             (Self::Host(host), dst) => Self::upload(dst, host, layout),
             (_, Device::Host) => self.download(layout),

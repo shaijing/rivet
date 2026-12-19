@@ -88,6 +88,15 @@ impl FrozenProgram {
         self.stablehlo_ir_with(Default::default())
     }
     pub fn stablehlo_ir_with(&self, lowering: LoweringContext) -> Result<String> {
+        self.stablehlo_with_views(lowering, &Default::default())
+    }
+
+    /// Lower physical input views into the same module as their consumers.
+    pub fn stablehlo_with_views(
+        &self,
+        lowering: LoweringContext,
+        views: &crate::backend::xla::InputViews,
+    ) -> Result<String> {
         let mut ctx = Context::new();
         let module = ModuleOp::new(&mut ctx);
         let shapes = self
@@ -109,7 +118,14 @@ impl FrozenProgram {
             .map(|(s, d)| tensor(&ctx, d, element(s.dtype)))
             .collect();
         let results = self.outputs.iter().map(|&i| types[i]).collect::<Vec<_>>();
-        let signature = function_type(&ctx, types[..self.inputs].to_vec(), results);
+        let mut arguments = types[..self.inputs].to_vec();
+        for (i, source, layout) in &views.0 {
+            if *i >= self.inputs || layout.as_ref().dims() != self.specs[*i].dims() {
+                return Err(invalid("physical view does not match logical input"));
+            }
+            arguments[*i] = tensor(&ctx, &view::dims(source)?, element(self.specs[*i].dtype));
+        }
+        let signature = function_type(&ctx, arguments.clone(), results);
         let (func, block) = main_func(&mut ctx, &module, signature)?;
         let mut values = vec![None; types.len()];
         for (slot, arg) in values.iter_mut().zip(func.arguments(&ctx)) {
@@ -120,6 +136,17 @@ impl FrozenProgram {
             ctx: &mut ctx,
             block,
         };
+        for (i, source, layout) in &views.0 {
+            let len = crate::Shape::from(source.as_slice()).checked_elem_count()?;
+            layout.as_ref().validate_for_storage(len)?;
+            values[*i] = Some(b.view(
+                values[*i].unwrap(),
+                len,
+                layout.as_ref(),
+                &shapes[*i],
+                self.specs[*i].dtype,
+            )?);
+        }
         for (i, x) in &self.constants {
             let bits = capture(x)?;
             let op = ConstantOp::new(b.ctx, types[*i], bits, false);
@@ -171,7 +198,7 @@ impl FrozenProgram {
         if let Some(status) = b.status {
             outputs.push(status);
             let results = outputs.iter().map(|v| v.get_type(b.ctx)).collect();
-            let signature = function_type(b.ctx, types[..self.inputs].to_vec(), results);
+            let signature = function_type(b.ctx, arguments, results);
             func.set_attr_stablehlo_function_signature(
                 b.ctx,
                 pliron::builtin::attributes::TypeAttr::new(signature),
