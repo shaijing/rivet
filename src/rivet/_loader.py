@@ -25,8 +25,9 @@ class DataLoader:
     Setting device takes precedence over as_numpy.
 
     With a device set, positive ``device_prefetch`` lets a Rust thread
-    prepare and submit up to that many batches ahead in order. CPU defaults to two
-    batches. Other devices default to zero (on demand). Device tensors may still be in flight.
+    prepare and submit up to that many batches ahead in order. CPU and CUDA default
+    to two batches. Device tensors may still be in flight. Fused NumPy
+    output uses the same CPU execution path and waits before export.
 
     NumPy batches are read-only zero-copy views over Rust-owned host memory.
     keep a reference to the batch while using the views. Use
@@ -66,13 +67,23 @@ class DataLoader:
             if batch_size is None:
                 raise ValueError("batch_size is required when source is a dataset")
             self._inner = (
-                source.pipeline().decode_image().batch(batch_size)._inner.execute(options)
+                source.pipeline()
+                .decode_image()
+                .batch(batch_size)
+                ._inner.execute(options)
             )
 
         self.as_numpy = as_numpy
         self.device = device
         if device is not None:
             self._inner.prefetch_to_device(device, device_prefetch)
+        elif self.tensor_ir_segments and device_prefetch is None:
+            self._inner.prefetch_to_device("cpu", None)
+
+    @property
+    def tensor_ir_segments(self) -> int:
+        """Number of batched Tensor IR segments planned for this loader."""
+        return self._inner.tensor_ir_segments
 
     def __iter__(self) -> DataLoader:
         return self

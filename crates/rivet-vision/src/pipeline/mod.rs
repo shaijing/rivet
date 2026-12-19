@@ -2,6 +2,7 @@
 
 mod builder;
 mod execution;
+pub(crate) mod fusion;
 pub mod graph;
 pub mod op;
 mod planning;
@@ -14,4 +15,4 @@ pub use crate::pipeline::planning::{ImageConcat, ImageOptimizationOptions};
 pub use crate::pipeline::transform::TransformSequence;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

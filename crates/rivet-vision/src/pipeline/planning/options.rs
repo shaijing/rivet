@@ -2,6 +2,8 @@
 /// remain enabled regardless of these settings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ImageOptimizationOptions {
+    /// Run eligible image transforms as batched Tensor IR programs.
+    pub tensor_ir: bool,
     pub common_subplan_elimination: bool,
     pub canonicalize_selections: bool,
     pub canonicalize_layouts: bool,
@@ -13,6 +15,7 @@ pub struct ImageOptimizationOptions {
 impl Default for ImageOptimizationOptions {
     fn default() -> Self {
         Self {
+            tensor_ir: true,
             common_subplan_elimination: true,
             canonicalize_selections: true,
             canonicalize_layouts: true,

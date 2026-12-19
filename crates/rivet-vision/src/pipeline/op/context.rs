@@ -8,7 +8,7 @@ use rivet_xla::JitCache;
 // of requested operator streams affect this program's signature.
 static STATES: LazyLock<JitCache<()>> = LazyLock::new(JitCache::default);
 
-fn derive_states(inputs: &[Tensor]) -> Result<Vec<Tensor>> {
+pub(crate) fn derive_states(inputs: &[Tensor]) -> Result<Vec<Tensor>> {
     let prefix = inputs[0].rng_mix()?.bitwise_xor(&inputs[1])?.rng_mix()?;
     inputs[2..]
         .iter()

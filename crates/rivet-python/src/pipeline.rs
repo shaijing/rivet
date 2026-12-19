@@ -2910,15 +2910,17 @@ pub(crate) struct PyImageOptimizationOptions(ImageOptimizationOptions);
 #[pymethods]
 impl PyImageOptimizationOptions {
     #[new]
-    #[pyo3(signature=(*,common_subplan_elimination=None,canonicalize_selections=None,canonicalize_layouts=None,allow_float_reassociation=None))]
+    #[pyo3(signature=(*,common_subplan_elimination=None,canonicalize_selections=None,canonicalize_layouts=None,allow_float_reassociation=None,tensor_ir=None))]
     fn new(
         common_subplan_elimination: Option<bool>,
         canonicalize_selections: Option<bool>,
         canonicalize_layouts: Option<bool>,
         allow_float_reassociation: Option<bool>,
+        tensor_ir: Option<bool>,
     ) -> Self {
         let defaults = ImageOptimizationOptions::default();
         Self(ImageOptimizationOptions {
+            tensor_ir: tensor_ir.unwrap_or(defaults.tensor_ir),
             common_subplan_elimination: common_subplan_elimination
                 .unwrap_or(defaults.common_subplan_elimination),
             canonicalize_selections: canonicalize_selections
@@ -2939,6 +2941,10 @@ impl PyImageOptimizationOptions {
     #[getter]
     fn canonicalize_layouts(&self) -> bool {
         self.0.canonicalize_layouts
+    }
+    #[getter]
+    fn tensor_ir(&self) -> bool {
+        self.0.tensor_ir
     }
     #[getter]
     fn allow_float_reassociation(&self) -> bool {

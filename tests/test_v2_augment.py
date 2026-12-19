@@ -130,7 +130,10 @@ def test_shot_noise_float_pipeline_and_seed(source, transform):
     assert single_worker[0].dtype == np.float32
     assert np.all((np.asarray(single_worker) >= 0) & (np.asarray(single_worker) <= 1))
     zero = output(root, lambda p: p.to_tensor().shot_noise(0.0), transform=transform)
-    np.testing.assert_array_equal(zero, output(root, lambda p: p.to_tensor()))
+    # ShotNoise keeps conversion on the worker, while ToTensor alone can use XLA.
+    np.testing.assert_allclose(
+        zero, output(root, lambda p: p.to_tensor()), rtol=1e-7, atol=1e-7
+    )
     assert not np.array_equal(single_worker[0], zero[0])
     with pytest.raises(ValueError, match="ShotNoise intensity"):
         output(root, lambda p: p.shot_noise(-0.1), transform=transform)

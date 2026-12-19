@@ -608,6 +608,7 @@ impl ManagedImagePreflight {
 }
 
 pub(crate) struct ImageExecutionGraph {
+    pub(crate) segments: Option<super::segments::Segments>,
     pub(crate) executable: Arc<ExecutableGraph>,
     pub(crate) info: ImageGraphInfo,
     pub(crate) source: SourceOp,

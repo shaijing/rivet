@@ -2343,7 +2343,9 @@ class Pipeline:
 
     def stage_queue_max_bytes(self, max_bytes: int) -> Pipeline:
         """Limit payload bytes in each persistent queue and pending encoded batch."""
-        return Pipeline(self._inner.stage_queue_max_bytes(max_bytes), as_numpy=self.as_numpy)
+        return Pipeline(
+            self._inner.stage_queue_max_bytes(max_bytes), as_numpy=self.as_numpy
+        )
 
     def dag_max_value_logical_bytes(self, max_bytes: int) -> Pipeline:
         """Limit the reported logical size of a single DAG output after allocation."""
@@ -2371,9 +2373,12 @@ class Pipeline:
     ) -> DataLoader:
         """Return a loader, optionally placing each tensor batch on device.
 
-        Set device_prefetch to the number of batches to submit ahead on
-        a background thread. CPU defaults to two batches. Other devices
-        default to zero, which keeps transfers on demand.
+        Eligible transforms run as batched Tensor IR on the requested
+        device, or on CPU for NumPy output. Pass ImageOptimizationOptions
+        with tensor_ir=False to use the worker implementation.
+
+        CPU and CUDA submit two batches ahead by default. Set
+        device_prefetch=0 for on-demand execution.
         """
         from ._loader import DataLoader
 

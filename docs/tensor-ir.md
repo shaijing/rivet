@@ -428,7 +428,8 @@ Dropping it disconnects the queue and joins the producer.
 Consume the returned tensors directly in compiled operations. PJRT tracks
 readiness. To bound device work, retain a small queue of results, wait for
 the oldest result when the queue fills, then drain it before ending a timer.
-Python image loaders default to two prefetched batches for `device="cpu"`.
+Python image loaders default to two prefetched batches for CPU, CUDA and
+fused NumPy output.
 Set `device_prefetch=0` to disable the producer. The decoded CIFAR benchmark
 keeps four batches in flight for CPU and CUDA and accepts `--device-prefetch 0 --in-flight 1`
 for a synchronous comparison.

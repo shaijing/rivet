@@ -10,17 +10,22 @@ each new epoch.** At depth four this cost about 9–10 ms per epoch. Each
 image batch submitted exactly one PJRT execution. Waiting for its result
 accounted for most of the consumer's time and included outstanding computation.
 
-## Current implementation
+## Automatic Vision pipeline
 
-The original audit follows the reproduction commands below. The current
-benchmark and profiler call `batch_states_many` once for both transforms.
-The compiled program shares the per-sample prefix and takes the epoch seed
-and key bits as runtime scalars. For a warmed shape, compare a fresh-key
-run with a replay run. Both should report `rng_executes=1` and
-`rng_misses=0`. The miss counter measures the eager primitive cache.
-The Rust test `batch_streams_share_one_program_across_epoch_seed_and_key_changes`
-separately verifies reuse of the compiled stream program.
+Both the benchmark and the profiler build a standard Vision pipeline.
+Rivet handles batching, RNG state generation and compilation for eligible
+operations. The profiler measures time to receive batches from the loader.
+When prefetch is enabled, preparation and dispatch can run on a producer
+thread, so the consumer cannot isolate their duration or count all PJRT
+calls with a thread-local counter. Use the Rust test
+`batch_streams_share_one_program_across_epoch_seed_and_key_changes`
+to check reuse of the compiled stream program.
 
+## Historical explicit JIT measurements
+
+The measurements below used the previous benchmark that compiled a
+separate Python preprocessing function. It called `batch_states_many`
+once for both transforms and reported RNG timings separately.
 A release run with `--depths 4 --fresh-epochs` measured five new epochs
 after two warmups. The table reports medians. RNG time covers preparation
 and submission. The epoch timer includes consumption of the generated states.
@@ -33,7 +38,7 @@ and submission. The epoch timer includes consumption of the generated states.
 In a separate three-epoch decoded benchmark at batch 128 with four
 workers, the mean throughput over epochs two and three was as follows.
 The Host column uses the worker sweep without device transfer. CPU and
-CUDA use `--tensor-ir` with four batches in flight. These measurements
+CUDA used an explicit JIT with four batches in flight. These measurements
 include different transfer costs.
 
 | Pipeline | Host images/s | XLA CPU images/s | CUDA images/s |
@@ -41,11 +46,11 @@ include different transfer costs.
 | Normalize → CHW | 1,316,194 | 1,452,357 | 2,368,124 |
 | ToTensor → Normalize | 1,213,343 | 1,049,110 | 2,422,940 |
 
-## Reproduce
+## Measure the current loader
 
 Run each dispatch setting in a new process. The CPU client fixes dispatch
-mode on first use. The profiler shares the image function with the decoded
-comparison benchmark. It warms up twice and takes five measurements.
+mode on first use. The profiler shares the pipeline builder with the
+decoded comparison benchmark. It warms up twice and takes five measurements.
 
 ```bash
 source .venv/bin/activate
@@ -53,19 +58,16 @@ maturin develop --release --features cuda-13 -j 12
 python bench/profile_cifar10_pjrt.py --offline
 python bench/profile_cifar10_pjrt.py --offline --depths 4 --fresh-epochs
 python bench/profile_cifar10_pjrt.py --offline --depths 1 4 --dispatch sync
-python bench/profile_cifar10_pjrt.py --offline --depths 1 4 --reuse-offsets
 python bench/profile_cifar10_pjrt.py --offline --depths 1 4 --device-prefetch 0
-python bench/compare_cifar10_torchvision_rivet_decoded.py --offline --batch 128 --workers 4 --epochs 3 --tensor-ir
+python bench/compare_cifar10_torchvision_rivet_decoded.py --offline --batch 128 --workers 4 --epochs 3 --device cpu
 ```
 
 Time columns are independent medians of epoch means in µs/batch. They may
 not sum to the median total. The timer includes setup, the short batch,
-draining outstanding results and loader shutdown. The profiler excludes
-counter reads between phases. Timing calls and readiness probes add some
+draining outstanding results and loader shutdown. Timing calls and readiness probes add some
 overhead. `other` includes probes, checks, queue management and cleanup.
 `ready_pct` samples the oldest image just before waiting, excluding the
-final drain. The execution counter is local to the submitting thread.
-Pool hits and misses are process-wide deltas for the batch loop.
+final drain. Pool hits and misses are process-wide deltas for the full epoch.
 
 ## Original audit at `1d9aa96`
 

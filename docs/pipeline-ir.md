@@ -181,7 +181,7 @@ The physical compiler separately chooses sample or batch kernels from actual
 input granularity, preceding work and runtime worker configuration. Per-node
 physical choices do not grant permission to reorder arbitrary image operations.
 
-For workers greater than zero, an unshared terminal Normalize/Layout fusion
+In the worker implementation, an unshared terminal Normalize/Layout fusion
 immediately before Batch/Sink can lower to sample HWC normalization followed by
 stacking and a batch Layout view. The compiler applies this only to a linear
 sample-work prefix without a prior batch implementation or device boundary.
@@ -195,29 +195,76 @@ layout as a strided view. Actual physical writers and tensors determine concrete
 contiguity. Consumers must not treat the logical fusion name as proof that its
 output is contiguous.
 
-The default numerical policy preserves the rounding introduced by declared
-operations. An explicit U8-to-F32 conversion followed by Normalize remains two
-operations: bypassing the conversion can use a reassociated affine expression
-and change low floating-point bits. That rewrite requires
-`allow_float_reassociation: true` and a single consumer. This policy concerns
-optimizer rewrites; it does not replace the established arithmetic of a directly
-declared U8 Normalize kernel or promise identical floating-point behavior across
-hardware platforms.
+Tensor IR uses F32 for byte conversion and normalization. XLA can fuse
+multiply-adds or use reciprocal multiplication, so low bits can differ
+from the worker implementation. Cross-backend tests use absolute and
+relative tolerances of `1e-6` for normalized pixels. They check integer
+pixels, source indices, random states, labels and layout metadata exactly.
+
+The logical optimizer keeps explicit U8-to-F32 conversion followed by
+Normalize as two operations by default. Replacing this sequence with
+direct U8 normalization changes the formula and requires
+`allow_float_reassociation: true` and a single consumer. This option
+controls the graph rewrite independently of XLA's F32 code generation.
 
 Normalize/Layout fusion preserves their order and output values. Specialized
 three-channel HWC/NHWC normalization and NHWC-to-NCHW paths remain available.
-Crop and CenterCrop return strided tensor views; compilation does not insert an
+Worker Crop and CenterCrop return strided tensor views. The worker path avoids an
 extra contiguous copy for those intermediate views. Consumers materialize when
 required, such as stacking a batch or writing Normalize's output. Strided views
 retain their source storage, so delaying a copy can also extend storage lifetime.
 Further direct-output fusion requires a separate equivalence and profitability
 rule; it is not implied by either CSE or view support.
 
+## Automatic Tensor IR execution
+
+Linear image pipelines group adjacent supported transforms into a single
+`jit(vmap(f))` program per group. A fixed-shape decoded source can supply
+the entire input batch directly. When sample shapes may differ, the worker
+prefix first decodes or transforms the images until the planner can prove
+that they can be stacked. The planner retains the original transform order.
+A worker transform such as resize can separate two compiled groups. Edited
+graphs with branches and joins and pipelines that expand each input into
+multiple views retain the DAG executor. Worker stages between two compiled
+groups run sequentially on the batch processing thread.
+
+Supported transforms include crop, center crop, zero padding, flip, random
+crop with symmetric zero padding, random horizontal flip, U8 conversion to
+F32, normalization and HWC/CHW layout changes. A standalone layout change
+keeps its zero-copy strided view. A random stream uses the
+original source index, operator occurrence and epoch seed, even with
+shuffling or prefetch. The seed and indices are runtime inputs. A short
+final batch can specialize a separate executable.
+
+Rust callers use `loader.next_batch()?` for CPU or
+`loader.next_batch_on(&device)?` for a device batch. Use
+`loader.tensor_ir_segments()` to inspect the selected group count. Python
+uses the same planner for NumPy, CPU and CUDA outputs.
+
+```python
+pipeline = (
+    decoded.pipeline()
+    .random_crop(32, 32, padding=4)
+    .random_horizontal_flip(0.5)
+    .to_tensor()
+    .normalize([0.4914, 0.4822, 0.4465], [0.247, 0.2435, 0.2616])
+    .batch(128)
+)
+loader = pipeline.execute(device="cpu")
+print(loader.tensor_ir_segments)
+batch = next(loader)
+```
+
+Omit `device` for read-only NumPy views over CPU results. Select
+`device="cuda:0"` with a CUDA-enabled build to run the compiled groups on
+the GPU. Worker-only transforms run on CPU. Device output can still be in
+flight when the loader yields it. Wait on both tensors when timing a batch.
+
 ## Optimization controls
 
 `ImageOptimizationOptions` is available from `rivet_vision::api` and
 `rivet_vision::pipeline`. Defaults enable CSE and the new selection/layout
-canonicalizations and disable float reassociation.
+canonicalizations, enable batched Tensor IR and disable float reassociation.
 
 ```rust
 use rivet_vision::api::ImageOptimizationOptions;
@@ -232,9 +279,10 @@ let loader = pipeline.compile_with_options(options)?;
 Edited DAGs use
 `ImagePipeline::compile_graph_with_options(plan, start, options)`.
 The flags independently control CSE, adjacent selection composition, inverse
-layout simplification and floating-point reassociation. Disabling them does not
-turn off graph/configuration validation, source-index order handling, fundamental
-identity elimination or existing fusion rules. Python uses the same Rust options for execution.
+layout simplification, floating-point reassociation and batched Tensor IR.
+Set `tensor_ir` to false to compare the worker implementation. Validation,
+source-index ordering and worker-local optimizations remain active.
+Python uses the same Rust options for execution.
 
 ```python
 from rivet.vision import ImageOptimizationOptions

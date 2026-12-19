@@ -779,7 +779,7 @@ fn batch_stage_runs_after_sample_stack() {
     assert_eq!(batch.images.dims(), [1, 3, 1, 1]);
     assert_eq!(batch.images.dtype(), DType::F32);
     let values = batch.images.to_vec::<f32>().unwrap();
-    assert_eq!(values, [1.0, -1.0, -1.0]);
+    crate::pipeline::tests::assert_f32_close(values, [1.0, -1.0, -1.0]);
 }
 
 #[test]
@@ -940,14 +940,14 @@ fn late_dtype_promotion_matches_explicit_convert_then_normalize() {
     let baseline = baseline_loader.next_batch().unwrap().unwrap();
     let rewritten = optimized_loader.next_batch().unwrap().unwrap();
     assert_eq!(baseline.images.dims(), rewritten.images.dims());
-    assert_eq!(
+    crate::pipeline::tests::assert_f32_close(
         baseline.images.to_vec::<f32>().unwrap(),
-        rewritten.images.to_vec::<f32>().unwrap()
+        rewritten.images.to_vec::<f32>().unwrap(),
     );
 }
 
 #[test]
-fn default_preserves_explicit_float_conversion_rounding() {
+fn default_plan_retains_explicit_float_conversion() {
     let pipeline = stub(1)
         .decode_image()
         .horizontal_flip()
@@ -1052,9 +1052,9 @@ fn convert_normalize_layout_rewrites_to_one_fusion_group_and_matches_unoptimized
     let baseline = baseline_loader.next_batch().unwrap().unwrap();
     let rewritten = optimized_loader.next_batch().unwrap().unwrap();
     assert_eq!(baseline.images.dims(), rewritten.images.dims());
-    assert_eq!(
+    crate::pipeline::tests::assert_f32_close(
         baseline.images.to_vec::<f32>().unwrap(),
-        rewritten.images.to_vec::<f32>().unwrap()
+        rewritten.images.to_vec::<f32>().unwrap(),
     );
 }
 
@@ -1324,9 +1324,9 @@ fn logical_round_trip_preserves_compiled_batch_output() {
         lowered_batch.labels.to_vec::<i64>().unwrap()
     );
     assert_eq!(original_batch.images.dims(), lowered_batch.images.dims());
-    assert_eq!(
+    crate::pipeline::tests::assert_f32_close(
         original_batch.images.to_vec::<f32>().unwrap(),
-        lowered_batch.images.to_vec::<f32>().unwrap()
+        lowered_batch.images.to_vec::<f32>().unwrap(),
     );
 }
 

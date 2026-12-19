@@ -20,35 +20,41 @@ pub(crate) struct PyDataLoader {
     inner: Option<ImageDataLoader>,
     prefetched: Option<std::sync::Mutex<rivet_vision::PrefetchedImageLoader>>,
     views: usize,
+    tensor_ir_segments: usize,
 }
 
 impl PyDataLoader {
     pub(crate) fn from_inner(inner: ImageDataLoader) -> Self {
         Self {
             views: inner.info.views_per_sample,
+            tensor_ir_segments: inner.tensor_ir_segments(),
             inner: Some(inner),
             prefetched: None,
         }
     }
 
-    fn pull_cpu(&mut self) -> rivet_vision::api::VisionResult<Option<ImageBatch>> {
-        let batch = self.pull()?;
-        if self.prefetched.is_some() {
-            batch
-                .map(|b| b.to_device(&rivet_core::Device::Cpu))
-                .transpose()
+    fn pull(
+        &mut self,
+        device: &rivet_core::Device,
+    ) -> rivet_vision::api::VisionResult<Option<ImageBatch>> {
+        let Some(loader) = &mut self.prefetched else {
+            return self
+                .inner
+                .as_mut()
+                .expect("live data loader")
+                .next_batch_on(device);
+        };
+        let Some(batch) = loader
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .next_batch()?
+        else {
+            return Ok(None);
+        };
+        if batch.images.device() == device && batch.labels.device() == device {
+            Ok(Some(batch))
         } else {
-            Ok(batch)
-        }
-    }
-
-    fn pull(&mut self) -> rivet_vision::api::VisionResult<Option<ImageBatch>> {
-        match &mut self.prefetched {
-            Some(loader) => loader
-                .get_mut()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .next_batch(),
-            None => self.inner.as_mut().expect("live data loader").next_batch(),
+            batch.to_device(device).map(Some)
         }
     }
 }
@@ -72,6 +78,11 @@ impl PyDataLoader {
                 .compile()
                 .map_err(to_py_err)?,
         ))
+    }
+
+    #[getter]
+    fn tensor_ir_segments(&self) -> usize {
+        self.tensor_ir_segments
     }
 
     #[pyo3(signature = (device, depth=None))]
@@ -102,7 +113,9 @@ impl PyDataLoader {
     }
 
     fn __next__(&mut self, py: Python<'_>) -> PyResult<Option<Py<PyDict>>> {
-        let batch = py.detach(|| self.pull_cpu()).map_err(to_py_err)?;
+        let batch = py
+            .detach(|| self.pull(&rivet_core::Device::Cpu))
+            .map_err(to_py_err)?;
 
         batch
             .map(|batch| {
@@ -115,19 +128,7 @@ impl PyDataLoader {
 
     fn next_tensors(&mut self, py: Python<'_>, device: &str) -> PyResult<Option<Py<PyDict>>> {
         let device = crate::tensor::device_from_name(device)?;
-        let batch = py
-            .detach(|| {
-                self.pull()?
-                    .map(|batch| {
-                        if batch.images.device() == &device && batch.labels.device() == &device {
-                            Ok(batch)
-                        } else {
-                            batch.to_device(&device)
-                        }
-                    })
-                    .transpose()
-            })
-            .map_err(to_py_err)?;
+        let batch = py.detach(|| self.pull(&device)).map_err(to_py_err)?;
         batch
             .map(|batch| {
                 let count = self.views;
@@ -143,7 +144,9 @@ impl PyDataLoader {
     }
 
     fn next_dlpack(&mut self, py: Python<'_>) -> PyResult<Option<Py<PyDict>>> {
-        let batch = py.detach(|| self.pull_cpu()).map_err(to_py_err)?;
+        let batch = py
+            .detach(|| self.pull(&rivet_core::Device::Cpu))
+            .map_err(to_py_err)?;
         batch
             .map(|batch| {
                 let count = self.views;

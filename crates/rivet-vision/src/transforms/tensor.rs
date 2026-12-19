@@ -103,12 +103,16 @@ pub fn flip(
 pub fn to_tensor(x: &Tensor, order: ImageAxisOrder) -> Result<Tensor> {
     map_image(x, |image| {
         let y = sample_layout(image, order, Chw)?;
-        match y.dtype() {
-            DType::U8 => y.to_dtype(DType::F32)?.div_scalar(255f32),
-            DType::F32 => Ok(y),
-            _ => Err(invalid("to_tensor expects uint8 or float32")),
-        }
+        to_float(&y)
     })
+}
+
+pub(crate) fn to_float(y: &Tensor) -> Result<Tensor> {
+    match y.dtype() {
+        DType::U8 => y.to_dtype(DType::F32)?.div_scalar(255f32),
+        DType::F32 => Ok(y.clone()),
+        _ => Err(invalid("to_tensor expects uint8 or float32")),
+    }
 }
 
 /// Normalize U8 with the same affine coefficients as the direct Host kernel.

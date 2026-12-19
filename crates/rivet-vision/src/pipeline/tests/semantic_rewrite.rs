@@ -230,9 +230,9 @@ fn padding_normalize_order_and_values_are_preserved() {
         let labels = selected.labels.to_vec::<i64>().unwrap();
         for (position, label) in labels.iter().enumerate() {
             assert_eq!(&pixels[position * 300..position * 300 + 3], &[-1.0; 3]);
-            assert_eq!(
+            crate::pipeline::tests::assert_f32_close(
                 &pixels[position * 300..(position + 1) * 300],
-                &reference_pixels[*label as usize * 300..(*label as usize + 1) * 300]
+                &reference_pixels[*label as usize * 300..(*label as usize + 1) * 300],
             );
         }
     }

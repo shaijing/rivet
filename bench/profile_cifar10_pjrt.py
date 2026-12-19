@@ -1,11 +1,10 @@
-"""Audit CPU batch latency for the decoded CIFAR Tensor IR benchmark.
+"""Audit the decoded CIFAR Vision pipeline on PJRT CPU.
 
-Run each dispatch mode in a fresh release process. Report medians of per-epoch
-means in microseconds per batch. Submit includes the Python JIT call and any
-inline execution. Wait includes unfinished computation. Neither measures
-only PJRT overhead. The clock covers the final drain and the short batch.
-By default replay warmed epoch keys to compare depths without giving one
-depth all the RNG compilation misses. Use --fresh-epochs for new keys.
+Run each dispatch mode in a fresh release process. Timings are medians of
+per-epoch means in microseconds per batch. Fetch includes any inline
+preprocessing and waiting for the producer. Image and label waits cover
+outstanding computation. The total includes the short batch and final drain.
+Use --fresh-epochs for a different RNG epoch key on every pass.
 """
 
 from __future__ import annotations
@@ -23,45 +22,22 @@ else:
     import compare_cifar10_torchvision_rivet_decoded as cifar
 
 
-def measure(cached, compiled, args, epoch, depth, offsets):
-    pipeline = (
-        cached.pipeline().workers(args.workers).prefetch_batches(2).batch(args.batch)
-    )
+def measure(cached, pipeline, args, epoch, depth):
     pending = deque()
     rows = batches = ready = 0
-    fetch = offset = submit = images_wait = labels_wait = 0
-    cache_before = rv.XlaClient.primitive_cache_info()
-    execute_before = rv.XlaClient.thread_execute_count()
-    start = clock()
-    ids = rv.Tensor.arange(0, len(cached), dtype="int64", device="cpu")
-    context = rv.RandomContext(42, epoch)
-    crops, flips = context.batch_states_many(
-        ids, ["RandomCrop", "RandomHorizontalFlip"]
-    )
-    rng = clock() - start
-    rng_misses = rv.XlaClient.primitive_cache_info().misses - cache_before.misses
-    rng_executes = rv.XlaClient.thread_execute_count() - execute_before
-    start = clock()
-    loader = pipeline.execute(device="cpu", device_prefetch=args.device_prefetch)
-    setup = clock() - start
+    fetch = images_wait = labels_wait = 0
     pool = rv.XlaClient.cpu_pool_info()
-    before = rv.XlaClient.thread_execute_count()
-    loop_start = clock()
+    start = clock()
+    loader = pipeline.epoch(epoch).execute(
+        device="cpu", device_prefetch=args.device_prefetch
+    )
+    setup = clock() - start
     for start_row in range(0, len(cached), args.batch):
         t0 = clock()
         output = next(loader)
         t1 = clock()
-        index = (
-            rv.Tensor([rows], dtype="int64", device="cpu")
-            if offsets is None
-            else offsets[batches]
-        )
-        t2 = clock()
-        images = compiled(output["images"], crops, flips, index)
-        t3 = clock()
         fetch += t1 - t0
-        offset += t2 - t1
-        submit += t3 - t2
+        images = output["images"]
         assert images.shape[1:] == (3, args.crop_size, args.crop_size)
         assert (
             images.dtype == "float32"
@@ -87,19 +63,15 @@ def measure(cached, compiled, args, epoch, depth, offsets):
     if rows != len(cached) or next(loader, None) is not None:
         raise RuntimeError("unexpected row count or additional batches")
     del loader
-    total = clock() - loop_start + setup + rng
-    executes = rv.XlaClient.thread_execute_count() - before
+    total = clock() - start
     stats = rv.XlaClient.cpu_pool_info()
     hits = stats["hits"] - pool["hits"]
     misses = stats["misses"] - pool["misses"]
-    phases = [rng, setup, fetch, offset, submit, images_wait, labels_wait, drain]
+    phases = [setup, fetch, images_wait, labels_wait, drain]
     phases.extend([total - sum(phases), total])
     return [
         *(ns / (batches * 1000) for ns in phases),
         100 * ready / (batches - depth + 1),
-        executes / batches,
-        rng_executes,
-        rng_misses,
         hits,
         misses,
         rows * 1e9 / total,
@@ -112,11 +84,6 @@ def main():
     parser.add_argument("--dispatch", choices=["async", "sync"], default="async")
     parser.add_argument("--depths", type=int, nargs="+", default=[1, 2, 4, 8])
     parser.add_argument("--device-prefetch", type=int, default=2)
-    parser.add_argument(
-        "--reuse-offsets",
-        action="store_true",
-        help="Build one CPU index tensor per batch before timing",
-    )
     parser.add_argument(
         "--fresh-epochs",
         action="store_true",
@@ -142,30 +109,26 @@ def main():
         or max(args.depths) > (len(cached) + args.batch - 1) // args.batch
     ):
         parser.error("each depth must fit in one epoch")
-    offsets = None
-    if args.reuse_offsets:
-        offsets = [
-            rv.Tensor([row], dtype="int64", device="cpu")
-            for row in range(0, len(cached), args.batch)
-        ]
     print(
         f"# rows={len(cached)} batch={args.batch} workers={args.workers}"
         f" device_prefetch={args.device_prefetch} warmup={args.warmup} epochs={args.epochs}"
-        f" fresh_epochs={args.fresh_epochs} reuse_offsets={args.reuse_offsets}"
+        f" fresh_epochs={args.fresh_epochs}"
     )
     print(
-        "dispatch pipeline depth rng setup fetch offset submit image_wait label_wait "
-        "drain other total ready_pct executes_per_batch rng_executes rng_misses hits misses img_per_s"
+        "dispatch pipeline depth setup fetch image_wait label_wait "
+        "drain other total ready_pct pool_hits pool_misses img_per_s"
     )
     unique_epoch = 0
     for name, to_tensor in [("normalize", False), ("to_tensor", True)]:
-        compiled = cifar._compile_tensor_ir(args, to_tensor)
+        pipeline = cifar._image_pipeline(
+            cached, args.batch, args.workers, args.crop_size, args.padding, to_tensor
+        )
         samples = {depth: [] for depth in args.depths}
         for epoch in range(args.warmup + args.epochs):
             for depth in args.depths if epoch % 2 == 0 else reversed(args.depths):
                 key = unique_epoch if args.fresh_epochs else epoch % args.warmup
                 unique_epoch += 1
-                result = measure(cached, compiled, args, key, depth, offsets)
+                result = measure(cached, pipeline, args, key, depth)
                 if epoch >= args.warmup:
                     samples[depth].append(result)
         for depth, runs in samples.items():

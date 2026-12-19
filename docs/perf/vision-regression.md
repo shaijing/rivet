@@ -25,6 +25,13 @@ maturin develop --release -j 12
   --offline --batch 128 --workers 4 --epochs 3
 ```
 
+The benchmark submits one Vision pipeline for all output types. NumPy
+output uses the CPU path and includes array export. Use `--device cpu` or
+`--device cuda:0` to measure tensor output including the final device wait.
+Both tensor modes default to two prefetched batches and four in flight.
+The benchmark sets seed 42 and advances the epoch for every pass. The
+timer includes loader setup and augmentation for the final short batch.
+
 On 2026-12-07, five offline Release runs of the implementation committed as
 `4145456` with Rust `1.99.1` produced steady throughput of `1,238,853`,
 `1,254,074`, `1,248,034`, `1,247,516`, and `1,245,610` img/s. The

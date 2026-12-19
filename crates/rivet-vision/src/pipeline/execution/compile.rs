@@ -9,6 +9,7 @@ use crate::pipeline::ImagePipeline;
 use crate::pipeline::execution::physical::{
     BatchNode, ImageExecutionGraph, ImageGraphInfo, ImageKernel, ManagedImagePreflight, SampleNode,
 };
+use crate::pipeline::execution::segments::{Candidate, Segments};
 use crate::pipeline::graph::{
     ImageGraph, ImageNode, NodeId, NodeKind, PropertyInference, ValueGranularity, ValueProperties,
 };
@@ -1053,6 +1054,8 @@ fn compile_graph(
         .set_root(stages[&root].0)
         .and_then(|_| physical.arrange_stages())
         .map_err(|error| invalid_pipeline(error.to_string()))?;
+    let mut candidates = Vec::new();
+    let mut uniform = source.supports_batch_read();
     let mut sample_nodes = Vec::new();
     let mut batch_nodes = Vec::new();
     let inference = crate::pipeline::planning::inference::VisionPropertyInference;
@@ -1209,6 +1212,80 @@ fn compile_graph(
             };
             properties[id.index()] = admission_output;
         }
+        if optimize
+            && options.tensor_ir
+            && matches!(
+                kernel.as_ref(),
+                ImageKernel::Sample(_) | ImageKernel::BatchOp(_)
+            )
+        {
+            let key = match kernel.as_ref() {
+                ImageKernel::Sample(node) => node.op.random_key,
+                _ => None,
+            };
+            let mut ops: Vec<_> =
+                if let Some(group) = logical_node.payload_as::<FusionGroupPayload>() {
+                    group.ops.iter().cloned().map(|op| (op, None)).collect()
+                } else {
+                    logical_node
+                        .payload_as::<ImageOp>()
+                        .cloned()
+                        .map(|op| (op, key))
+                        .into_iter()
+                        .collect()
+                };
+            let state = crate::pipeline::planning::inference::state_from_properties;
+            let stackable = uniform || matches!(kernel.as_ref(), ImageKernel::BatchOp(_));
+            // Shape metadata may omit channel counts even for a fixed-shape
+            // decoded cache. Keep this proof only across uniform transforms.
+            uniform = known_image_bytes(&output).is_some()
+                || (stackable
+                    && ops.iter().all(|(op, _)| {
+                        matches!(
+                            op,
+                            ImageOp::Resize(_)
+                                | ImageOp::RandomResizedCrop(_)
+                                | ImageOp::Crop(_)
+                                | ImageOp::CenterCrop(_)
+                                | ImageOp::RandomCrop(_)
+                                | ImageOp::Pad(_)
+                                | ImageOp::RandomHorizontalFlip(_)
+                                | ImageOp::Flip(_)
+                                | ImageOp::Layout(_)
+                                | ImageOp::ConvertImageDtype(_)
+                                | ImageOp::Normalize(_)
+                                | ImageOp::Brightness(_)
+                                | ImageOp::ColorJitter(_)
+                                | ImageOp::Contrast(_)
+                                | ImageOp::Grayscale(_)
+                                | ImageOp::Invert(_)
+                                | ImageOp::Hue(_)
+                                | ImageOp::GaussianBlur(_)
+                                | ImageOp::Saturation(_)
+                                | ImageOp::Gamma(_)
+                                | ImageOp::Solarize(_)
+                                | ImageOp::Autocontrast(_)
+                                | ImageOp::Equalize(_)
+                                | ImageOp::Sharpness(_)
+                                | ImageOp::Posterize(_)
+                        )
+                    }));
+            if !matches!(
+                state(&inputs[0])?,
+                PipelineImageState::Decoded {
+                    dtype: rivet_core::DType::U8 | rivet_core::DType::F32,
+                    ..
+                }
+            ) {
+                ops.clear();
+            }
+            candidates.push(Candidate {
+                ops,
+                input: state_axis_order(state(&inputs[0])?),
+                output: state_axis_order(state(&output)?),
+                stackable,
+            });
+        }
         edge_values[id.index()] = Some(output);
         match kernel.as_ref() {
             ImageKernel::Sample(node) => sample_nodes.push(Arc::clone(node)),
@@ -1305,6 +1382,11 @@ fn compile_graph(
     }
     let pre_batch_state =
         pre_batch_state.ok_or_else(|| invalid_pipeline("missing state at the batch barrier"))?;
+    let segments = if linear && !candidates.is_empty() {
+        Segments::plan(&candidates, &mut sample_nodes, &mut batch_nodes, random)
+    } else {
+        None
+    };
     let info = ImageGraphInfo {
         input_state: source.state(),
         views_per_sample: crate::pipeline::planning::inference::views_per_source(
@@ -1318,7 +1400,7 @@ fn compile_graph(
         batch_count: batch_ops.len(),
         first_sample: sample_ops.first().map(CompiledSampleOp::name),
         first_batch: batch_ops.first().map(BatchKernel::name),
-        batch_native: linear && sample_ops.is_empty() && source.supports_batch_read(),
+        batch_native: linear && sample_nodes.is_empty() && source.supports_batch_read(),
         #[cfg(test)]
         sample_ops,
         #[cfg(test)]
@@ -1329,6 +1411,7 @@ fn compile_graph(
         .map_err(|error| invalid_pipeline(error.to_string()))?;
     let source_is_encoded = matches!(source.state(), PipelineImageState::Encoded);
     let graph = Arc::new(ImageExecutionGraph {
+        segments,
         executable: Arc::new(executable),
         info,
         source,

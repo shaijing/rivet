@@ -2,6 +2,7 @@
 
 mod compile;
 mod physical;
+mod segments;
 
 pub(super) use crate::pipeline::execution::compile::{
     fuse_terminal_tensor_conversion, register_execution_kernels, select_terminal_normalize_layout,

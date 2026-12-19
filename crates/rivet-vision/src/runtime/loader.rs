@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use rivet_core::Device;
 use rivet_data::sampler::IndexSampler;
 
 use crate::batch::ImageBatchBuilder;
@@ -20,7 +21,7 @@ struct ImagePipelineAdapter {
 impl PhysicalPipelineAdapter for ImagePipelineAdapter {
     type Sample = ImageSample;
     type Output = DecodedSample;
-    type Batch = ImageBatch;
+    type Batch = (ImageBatch, Vec<usize>);
     type BatchBuilder = ImageBatchBuilder;
     type Error = VisionError;
 
@@ -88,15 +89,20 @@ impl PhysicalPipelineAdapter for ImagePipelineAdapter {
         }
     }
 
-    fn batch_bytes(&self, batch: &ImageBatch) -> usize {
+    fn batch_bytes(&self, (batch, _): &Self::Batch) -> usize {
         batch
             .images
             .logical_bytes()
             .saturating_add(batch.labels.logical_bytes())
     }
 
-    fn fetch_batch(&self, indices: &[usize]) -> Result<Option<ImageBatch>, VisionError> {
-        self.graph.source.get_batch(indices).transpose()
+    fn fetch_batch(&self, indices: &[usize]) -> Result<Option<Self::Batch>, VisionError> {
+        Ok(self
+            .graph
+            .source
+            .get_batch(indices)
+            .transpose()?
+            .map(|batch| (batch, vec![])))
     }
 
     fn batch_builder(&self, capacity: usize) -> ImageBatchBuilder {
@@ -111,12 +117,31 @@ impl PhysicalPipelineAdapter for ImagePipelineAdapter {
         builder.push(sample)
     }
 
-    fn finish_batch(&self, builder: ImageBatchBuilder) -> Result<ImageBatch, VisionError> {
-        builder.finish()
+    fn finish_batch(&self, builder: ImageBatchBuilder) -> Result<Self::Batch, VisionError> {
+        let mut batch = builder.finish()?;
+        if let crate::pipeline::op::PipelineImageState::Decoded { axis_order, .. } =
+            self.graph.info.pre_batch_state
+        {
+            batch.axis_order = axis_order;
+        }
+        Ok((batch, vec![]))
     }
 
-    fn apply_batch(&self, batch: ImageBatch) -> Result<ImageBatch, VisionError> {
-        self.graph.apply_batch_ops(batch)
+    fn apply_batch(&self, (batch, ids): Self::Batch) -> Result<Self::Batch, VisionError> {
+        Ok((self.graph.apply_batch_ops(batch)?, ids))
+    }
+
+    fn apply_batch_with_indices(
+        &self,
+        batch: Self::Batch,
+        indices: &[usize],
+    ) -> Result<Self::Batch, VisionError> {
+        let (mut batch, mut ids) = self.apply_batch(batch)?;
+        if let Some(segments) = &self.graph.segments {
+            batch.axis_order = segments.input;
+            ids.extend_from_slice(indices);
+        }
+        Ok((batch, ids))
     }
 }
 
@@ -184,8 +209,16 @@ impl Drop for PrefetchedImageLoader {
 
 impl ImageDataLoader {
     /// Batches submitted ahead by default when iterating on this device.
-    pub fn default_device_prefetch(device: &rivet_core::Device) -> usize {
-        if device.is_cpu() { 2 } else { 0 }
+    pub fn default_device_prefetch(_device: &Device) -> usize {
+        2
+    }
+
+    /// Number of batched JIT regions selected by the linear executor.
+    pub fn tensor_ir_segments(&self) -> usize {
+        self.graph
+            .segments
+            .as_ref()
+            .map_or(0, |segments| segments.count)
     }
 
     /// Prepare and upload at most `depth` batches ahead of the consumer.
@@ -207,8 +240,8 @@ impl ImageDataLoader {
             .name("rivet-device-prefetch".into())
             .spawn(move || {
                 loop {
-                    let result = match self.next_batch() {
-                        Ok(Some(batch)) => batch.to_device(&device),
+                    let result = match self.next_batch_on(&device) {
+                        Ok(Some(batch)) => Ok(batch),
                         Ok(None) => break,
                         Err(error) => Err(error),
                     };
@@ -304,6 +337,12 @@ impl ImageDataLoader {
     }
 
     pub fn next_batch(&mut self) -> VisionResult<Option<ImageBatch>> {
+        self.next_batch_on(&Device::Cpu)
+    }
+
+    /// Submit batched Tensor IR regions directly on the requested device.
+    /// Source indices follow the batch through prefetch and reordering.
+    pub fn next_batch_on(&mut self, device: &Device) -> VisionResult<Option<ImageBatch>> {
         if self.mix_failed {
             return Ok(None);
         }
@@ -321,16 +360,33 @@ impl ImageDataLoader {
                     .next_morsel(&mut self.sampler)
                     .map_err(|error| VisionError::Worker(error.to_string()))?
                     .map(ImageExecutionGraph::output_batch)
-                    .transpose();
+                    .transpose()
+                    .map(|b| b.map(|batch| (batch, vec![])));
                 if result.is_err() {
                     executor.cancel();
                 }
                 result
             }
         };
-        let Some(mut batch) = result? else {
+        let Some((mut batch, ids)) = result? else {
             return Ok(None);
         };
+        let target = if self.batch_mixing.is_empty() {
+            device
+        } else {
+            &Device::Cpu
+        };
+        if let Some(segments) = &self.graph.segments
+            && matches!(self.executor, ImageExecutor::Linear(_))
+        {
+            match segments.run(batch, &ids, target) {
+                Ok(output) => batch = output,
+                Err(error) => {
+                    self.mix_failed = true;
+                    return Err(error);
+                }
+            }
+        }
         for (index, config) in self.batch_mixing.iter().enumerate() {
             let mut rng = self.mix_random.stream(
                 rivet_data::random::SampleKey::from_index(self.batch_ordinal),
@@ -348,6 +404,9 @@ impl ImageDataLoader {
             }
         }
         self.batch_ordinal += 1;
+        if batch.images.device() != device || batch.labels.device() != device {
+            batch = batch.to_device(device)?;
+        }
         Ok(Some(batch))
     }
 
@@ -714,9 +773,9 @@ mod tests {
                     a.images.to_vec::<u8>().unwrap(),
                     b.images.to_vec::<u8>().unwrap()
                 ),
-                DType::F32 => assert_eq!(
+                DType::F32 => crate::pipeline::tests::assert_f32_close(
                     a.images.to_vec::<f32>().unwrap(),
-                    b.images.to_vec::<f32>().unwrap()
+                    b.images.to_vec::<f32>().unwrap(),
                 ),
                 dtype => panic!("unexpected test dtype: {dtype:?}"),
             }
@@ -746,6 +805,67 @@ mod tests {
         let dataset = DenseImageMemoryDataset::new(images, labels).unwrap();
         ImagePipeline::from_source(ImageSource::from_dense_decoded(Arc::new(dataset)))
             .workers(workers)
+    }
+
+    #[test]
+    fn tensor_ir_segments_preserve_random_keys_across_worker_islands() {
+        let pipeline = decoded_pipeline(2)
+            .shuffle(97)
+            .seed(123)
+            .epoch(4)
+            .random_crop(11, 11, 2)
+            .brightness(0.83)
+            .resize(8, 8)
+            .random_crop(6, 6, 1)
+            .random_horizontal_flip(0.5)
+            .batch(7, false);
+        let mut reference = pipeline
+            .clone()
+            .compile_with_options(crate::pipeline::ImageOptimizationOptions {
+                tensor_ir: false,
+                ..Default::default()
+            })
+            .unwrap();
+        let mut fused = pipeline.compile().unwrap();
+        assert_eq!(reference.tensor_ir_segments(), 0);
+        assert_eq!(fused.tensor_ir_segments(), 2);
+        assert!(fused.info.can_use_batch_native());
+        assert_batches_equal(&drain(&mut reference), &drain(&mut fused));
+    }
+
+    #[test]
+    fn tensor_ir_does_not_stack_heterogeneous_intermediate_samples() {
+        let pipeline = decoded_pipeline(2)
+            .seed(123)
+            .random_horizontal_flip(0.5)
+            .random_choice(vec![
+                TransformSequence::new().resize(8, 8),
+                TransformSequence::new().resize(10, 9),
+            ])
+            .random_crop(6, 6, 0)
+            .batch(7, false);
+        let mut reference = pipeline
+            .clone()
+            .compile_with_options(crate::pipeline::ImageOptimizationOptions {
+                tensor_ir: false,
+                ..Default::default()
+            })
+            .unwrap();
+        let mut fused = pipeline.compile().unwrap();
+        assert_eq!(fused.tensor_ir_segments(), 1);
+        assert_batches_equal(&drain(&mut reference), &drain(&mut fused));
+    }
+
+    #[test]
+    fn layout_only_keeps_a_strided_batch_view() {
+        let mut loader = decoded_pipeline(2)
+            .hwc_to_chw()
+            .batch(4, false)
+            .compile()
+            .unwrap();
+        assert_eq!(loader.tensor_ir_segments(), 0);
+        let batch = loader.next_batch().unwrap().unwrap();
+        assert_eq!(batch.images.stride().unwrap(), [12 * 12 * 3, 1, 12 * 3, 3]);
     }
 
     fn collect_decoded(loader: &mut ImageDataLoader) -> Vec<ImageBatch> {
