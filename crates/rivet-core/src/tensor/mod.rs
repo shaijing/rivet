@@ -43,6 +43,7 @@ mod storage;
 
 mod tracer;
 pub(crate) mod transform;
+pub(crate) mod vmap;
 
 pub use transform::{TraceId, TransformContext, TransformFrame, TransformKind};
 

@@ -13,6 +13,7 @@ pub(super) struct BatchTracer {
 pub enum BatchKind {
     Elementwise,
     Broadcasting,
+    View,
     Unsupported,
 }
 
@@ -21,6 +22,7 @@ impl BatchKind {
         match self {
             Self::Elementwise => "elementwise",
             Self::Broadcasting => "broadcasting",
+            Self::View => "view",
             Self::Unsupported => "unsupported",
         }
     }
@@ -122,13 +124,7 @@ pub(crate) fn pointwise<const N: usize>(
                     shape.extend_from_slice(x.dims());
                     x.broadcast_as(shape)?
                 }
-                Some(0) => x.clone(),
-                Some(d) => {
-                    let mut axes: Vec<_> = (0..x.rank()).collect();
-                    axes.remove(d);
-                    axes.insert(0, d);
-                    x.permute(&axes)?
-                }
+                Some(d) => super::vmap::move_axis(x, d, 0)?,
             };
             while v.rank() < rank + 1 {
                 v = v.unsqueeze(1)?;
@@ -149,6 +145,11 @@ macro_rules! register {
         }
         impl<I,P> $crate::tensor::batch::BatchRule<I,P> for $crate::primitives::$id
         where Self: $crate::tensor::ops::Eager<I,P> {}
+    };
+    ($id:ident ($n:literal) [View]) => {
+        impl $crate::tensor::batch::BatchRegistration for $crate::primitives::$id {
+            const BATCH_KIND: $crate::BatchKind = $crate::BatchKind::View;
+        }
     };
     ($id:ident ($n:literal) [$kind:ident]) => {
         $crate::tensor::batch::register!(@impl $id $n $kind [] ());
@@ -174,3 +175,61 @@ macro_rules! register {
     };
 }
 pub(crate) use register;
+
+// Axis alignment inside a nested vmap is itself traced by the parent.
+// Canonicalize its batch dimension before applying the logical view.
+fn view(x: &Tensor, run: impl FnOnce(&Tensor) -> Result<Tensor>) -> Result<Tensor> {
+    let dim = x.batch_dim().ok_or(Error::NoTransformScope)?;
+    let value = x.primal()?;
+    TransformContext::with_parent(|| run(&super::vmap::move_axis(value, dim, 0)?))?
+        .as_batch_tracer(0)
+}
+
+impl BatchRule<[&Tensor; 1], &[usize]> for crate::primitives::Permute {
+    fn apply_batch(self, [x]: [&Tensor; 1], dims: &[usize]) -> Result<Tensor> {
+        let mut axes = vec![0];
+        for &dim in dims {
+            if dim >= x.rank() {
+                return Err(Error::InvalidArgument {
+                    op: "permute",
+                    reason: "axis out of range",
+                });
+            }
+            axes.push(dim + 1);
+        }
+        view(x, |v| v.permute(&axes))
+    }
+}
+
+impl BatchRule<[&Tensor; 1], usize> for crate::primitives::Unsqueeze {
+    fn apply_batch(self, [x]: [&Tensor; 1], dim: usize) -> Result<Tensor> {
+        if dim > x.rank() {
+            return Err(Error::InvalidArgument {
+                op: "unsqueeze",
+                reason: "axis out of range",
+            });
+        }
+        view(x, |v| v.unsqueeze(dim + 1))
+    }
+}
+
+impl<S: Into<crate::Shape>> BatchRule<[&Tensor; 1], S> for crate::primitives::BroadcastAs {
+    fn apply_batch(self, [x]: [&Tensor; 1], shape: S) -> Result<Tensor> {
+        let shape = shape.into();
+        if shape.rank() < x.rank() {
+            return Err(Error::InvalidArgument {
+                op: "broadcast_as",
+                reason: "cannot reduce rank",
+            });
+        }
+        view(x, |v| {
+            let mut target = vec![v.dims()[0]];
+            target.extend_from_slice(shape.dims());
+            let mut value = v.clone();
+            while value.rank() < target.len() {
+                value = value.unsqueeze(1)?;
+            }
+            value.broadcast_as(target)
+        })
+    }
+}

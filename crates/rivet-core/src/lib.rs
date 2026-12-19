@@ -32,6 +32,7 @@ pub use tensor::ops::{
     OpOutput, OpParams, OpScalar, OpSchema, OutputSpec, PRIMITIVES, Primitive, PrimitiveId,
     PrimitiveOp, ReduceOp, UnaryOp, bind, primitives,
 };
+pub use tensor::vmap::{VmapAxes, VmapOptions, vmap, vmap_with_options};
 pub use tensor::{
     AdvancedIndex, ConvOptions, CpuTensorView, DType, Device, ExactOutput, ExclusiveTensor,
     FftNorm, Generator, GridIndexing, GridPadding, GridSampleOptions, HostBuffer, InferredTensor,

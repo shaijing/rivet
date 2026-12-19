@@ -286,6 +286,7 @@ mod exclusive;
 mod image;
 pub(crate) mod ir;
 mod parameters;
+pub(crate) mod vmap;
 pub(crate) use exclusive::PyExclusiveTensor;
 mod factories;
 mod inference;

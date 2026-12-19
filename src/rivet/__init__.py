@@ -80,6 +80,7 @@ if TYPE_CHECKING:
         trace_jit,
         value_and_grad,
         vjp,
+        vmap,
     )
 else:
     from ._rivet import (
@@ -110,6 +111,7 @@ else:
         trace_jit,
         value_and_grad,
         vjp,
+        vmap,
     )
 
 __all__ = [
@@ -179,6 +181,7 @@ __all__ = [
     "value_and_grad",
     "vision",
     "vjp",
+    "vmap",
 ]
 
 

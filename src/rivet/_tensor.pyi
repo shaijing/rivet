@@ -632,7 +632,7 @@ class Primitive:
         eager: bool = False,
     ) -> _LoweringPlan | None: ...
     @property
-    def batch_kind(self) -> Literal["elementwise", "broadcasting", "unsupported"]: ...
+    def batch_kind(self) -> Literal["elementwise", "broadcasting", "view", "unsupported"]: ...
     @property
     def jet_kind(self) -> Literal[
         "independent", "zero", "linear", "bilinear", "composite", "recurrence", "non_differentiable"
@@ -1644,6 +1644,14 @@ class Tensor:
     ) -> Any: ...
 
 type _DiffValue = Tensor | tuple[Tensor, ...] | list[Tensor]
+type _VmapAxes = int | None | Sequence[int | None]
+def vmap[O: _DiffValue](
+    f: Callable[..., O],
+    in_axes: _VmapAxes = 0,
+    out_axes: _VmapAxes = 0,
+    *,
+    axis_size: int | None = None,
+) -> Callable[..., O]: ...
 def block_until_ready[T: _DiffValue](outputs: T) -> T: ...
 
 class LinearMap[I: _DiffValue, O: _DiffValue]:

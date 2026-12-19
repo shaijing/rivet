@@ -294,6 +294,52 @@ drawing random numbers or writing an exclusive destination. Data reads,
 NumPy and DLPack exports and ownership transfer also require concrete
 tensors. Metadata inference accepts a tracer without reading its data.
 
+### Vectorizing functions with vmap
+
+Use `vmap` to write a function on one sample and apply it to a batch.
+The function runs once with traced samples, even for an empty batch.
+A Python callback accepts positional tensors and returns a tensor or a
+flat tuple or list of tensors. Wrap the mapped function in `jit` to
+compile the batched computation.
+
+```python
+import rivet as rv
+
+x = rv.Tensor.ones((2, 3, 4))
+bias = rv.Tensor.ones((4,))
+apply = rv.vmap(lambda sample, b: sample + b, in_axes=(1, None), out_axes=-1)
+assert rv.jit(apply)(x, bias).shape == (2, 4, 3)
+```
+
+Both axis arguments default to 0. A single axis applies to every tensor.
+Use a sequence to select axes individually. Negative axes count from the
+end of the input or final output shape. An input axis of `None` shares
+the tensor across samples. All mapped axes must have the same size.
+Pass `axis_size` to check that size or to specify it when no input is mapped.
+An output axis of `None` preserves a shared result and rejects a mapped
+result. An integer output axis broadcasts a shared result to that size.
+
+Rust exposes `vmap(f, &inputs)` for the defaults and `vmap_with_options`
+for explicit axes. Inputs and outputs use the same flat tensor structures
+as the differentiation API.
+
+```rust
+use rivet_core::{Result, Tensor, VmapAxes, VmapOptions, vmap_with_options};
+
+fn apply(x: Tensor, bias: Tensor) -> Result<Tensor> {
+    let options = VmapOptions {
+        in_axes: VmapAxes::Each(vec![Some(1), None]),
+        out_axes: VmapAxes::All(Some(-1)),
+        axis_size: None,
+    };
+    vmap_with_options(|(sample, b)| sample.broadcast_add(b), &(x, bias), &options)
+}
+```
+
+Mapped operations require registered batching rules. For example, a
+per-sample reduction needs a rule that preserves the hidden batch axis.
+Check `rv.Primitive("sum").batch_kind` for current support.
+
 ### Mapping one tensor axis
 
 Inside a `TransformKind::Vmap` scope, use `Tensor::as_batch_tracer(dim)` to
