@@ -1,7 +1,10 @@
-use crate::datasets::ArrowImageDataset;
-use crate::errors::{VisionResult, invalid_argument as vision_invalid_argument};
-use crate::source::ImageSource;
+use std::collections::BTreeMap;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
 use arrow::datatypes::DataType;
+
 use rivet_data::dataset::source::Dataset;
 use rivet_data::dataset::{
     DataFiles, DatasetBundle, DatasetLoadResult, DatasetManifest, DownloadFormat, DownloadOptions,
@@ -9,10 +12,10 @@ use rivet_data::dataset::{
     load_remote_arrow_into_memory, manifest_path, prepare_downloaded_path, prepare_local_dataset,
     prepare_remote_dataset,
 };
-use std::collections::BTreeMap;
-use std::ffi::OsStr;
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
+
+use crate::datasets::ArrowImageDataset;
+use crate::errors::{VisionResult, invalid_argument as vision_invalid_argument};
+use crate::source::ImageSource;
 
 /// An explicit local path or a remote dataset source.
 #[derive(Debug, Clone, Copy)]

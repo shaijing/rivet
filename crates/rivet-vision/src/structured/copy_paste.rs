@@ -1,10 +1,11 @@
-use super::{
+use rivet_core::{DType, Generator, Tensor};
+
+use crate::errors::{VisionResult, invalid_argument};
+use crate::sample::image::ImageAxisOrder;
+use crate::structured::{
     BoxFormat, StructuredSample,
     overlay::{self, OverlayElement},
 };
-use crate::errors::{VisionResult, invalid_argument};
-use crate::sample::image::ImageAxisOrder;
-use rivet_core::{DType, Generator, Tensor};
 
 #[derive(Clone, Debug)]
 pub struct CopyPasteDonor {

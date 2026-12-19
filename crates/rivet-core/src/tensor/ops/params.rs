@@ -1,4 +1,4 @@
-use super::{
+use crate::tensor::ops::{
     ConvOptions, GridSampleOptions, InferOptions, MatrixSide, Pool2dOptions, ResizeOptions,
     SpatialLayout, StftOptions, TriangularOptions,
 };
@@ -482,7 +482,7 @@ pub enum OpParams {
 impl OpParams {
     /// Project execution arguments onto the metadata used by Primitive::infer.
     pub fn infer_options(&self) -> InferOptions {
-        use OpParams::*;
+        use crate::OpParams::*;
         let mut p = InferOptions::default();
         if let Device(device)
         | Factory { device, .. }

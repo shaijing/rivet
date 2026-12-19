@@ -1,7 +1,8 @@
+use rivet_core::{DType, ExactOutput, Generator, Tensor};
+
 use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use crate::sample::image::{ImageAxisOrder, ImageSample};
 use crate::transforms::with_rgb_pixels;
-use rivet_core::{DType, ExactOutput, Generator, Tensor};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CropConfig {
@@ -360,12 +361,13 @@ fn write_zeros(out: &mut ExactOutput<u8>, mut count: usize) -> rivet_core::Resul
 
 #[cfg(test)]
 mod tests {
-    use super::{CenterCropConfig, CropConfig, RandomCropConfig};
+    use rivet_core::{Device, Tensor};
+    use rivet_data::random::{OpKey, RandomContext};
+
     use crate::pipeline::op::SampleContext;
     use crate::sample::image::ImageSample::Decoded;
     use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageSample};
-    use rivet_core::{Device, Tensor};
-    use rivet_data::random::{OpKey, RandomContext};
+    use crate::transforms::spatial::crop::{CenterCropConfig, CropConfig, RandomCropConfig};
 
     /// 4x4 RGB image where every pixel is unique, so any crop offset
     /// produces a distinguishable result.
@@ -390,8 +392,9 @@ mod tests {
 
     #[test]
     fn direct_random_crop_matches_padded_backend_for_views_and_rng() {
-        use crate::transforms::into_rgb_image;
         use image::{Rgb, RgbImage};
+
+        use crate::transforms::into_rgb_image;
         let base = Tensor::from_vec(
             (0..2 * 5 * 7 * 3).map(|v| v as u8).collect::<Vec<_>>(),
             [2, 5, 7, 3],

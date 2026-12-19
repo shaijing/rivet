@@ -1,5 +1,7 @@
 //! Checked row-major LAPACK on caller-owned slices.
+
 use rivet_blas_sys::lapacke::*;
+
 #[derive(Debug)]
 pub enum Error {
     Host(rivet_host::Error),

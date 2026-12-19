@@ -1,10 +1,10 @@
+use std::sync::Arc;
+
 use crate::Storage;
 use crate::tensor::ops::Eager;
 use crate::tensor::{ConcreteTensor, Tensor, Tensor_, TensorId, TensorRepr, TensorSpec};
 use crate::{DType, Device, Error, ExactOutput, Layout, Result, Shape, TensorElement};
 use crate::{bind, primitives};
-
-use std::sync::Arc;
 
 crate::tensor::ops::define_ops! { Construction;
     31: Full => Tensor::full, Factory, Fixed(0) -> Tensor [value, shape, dtype, device] => factory eager(shared all) host(all) jvp(Independent);

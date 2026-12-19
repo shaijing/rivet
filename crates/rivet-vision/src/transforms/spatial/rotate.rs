@@ -1,7 +1,8 @@
+use image::imageops::{rotate90, rotate180, rotate270};
+
 use crate::errors::{VisionResult, invalid_argument};
 use crate::sample::image::ImageSample;
 use crate::transforms::{from_rgb_image, into_rgb_image};
-use image::imageops::{rotate90, rotate180, rotate270};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RotationAngle {
@@ -49,9 +50,10 @@ impl RotateConfig {
 
 #[cfg(test)]
 mod tests {
-    use super::{RotateConfig, RotationAngle};
-    use crate::sample::image::{DecodedSample, ImageSample};
     use rivet_core::{DType, Device, Tensor};
+
+    use crate::sample::image::{DecodedSample, ImageSample};
+    use crate::transforms::spatial::rotate::{RotateConfig, RotationAngle};
 
     #[test]
     fn fixed_rotation_changes_spatial_shape_and_preserves_dtype() {
@@ -111,7 +113,7 @@ impl SquareSymmetry {
         element: Option<Self>,
         rng: &mut rivet_core::Generator,
     ) -> VisionResult<Self> {
-        use SquareSymmetry::*;
+        use crate::transforms::SquareSymmetry::*;
         let elements = [
             Identity,
             Rotate90,

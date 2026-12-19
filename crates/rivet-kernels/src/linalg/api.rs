@@ -1,6 +1,8 @@
 //! Slice-based entry points for validated BLAS operations.
-pub use super::extensions::givens;
-use super::*;
+
+use crate::linalg::*;
+
+pub use crate::linalg::extensions::givens;
 pub type Result<T> = std::result::Result<T, Error>;
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

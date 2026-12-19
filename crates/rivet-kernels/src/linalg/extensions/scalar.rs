@@ -1,5 +1,6 @@
 //! BLAS acceleration for structured operations and updates.
-use super::*;
+
+use crate::linalg::extensions::*;
 
 macro_rules! native {
     ($ty:ty,$syr:ident,$syr2:ident,$syrk:ident,$syr2k:ident,$trsm:ident,$trsv:ident,$axpby:ident,$copy:ident,$omatcopy:ident,$rot:ident,$swap:ident) => {

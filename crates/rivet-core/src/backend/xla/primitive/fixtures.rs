@@ -1,10 +1,11 @@
 //! Structured fixtures for direct operations whose operands or results
 //! cannot be represented by the homogeneous binary test.
-use super::*;
+
+use crate::backend::xla::primitive::*;
 use crate::{OpScalar, SpatialLayout};
 
 pub(super) fn verify(id: OpId, device: Device) -> Result<bool> {
-    use OpId::*;
+    use crate::OpId::*;
     use OpParams as P;
     let x = || Tensor::from_slice(&[4f32, 1., 1., 3.], (2, 2), &device);
     let v = || Tensor::from_slice(&[1f32, 2.], 2, &device);
@@ -356,7 +357,7 @@ pub(super) fn verify(id: OpId, device: Device) -> Result<bool> {
 /// Frozen outputs from the independent CPU reference implementations before
 /// removal. Keep these paired with the operands in check_device.
 pub(super) fn reference(id: OpId) -> Result<Vec<Tensor>> {
-    use OpId::*;
+    use crate::OpId::*;
     macro_rules! expected {
         ($ty:ty,$dims:expr,$values:expr) => {
             Tensor::from_slice::<$ty, _>(&$values, &$dims[..], &Device::Cpu)?

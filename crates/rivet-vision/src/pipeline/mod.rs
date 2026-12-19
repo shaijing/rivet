@@ -7,11 +7,11 @@ pub mod op;
 mod planning;
 mod transform;
 
-pub use builder::ImagePipeline;
-pub(crate) use execution::ImageExecutionGraph;
-pub use execution::ImageGraphInfo;
-pub use planning::{ImageConcat, ImageOptimizationOptions};
-pub use transform::TransformSequence;
+pub use crate::pipeline::builder::ImagePipeline;
+pub(crate) use crate::pipeline::execution::ImageExecutionGraph;
+pub use crate::pipeline::execution::ImageGraphInfo;
+pub use crate::pipeline::planning::{ImageConcat, ImageOptimizationOptions};
+pub use crate::pipeline::transform::TransformSequence;
 
 #[cfg(test)]
 mod tests;

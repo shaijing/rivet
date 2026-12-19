@@ -1,8 +1,9 @@
+use std::ops::Range;
+
 use crate::tensor::ops::Eager;
 use crate::tensor::{Tensor, TensorIndex, axis::resolve};
 use crate::{DType, Error, Layout, LayoutRef, Result, Shape, Storage, TensorElement};
 use crate::{bind, primitives};
-use std::ops::Range;
 
 crate::tensor::ops::define_ops! { Advanced;
     90: Split => Tensor::split, View, Fixed(1) -> List [size, dim] => view jvp(Linear) ir(Split "rivet.split") lowering(Decomposition, cpu_all => split);
@@ -550,8 +551,8 @@ impl Eager<(&Tensor, &[AdvancedIndex<'_>]), ()> for primitives::AdvancedIndex {
         (this, indices): (&Tensor, &[AdvancedIndex<'_>]),
         (): (),
     ) -> Result<Self::Output> {
-        use AdvancedIndex::{Basic, Tensor as Array};
-        use TensorIndex::{Ellipsis, Index, NewAxis, Slice};
+        use crate::AdvancedIndex::{Basic, Tensor as Array};
+        use crate::TensorIndex::{Ellipsis, Index, NewAxis, Slice};
         if let [Array(mask)] = indices
             && mask.dtype() == DType::U8
         {

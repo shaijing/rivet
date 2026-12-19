@@ -10,7 +10,6 @@ use std::collections::HashMap;
 use crate::pipeline::graph::{
     Diagnostic, ImageGraph, NodeId, NodeKind, OptimizerContext, OptimizerPass, PassResult,
 };
-
 use crate::pipeline::op::ImageOp;
 use crate::sample::image::ImageAxisOrder;
 use crate::transforms::{FlipDirection, InterpolationMode, PaddingMode};
@@ -192,8 +191,7 @@ fn exact_parameters(op: &ImageOp) -> Option<Vec<u64>> {
 mod tests {
 
     use crate::pipeline::graph::ImageNode;
-
-    use super::*;
+    use crate::pipeline::planning::cse::*;
     use crate::transforms::{
         CropConfig, DecodeImageConfig, LayoutConfig, NormalizeConfig, PadConfig, RandomCropConfig,
         ResizeConfig,

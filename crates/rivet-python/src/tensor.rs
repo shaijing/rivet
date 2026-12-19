@@ -3,6 +3,7 @@ use pyo3::{
     prelude::*,
     types::{PyBool, PyDict, PyEllipsis, PySlice, PyTuple},
 };
+
 use rivet_core::{
     DType, Device, Error, OpId, PadMode, RangeElement, Tensor, TensorAllocator, TensorIndex,
 };
@@ -289,7 +290,7 @@ pub(crate) mod ir;
 mod parameters;
 mod tree;
 pub(crate) mod vmap;
-pub(crate) use exclusive::PyExclusiveTensor;
+pub(crate) use crate::tensor::exclusive::PyExclusiveTensor;
 mod factories;
 mod inference;
 mod io;
@@ -299,11 +300,11 @@ mod numerics;
 mod ordering;
 mod primitive;
 mod transform;
-pub(crate) use transform::{PyTransformContext, PyTransformFrame};
+pub(crate) use crate::tensor::transform::{PyTransformContext, PyTransformFrame};
 mod quantization;
 mod reductions;
 mod registry;
-pub(crate) use primitive::PyPrimitive;
+pub(crate) use crate::tensor::primitive::PyPrimitive;
 mod sampling;
 mod sequence;
 mod spatial;

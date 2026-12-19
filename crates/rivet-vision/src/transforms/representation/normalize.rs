@@ -1,6 +1,7 @@
+use rivet_core::{DType, ExactOutput, Tensor};
+
 use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageSample};
-use rivet_core::{DType, ExactOutput, Tensor};
 
 pub(in crate::transforms) fn affine_params(
     mean: &[f32],
@@ -840,12 +841,13 @@ fn normalize_u8_to_f32_impl(
 
 #[cfg(test)]
 mod tests {
-    use super::{
+    use rivet_core::{DType, Device, Tensor};
+
+    use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageSample};
+    use crate::transforms::representation::normalize::{
         NormalizeConfig, normalize_u8_batch_to_f32, normalize_u8_batch_to_nchw_f32,
         normalize_u8_to_f32,
     };
-    use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageSample};
-    use rivet_core::{DType, Device, Tensor};
 
     #[test]
     fn normalize_config_uses_fused_u8_path() {

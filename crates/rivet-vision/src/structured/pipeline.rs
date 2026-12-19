@@ -1,21 +1,23 @@
-use super::CopyAndPasteConfig;
-use super::GuidedCoarseDropoutConfig;
-use super::RandomCropNearBBoxConfig;
-use super::StructuredDropoutConfig;
-use super::{
-    AtLeastOneBBoxRandomCropConfig, BBoxSafeRandomCropConfig, BBoxSubsetSafeRandomCropConfig,
-    BoxFormat, RandomIoUCropConfig, StructuredSample,
-};
-use super::{ConstrainedCoarseDropoutConfig, MaskDropoutConfig};
-use super::{CropNonEmptyMaskConfig, MosaicConfig, OverlayElementsConfig};
+use std::sync::Arc;
+
+use rivet_core::Tensor;
+use rivet_data::random::{OpKey, RandomContext};
+
 use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use crate::pipeline::{
     TransformSequence,
     op::{ImageOp, SampleContext},
 };
-use rivet_core::Tensor;
-use rivet_data::random::{OpKey, RandomContext};
-use std::sync::Arc;
+use crate::structured::CopyAndPasteConfig;
+use crate::structured::GuidedCoarseDropoutConfig;
+use crate::structured::RandomCropNearBBoxConfig;
+use crate::structured::StructuredDropoutConfig;
+use crate::structured::{
+    AtLeastOneBBoxRandomCropConfig, BBoxSafeRandomCropConfig, BBoxSubsetSafeRandomCropConfig,
+    BoxFormat, RandomIoUCropConfig, StructuredSample,
+};
+use crate::structured::{ConstrainedCoarseDropoutConfig, MaskDropoutConfig};
+use crate::structured::{CropNonEmptyMaskConfig, MosaicConfig, OverlayElementsConfig};
 
 #[derive(Clone)]
 pub enum StructuredOp {

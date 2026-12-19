@@ -1,5 +1,8 @@
 //! Descriptors used to select image kernels and execution lanes.
+
 use std::collections::BTreeSet;
+use std::{fmt, sync::Arc};
+
 /// Identifies the domain of a stage in placement diagnostics.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct DomainId(u16);
@@ -286,7 +289,6 @@ pub struct PlacementCandidate {
     pub contiguity: Contiguity,
 }
 
-use std::{fmt, sync::Arc};
 /// Opaque domain-specific value properties carried alongside common planning
 /// facts. Implementations stay in their domain crate so adding a new domain
 /// never requires extending a central property enum.

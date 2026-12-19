@@ -4,10 +4,11 @@ use std::io::Cursor;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use crate::pipeline::graph::{ImageGraph, ImageNode, NodeId, NodeKind};
 use arrow_buffer::Buffer;
+
 use rivet_data::dataset::Dataset;
 
+use crate::pipeline::graph::{ImageGraph, ImageNode, NodeId, NodeKind};
 use crate::pipeline::op::{BatchConfig, ImageOp};
 use crate::pipeline::{ImageConcat, ImageOptimizationOptions, ImagePipeline};
 use crate::runtime::ImageDataLoader;
@@ -194,8 +195,9 @@ fn duplicate_encoded_branches_share_actual_execution_and_source_reads() {
 
 #[test]
 fn cse_preserves_identical_lambda_occurrences_and_random_keys() {
-    use crate::pipeline::op::CallbackConfig;
     use std::sync::Mutex;
+
+    use crate::pipeline::op::CallbackConfig;
 
     let keys = Arc::new(Mutex::new(Vec::new()));
     let builder = ImagePipeline::new(variable_jpeg_source(8, None))
@@ -366,9 +368,10 @@ fn managed_jpeg_bad_image_and_early_drop_are_terminal() {
 
 #[test]
 fn managed_loader_preserves_arrival_order_for_worker_errors() {
-    use crate::pipeline::op::CallbackConfig;
     use std::sync::{Mutex, mpsc};
     use std::time::Duration;
+
+    use crate::pipeline::op::CallbackConfig;
 
     let source = variable_jpeg_source(8, None);
     let mut plan = graph(

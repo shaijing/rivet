@@ -1,4 +1,4 @@
-use super::*;
+use crate::tensor::*;
 
 pub(super) fn reduction_axes(
     tensor: &Tensor,

@@ -1,5 +1,6 @@
 //! Broadcast batch products and accumulation.
-use super::*;
+
+use crate::linalg::*;
 
 #[derive(Clone, Copy)]
 struct BatchParameters {

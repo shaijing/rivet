@@ -1,8 +1,14 @@
-use super::physical::{
-    BatchNode, ImageExecutionGraph, ImageGraphInfo, ImageKernel, ManagedImagePreflight, SampleNode,
-};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use rivet_data::random::{OpKey, RandomContext};
+use rivet_data::sampler::IndexSampler;
+
 use crate::errors::{VisionResult, invalid_pipeline};
 use crate::pipeline::ImagePipeline;
+use crate::pipeline::execution::physical::{
+    BatchNode, ImageExecutionGraph, ImageGraphInfo, ImageKernel, ManagedImagePreflight, SampleNode,
+};
 use crate::pipeline::graph::{
     ImageGraph, ImageNode, NodeId, NodeKind, PropertyInference, ValueGranularity, ValueProperties,
 };
@@ -17,10 +23,6 @@ use crate::runtime::schedule::{
     PhysicalNodeSpec, PhysicalStorageEffect,
 };
 use crate::sample::image::ImageAxisOrder;
-use rivet_data::random::{OpKey, RandomContext};
-use rivet_data::sampler::IndexSampler;
-use std::collections::HashMap;
-use std::sync::Arc;
 
 impl ImagePipeline {
     pub fn compile(self) -> VisionResult<ImageDataLoader> {
@@ -1518,10 +1520,11 @@ fn assign_random_key(
 
 #[cfg(test)]
 mod implementation_tests {
-    use super::*;
-    use crate::cache::DenseImageMemoryDataset;
-    use crate::source::ImageSource;
     use rivet_core::{DType, Device, Tensor};
+
+    use crate::cache::DenseImageMemoryDataset;
+    use crate::pipeline::execution::compile::*;
+    use crate::source::ImageSource;
 
     fn decoded_pipeline() -> ImagePipeline {
         let source = DenseImageMemoryDataset::new(

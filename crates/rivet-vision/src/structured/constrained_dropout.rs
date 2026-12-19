@@ -1,6 +1,7 @@
-use super::StructuredSample;
-use crate::errors::{VisionResult, invalid_argument};
 use rivet_core::Generator;
+
+use crate::errors::{VisionResult, invalid_argument};
+use crate::structured::StructuredSample;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ConstrainedCoarseDropoutConfig {

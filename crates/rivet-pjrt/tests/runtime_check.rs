@@ -1,4 +1,5 @@
 //! Only the versioned Rivet entry point reserves a status result.
+
 use rivet_pjrt::{CHECKED_MODULE, Error, PjrtClient, Result, RuntimeCheck};
 
 #[test]

@@ -1,5 +1,6 @@
-use crate::tensor::PyTensor;
 use pyo3::prelude::*;
+
+use crate::tensor::PyTensor;
 
 #[pyfunction]
 pub(crate) fn cuda_device_count() -> PyResult<usize> {

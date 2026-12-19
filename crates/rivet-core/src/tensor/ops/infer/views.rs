@@ -1,4 +1,4 @@
-use super::*;
+use crate::tensor::ops::infer::*;
 
 pub(crate) fn view(c: &Context) -> Result<Vec<InferredTensor>> {
     let x = c.x();

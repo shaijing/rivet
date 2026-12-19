@@ -3,22 +3,24 @@
 //! This module produces an allocation plan; device-specific pools and actual
 //! allocation remain owned by the execution backend.
 
-mod accounting;
-mod managed;
-pub use accounting::{
-    GraphMemoryLimits, LiveMemorySnapshot, MemoryAccountingError, observe_live_morsels,
-};
-pub(crate) use managed::ManagedBackings;
-#[cfg(test)]
-pub(crate) use managed::ManagedMemorySnapshot;
-pub use managed::{ManagedMemoryBudget, MemoryReservation, MorselExceedsBudget};
-
 use std::collections::HashMap;
 
 use rivet_core::DType;
 
 use crate::runtime::schedule::StageId;
 use crate::runtime::schedule::{ExecutableGraph, ExecutionLane, MorselResidency};
+
+mod accounting;
+mod managed;
+pub use crate::runtime::memory::accounting::{
+    GraphMemoryLimits, LiveMemorySnapshot, MemoryAccountingError, observe_live_morsels,
+};
+pub(crate) use crate::runtime::memory::managed::ManagedBackings;
+#[cfg(test)]
+pub(crate) use crate::runtime::memory::managed::ManagedMemorySnapshot;
+pub use crate::runtime::memory::managed::{
+    ManagedMemoryBudget, MemoryReservation, MorselExceedsBudget,
+};
 
 /// Memory constraints declared by a physical kernel capability.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

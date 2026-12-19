@@ -1,8 +1,10 @@
-use super::work::{WorkItem, WorkResult, worker_loop};
-use super::{RuntimeResult, runtime_error};
-use crossbeam_channel::{Receiver, Sender};
 use std::sync::Arc;
 use std::thread::JoinHandle;
+
+use crossbeam_channel::{Receiver, Sender};
+
+use crate::runtime::work::{WorkItem, WorkResult, worker_loop};
+use crate::runtime::{RuntimeResult, runtime_error};
 
 thread_local! {
     static WORKER_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -131,8 +133,8 @@ impl<T, R, E> Drop for WorkerPool<T, R, E> {
 
 #[cfg(test)]
 mod tests {
-    use super::WorkerPool;
     use crate::runtime::WorkItem;
+    use crate::runtime::pool::WorkerPool;
 
     #[test]
     fn pool_transports_metadata_and_task_results() {

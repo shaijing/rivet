@@ -1,9 +1,13 @@
 //! Compare revisions with identical BLAS/Rayon thread counts. Allocation
 //! counts include Rust allocations only, not allocations inside native BLAS.
-use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
-use rivet_core::{DType, Device, Tensor};
+
 use std::hint::black_box;
 use std::time::Duration;
+
+use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
+
+use rivet_core::{DType, Device, Tensor};
+
 mod support;
 
 fn batches(c: &mut Criterion) {

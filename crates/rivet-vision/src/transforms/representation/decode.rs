@@ -30,11 +30,14 @@ pub fn decode_rgb(encoded: &[u8], label: i64) -> VisionResult<DecodedSample> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::sample::image::EncodedImageSample;
-    use arrow_buffer::Buffer;
-    use rivet_core::DType;
     use std::io::Cursor;
+
+    use arrow_buffer::Buffer;
+
+    use rivet_core::DType;
+
+    use crate::sample::image::EncodedImageSample;
+    use crate::transforms::representation::decode::*;
 
     #[test]
     fn decode_reads_buffer_backed_sample() {

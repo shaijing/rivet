@@ -1,4 +1,4 @@
-use super::*;
+use crate::tensor::ad::rules::*;
 use crate::{
     ConvOptions, GridPadding, GridSampleOptions, Pool2dOptions, ResizeMode, ResizeOptions,
     SpatialLayout, StftOptions,

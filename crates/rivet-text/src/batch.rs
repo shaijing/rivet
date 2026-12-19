@@ -1,7 +1,8 @@
+use rivet_core::{DType, Device, Error, ExactOutput, Tensor, TensorElement};
+
 use crate::TextEncoding;
 use crate::errors::{TextResult, invalid};
 use crate::{PaddingDirection, PaddingParams, PaddingStrategy};
-use rivet_core::{DType, Device, Error, ExactOutput, Tensor, TensorElement};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LabelMode {

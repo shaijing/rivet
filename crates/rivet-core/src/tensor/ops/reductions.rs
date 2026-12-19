@@ -1,4 +1,5 @@
 //! Multi-axis reductions, joint statistics and scans.
+
 use crate::Result;
 use crate::tensor::Tensor;
 use crate::tensor::ops::Eager;

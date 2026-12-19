@@ -6,13 +6,13 @@ mod index;
 mod plan;
 mod source;
 
-pub use callback::{CallbackConfig, TargetCallback};
-pub(crate) use choice::choice_cumulative_weights;
-pub use context::SampleContext;
-pub use image::{ExecutionKind, ImageOp, PipelineImageState};
-pub use index::{IndexOp, compile_sampler};
-pub use plan::BatchConfig;
-pub(crate) use plan::{
+pub use crate::pipeline::op::callback::{CallbackConfig, TargetCallback};
+pub(crate) use crate::pipeline::op::choice::choice_cumulative_weights;
+pub use crate::pipeline::op::context::SampleContext;
+pub use crate::pipeline::op::image::{ExecutionKind, ImageOp, PipelineImageState};
+pub use crate::pipeline::op::index::{IndexOp, compile_sampler};
+pub use crate::pipeline::op::plan::BatchConfig;
+pub(crate) use crate::pipeline::op::plan::{
     BatchKernel, CompiledNormalize, CompiledProgram, CompiledSampleOp, SampleKernel,
 };
-pub use source::SourceOp;
+pub use crate::pipeline::op::source::SourceOp;

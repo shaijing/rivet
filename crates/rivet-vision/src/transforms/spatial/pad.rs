@@ -1,11 +1,13 @@
+use image::imageops::replace;
+use image::{Rgb, RgbImage};
+
+use rivet_core::{DType, Tensor};
+
 use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use crate::sample::image::{ImageAxisOrder, ImageSample};
 use crate::transforms::{
     PaddingMode, from_rgb_image, into_rgb_image, logical_offset, with_rgb_pixels,
 };
-use image::imageops::replace;
-use image::{Rgb, RgbImage};
-use rivet_core::{DType, Tensor};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PadConfig {
@@ -485,9 +487,10 @@ where
 
 #[cfg(test)]
 mod tests {
+    use rivet_core::{Device, Tensor};
+
     use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageSample};
     use crate::transforms::PadConfig;
-    use rivet_core::{Device, Tensor};
 
     #[test]
     fn direct_rgb_padding_matches_backend_with_views_and_fractional_fill() {

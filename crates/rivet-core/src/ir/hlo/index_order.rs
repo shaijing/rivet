@@ -1,9 +1,13 @@
 //! Checked row-major gather/scatter and stable paired ordering.
-use super::*;
-use DType::I64;
-use OpId::*;
-use rivet_pjrt::RuntimeCheck;
+
 use stablehlo::attributes::{GatherDimensionNumbersAttr, ScatterDimensionNumbersAttr};
+
+use rivet_pjrt::RuntimeCheck;
+
+use crate::DType::I64;
+use crate::OpId::*;
+use crate::ir::hlo::*;
+
 mod offsets;
 mod ordering;
 

@@ -1,8 +1,9 @@
-use crate::extreme_slice;
 use std::arch::x86_64::{
     __m256, _CMP_UNORD_Q, _mm256_cmp_ps, _mm256_loadu_ps, _mm256_max_ps, _mm256_min_ps,
     _mm256_movemask_ps, _mm256_set1_ps, _mm256_storeu_ps,
 };
+
+use crate::extreme_slice;
 
 pub(super) fn f32_extreme(first: f32, rest: &[f32], use_min: bool) -> f32 {
     if rest.len() >= 63 && std::arch::is_x86_feature_detected!("avx") {

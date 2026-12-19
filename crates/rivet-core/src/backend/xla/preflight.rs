@@ -1,9 +1,10 @@
 //! Validate host-visible arguments and resolve identities before compiling.
 //! In particular, XLA may eliminate an operation with zero output elements.
+
 use crate::{Error, OpId, OpParams, Result, Tensor};
 
 pub(super) fn check(id: OpId, xs: &[&Tensor], p: &OpParams) -> Result<Option<Vec<Tensor>>> {
-    use OpId::*;
+    use crate::OpId::*;
     let x = xs[0];
     let dtype = x.dtype();
     let identity = || Ok(Some(vec![x.clone()]));

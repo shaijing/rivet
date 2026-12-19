@@ -1,7 +1,9 @@
 //! Terminal batch augmentation. Randomness is keyed by output batch ordinal.
+
+use rivet_core::{DType, Device, Generator, LayoutRef, Tensor, TensorElement};
+
 use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use crate::sample::image::{ImageAxisOrder, ImageBatch};
-use rivet_core::{DType, Device, Generator, LayoutRef, Tensor, TensorElement};
 
 #[derive(Clone, Debug)]
 pub struct BatchMixConfig {
@@ -344,7 +346,7 @@ fn log_gamma(alpha: f64, rng: &mut Generator) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::batch::mix::*;
     fn input(dtype: DType) -> ImageBatch {
         let x = Tensor::from_vec(
             vec![0f32, 1., 2., 3., 10., 11., 12., 13.],

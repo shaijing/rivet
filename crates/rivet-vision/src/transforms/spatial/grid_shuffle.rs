@@ -1,7 +1,9 @@
+use std::collections::BTreeMap;
+
+use rivet_core::{Generator, Tensor, TensorElement};
+
 use crate::errors::{VisionResult, invalid_argument};
 use crate::sample::image::ImageAxisOrder;
-use rivet_core::{Generator, Tensor, TensorElement};
-use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RandomGridShuffleConfig {

@@ -1,6 +1,7 @@
-use crate::errors::{DataError, DataResult, invalid_argument};
 use std::path::Path;
 use std::sync::Arc;
+
+use crate::errors::{DataError, DataResult, invalid_argument};
 
 /// Storage access guarantees used by a planner to choose a read strategy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -176,9 +177,10 @@ pub fn validate_indices(indices: &[usize], len: usize) -> DataResult<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::dataset::memory::MemoryDataset;
     use std::sync::Arc;
+
+    use crate::dataset::memory::MemoryDataset;
+    use crate::dataset::source::*;
 
     #[test]
     fn get_wrapper_uses_get_many_semantics() {

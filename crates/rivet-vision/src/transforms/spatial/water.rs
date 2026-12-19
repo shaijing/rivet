@@ -1,6 +1,7 @@
+use rivet_core::Generator;
+
 use crate::errors::VisionResult;
 use crate::transforms::{InterpolationMode, spatial::remap::SpatialRemap};
-use rivet_core::Generator;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WaterRefractionConfig {
@@ -115,7 +116,7 @@ impl SpatialRemap for WaterMap {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::transforms::spatial::water::*;
 
     #[test]
     fn inverse_roundtrips_even_for_high_frequency_waves() {

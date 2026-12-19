@@ -1,5 +1,6 @@
 //! Metadata for registered operation inference.
-use super::OpOutput;
+
+use crate::tensor::ops::OpOutput;
 use crate::{DType, Device, InferredTensor, TensorIndex};
 
 /// Tensor results in return order. Iterators describe one item and its count.

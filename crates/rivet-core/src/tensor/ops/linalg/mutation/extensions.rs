@@ -1,7 +1,6 @@
-use super::*;
 use crate::Layout;
-
 use crate::tensor::ops::RankOptions;
+use crate::tensor::ops::linalg::mutation::*;
 
 pub(super) fn broadcast_matrix_inputs(a: &Tensor, b: &Tensor) -> Result<(Tensor, Tensor)> {
     if a.rank() < 2 || b.rank() < 2 {

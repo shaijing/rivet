@@ -1,5 +1,6 @@
 //! SplitMix64 draws and deterministic seed mixing.
 //! A generator owns its state. Callers choose how to name independent streams.
+
 use std::ops::Range;
 
 use crate::{Error, Result};
@@ -123,7 +124,7 @@ impl Generator {
 
 #[cfg(test)]
 mod tests {
-    use super::Generator;
+    use crate::tensor::random::Generator;
 
     #[test]
     fn raw_words_and_shuffle_have_stable_golden_vectors() {

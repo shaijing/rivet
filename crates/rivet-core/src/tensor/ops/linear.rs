@@ -1,9 +1,11 @@
 //! Diagonal views, triangular selection and vector statistics.
+
+use rivet_host::StridedBufferRef;
+
 use crate::tensor::Tensor;
 use crate::tensor::ops::Eager;
 use crate::{Device, Error, Layout, Result, Shape};
 use crate::{bind, primitives};
-use rivet_host::StridedBufferRef;
 
 crate::tensor::ops::define_ops! { Linear;
     167: Diagonal => Tensor::diagonal, View, Fixed(1) -> Tensor [offset, dim1, dim2] => linear jvp(Linear) ir(Diagonal "rivet.diagonal") lowering(Decomposition, cpu_all);

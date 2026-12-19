@@ -1,5 +1,7 @@
 //! Caller-owned scratch storage. Each worker can keep its own allocation.
+
 use rivet_host::{Error, Result};
+
 #[derive(Debug)]
 pub struct Workspace<T> {
     pub(crate) values: Vec<T>,

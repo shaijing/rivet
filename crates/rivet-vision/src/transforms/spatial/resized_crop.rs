@@ -1,8 +1,9 @@
+use rivet_core::{DType, Generator};
+
 use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageSample};
 use crate::transforms::InterpolationMode;
 use crate::transforms::spatial::resize::ResizeConfig;
-use rivet_core::{DType, Generator};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CropRegion {
@@ -203,11 +204,12 @@ fn uniform(rng: &mut Generator, min: f64, max: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::RandomResizedCropConfig;
-    use crate::pipeline::op::SampleContext;
-    use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageSample};
     use rivet_core::{DType, Device, Tensor};
     use rivet_data::random::{OpKey, RandomContext};
+
+    use crate::pipeline::op::SampleContext;
+    use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageSample};
+    use crate::transforms::spatial::resized_crop::RandomResizedCropConfig;
 
     fn sample() -> ImageSample {
         ImageSample::Decoded(DecodedSample {

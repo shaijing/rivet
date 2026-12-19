@@ -1,8 +1,10 @@
 //! Tracers can wrap a primal or represent an abstract IR value. Each layer belongs
 //! to one transformation invocation, even for repeated transformations.
-use super::{Tensor, Tensor_, TensorId, TensorRepr, TransformContext, TransformFrame};
-use crate::{Error, Result, TensorSpec};
+
 use std::sync::Arc;
+
+use crate::tensor::{Tensor, Tensor_, TensorId, TensorRepr, TransformContext, TransformFrame};
+use crate::{Error, Result, TensorSpec};
 
 #[derive(Debug)]
 pub(super) struct Tracer {

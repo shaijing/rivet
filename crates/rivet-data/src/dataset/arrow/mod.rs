@@ -7,5 +7,5 @@ mod mmap;
 mod row;
 mod table;
 
-pub use row::ArrowRow;
-pub use table::{ArrowRowGroup, MmapArrowTable, RequestedRow};
+pub use crate::dataset::arrow::row::ArrowRow;
+pub use crate::dataset::arrow::table::{ArrowRowGroup, MmapArrowTable, RequestedRow};

@@ -1,13 +1,16 @@
-use crate::sample::image::EncodedImageSample;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
 use arrow::array::{Array, BinaryArray, Int32Array, Int64Array, LargeBinaryArray, StructArray};
 use arrow::datatypes::{DataType, Schema};
 use arrow_buffer::Buffer;
+
 use rivet_data::dataset::Dataset;
 use rivet_data::dataset::arrow::MmapArrowTable;
 use rivet_data::dataset::source::{AccessPattern, SourceCapabilities, validate_indices};
 use rivet_data::errors::{DataResult, invalid_argument};
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
+
+use crate::sample::image::EncodedImageSample;
 
 /// Image adapter over the modality-neutral Arrow table.
 pub struct ArrowImageDataset {

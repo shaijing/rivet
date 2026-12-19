@@ -11,8 +11,8 @@ use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 use percent_encoding::percent_decode_str;
 use sha2::{Digest, Sha256};
 
-use super::{DataFiles, DownloadSource, parse_url, remote, storage, transfer};
 use crate::dataset::arrow::MmapArrowTable;
+use crate::dataset::download::{DataFiles, DownloadSource, parse_url, remote, storage, transfer};
 use crate::dataset::prepare::{align_batch, merged_schema};
 use crate::dataset::selection::{infer_splits, match_selection};
 use crate::errors::{DataResult, invalid_argument};

@@ -1,6 +1,7 @@
 //! Flatten only tensor leaves. Keep index positions and absent optional slots
 //! in the instruction so replay never has to guess from operand counts.
-use super::*;
+
+use crate::ir::rules::*;
 
 pub(crate) trait Operands {
     fn with_args<R>(self, params: OpParams, f: impl FnOnce(&[&Tensor], OpParams) -> R) -> R;

@@ -4,12 +4,13 @@
 //! RIVET_DTYPE_BENCH_ITERS=20 cargo run -p rivet-vision --release --example dtype_bench
 //! ```
 
-use rivet_core::{DType, Device, Tensor};
-use rivet_vision::sample::image::{DecodedSample, ImageAxisOrder, ImageSample};
-use rivet_vision::transforms::representation::ConvertImageDtypeConfig;
 use std::env;
 use std::hint::black_box;
 use std::time::Instant;
+
+use rivet_core::{DType, Device, Tensor};
+use rivet_vision::sample::image::{DecodedSample, ImageAxisOrder, ImageSample};
+use rivet_vision::transforms::representation::ConvertImageDtypeConfig;
 
 const BATCH_SIZE: usize = 128;
 const HEIGHT: usize = 32;

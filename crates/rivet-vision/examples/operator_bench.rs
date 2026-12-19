@@ -11,6 +11,15 @@
 //! Supply an Arrow IPC stream with `RIVET_OPERATOR_BENCH_ARROW` or
 //! `RIVET_TEST_ARROW_FILE`.
 
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::env;
+use std::error::Error;
+use std::hint::black_box;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
 use rivet_core::Tensor;
 use rivet_data::dataset::Dataset;
 use rivet_vision::cache::{DecodedImageMemoryDataset, DenseImageMemoryDataset};
@@ -21,14 +30,6 @@ use rivet_vision::transforms::representation::{
     decode_rgb, normalize_u8_batch_to_f32, normalize_u8_batch_to_nchw_f32, normalize_u8_to_f32,
 };
 use rivet_vision::transforms::{CropConfig, LayoutConfig};
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::env;
-use std::error::Error;
-use std::hint::black_box;
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
 
 const BATCH_SIZE: usize = 128;
 const WORKERS: usize = 4;

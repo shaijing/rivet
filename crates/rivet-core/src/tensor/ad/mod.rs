@@ -1,22 +1,28 @@
 //! Forward differentiation and transposition of linearized tensor programs.
-mod api;
-pub(crate) mod control;
-mod dense;
-pub use dense::{DerivativeTree, hessian, jacfwd, jacrev};
-mod jet;
-pub(super) use jet::JetTracer;
-pub(crate) use jet::{JetRule, Recurrence};
-pub use jet::{JetSpec, JetTerms, jet, jet_indexed, jet_sparse, jet_with_options};
-mod linear;
-mod rules;
 
-use super::{
+use crate::tensor::{
     TensorRepr,
     ops::Eager,
     tracer::{TraceValue, Tracer},
 };
 use crate::{Error, Result, Tensor, TransformContext as Context, TransformFrame};
-pub use api::{DiffValue, LinearMap, Pullback, grad, jvp, linearize, value_and_grad, vjp};
+
+mod api;
+pub(crate) mod control;
+mod dense;
+pub use crate::tensor::ad::dense::{DerivativeTree, hessian, jacfwd, jacrev};
+mod jet;
+pub(super) use crate::tensor::ad::jet::JetTracer;
+pub(crate) use crate::tensor::ad::jet::{JetRule, Recurrence};
+pub use crate::tensor::ad::jet::{
+    JetSpec, JetTerms, jet, jet_indexed, jet_sparse, jet_with_options,
+};
+mod linear;
+mod rules;
+
+pub use crate::tensor::ad::api::{
+    DiffValue, LinearMap, Pullback, grad, jvp, linearize, value_and_grad, vjp,
+};
 
 fn invalid(reason: &'static str) -> Error {
     Error::InvalidArgument {

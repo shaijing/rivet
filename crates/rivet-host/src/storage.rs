@@ -173,7 +173,7 @@ pub trait HostLayout {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::storage::*;
 
     #[test]
     fn typed_views_preserve_the_owned_allocation() -> crate::Result<()> {

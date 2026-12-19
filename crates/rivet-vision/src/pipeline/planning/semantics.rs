@@ -4,7 +4,6 @@
 //! sample independence does not prove that Crop and Normalize commute.
 
 use crate::pipeline::graph::{ImageNode, NodeKind, ValueGranularity, ValueProperties};
-
 use crate::pipeline::op::ImageOp;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

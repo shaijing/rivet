@@ -1,4 +1,6 @@
-use crate::errors::{DataResult, invalid_argument};
+use std::fs::File;
+use std::path::Path;
+
 use arrow::datatypes::SchemaRef;
 use arrow::record_batch::RecordBatch;
 use arrow_buffer::Buffer;
@@ -7,8 +9,8 @@ use arrow_ipc::reader::{FileDecoder, StreamDecoder, read_footer_length};
 use arrow_ipc::{Block, root_as_footer};
 use bytes::Bytes;
 use memmap2::Mmap;
-use std::fs::File;
-use std::path::Path;
+
+use crate::errors::{DataResult, invalid_argument};
 
 /// Options for opening an Arrow IPC file. Extensible (alignment policy,
 /// schema validation, mmap behavior, future IPC knobs) instead of a growing

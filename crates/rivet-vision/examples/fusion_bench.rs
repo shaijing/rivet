@@ -6,14 +6,15 @@
 //! RIVET_FUSION_BENCH_ITERS=20 cargo run -p rivet-vision --release --example fusion_bench
 //! ```
 
+use std::env;
+use std::hint::black_box;
+use std::time::Instant;
+
 use rivet_core::{Device, Tensor};
 use rivet_vision::sample::image::ImageAxisOrder;
 use rivet_vision::transforms::representation::{
     normalize_u8_batch_to_f32, normalize_u8_batch_to_nchw_f32,
 };
-use std::env;
-use std::hint::black_box;
-use std::time::Instant;
 
 const BATCH_SIZE: usize = 128;
 const HEIGHT: usize = 32;

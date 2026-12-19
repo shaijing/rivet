@@ -1,7 +1,8 @@
+use std::sync::LazyLock;
+
 use rivet_core::{Generator, Result, Tensor, random::mix_u64};
 use rivet_data::random::{OpKey, RandomContext, RandomDomain, SampleKey};
 use rivet_xla::JitCache;
-use std::sync::LazyLock;
 
 // No seed or key values in the specialization. Only ID specs and the number
 // of requested operator streams affect this program's signature.
@@ -84,9 +85,10 @@ impl SampleContext {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use rivet_core::Device;
     use rivet_xla::XlaClient;
+
+    use crate::pipeline::op::context::*;
 
     #[test]
     fn batch_streams_share_one_program_across_epoch_seed_and_key_changes() -> Result<()> {

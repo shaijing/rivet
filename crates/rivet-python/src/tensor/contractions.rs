@@ -1,4 +1,4 @@
-use super::*;
+use crate::tensor::*;
 
 fn axes(arg: &Bound<'_, PyAny>) -> PyResult<Vec<isize>> {
     arg.extract::<isize>()

@@ -1,29 +1,33 @@
 //! Python callbacks trace tensor regions once. The resulting programs
 //! contain tensor operands and never retain a Python callback.
-use super::{PyTensor, input_error, tree::Tree};
+
+use std::cell::RefCell;
+
 use pyo3::{
     exceptions::{PyTypeError, PyValueError},
     prelude::*,
     types::PyTuple,
 };
-use rivet_core::{self as core, LoopBound, LoopOptions, ScanOptions, Tensor, WhileOptions};
-use std::cell::RefCell;
+
+use rivet_core::{LoopBound, LoopOptions, ScanOptions, Tensor, WhileOptions};
+
+use crate::tensor::{PyTensor, input_error, tree::Tree};
 
 #[derive(Default)]
 struct Callbacks(RefCell<Option<PyErr>>);
 
 impl Callbacks {
-    fn trace<T>(&self, f: impl FnOnce(Python<'_>) -> PyResult<T>) -> core::Result<T> {
+    fn trace<T>(&self, f: impl FnOnce(Python<'_>) -> PyResult<T>) -> rivet_core::Result<T> {
         Python::attach(f).map_err(|error| {
             self.0.replace(Some(error));
-            core::Error::InvalidArgument {
+            rivet_core::Error::InvalidArgument {
                 op: "control flow",
                 reason: "callback failed",
             }
         })
     }
 
-    fn finish<T>(self, result: core::Result<T>) -> PyResult<T> {
+    fn finish<T>(self, result: rivet_core::Result<T>) -> PyResult<T> {
         result.map_err(|error| self.0.into_inner().unwrap_or_else(|| input_error(error)))
     }
 }
@@ -64,7 +68,7 @@ fn cond(
                 Ok(values)
             })
         };
-        let result = core::cond(&pred.inner, || trace(&true_fun), || trace(&false_fun));
+        let result = rivet_core::cond(&pred.inner, || trace(&true_fun), || trace(&false_fun));
         let values = callbacks.finish(result)?;
         Ok::<_, PyErr>((
             output
@@ -93,7 +97,7 @@ fn while_loop(
     let (tree, initial) = Tree::read(init)?;
     let values = py.detach(|| {
         let callbacks = Callbacks::default();
-        let result = core::while_loop(
+        let result = rivet_core::while_loop(
             |carry: &Vec<Tensor>| {
                 callbacks.trace(|py| {
                     let predicate = cond_fun.bind(py).call1((tree.pack(py, carry)?,))?;
@@ -136,7 +140,7 @@ fn fori_loop(
     let (tree, initial) = Tree::read(init)?;
     let values = py.detach(|| {
         let callbacks = Callbacks::default();
-        let result = core::fori_loop(
+        let result = rivet_core::fori_loop(
             lower,
             upper,
             |index, carry: &Vec<Tensor>| {
@@ -181,7 +185,7 @@ fn scan(
     let (final_values, history, output) = py.detach(|| {
         let callbacks = Callbacks::default();
         let mut output = None;
-        let result = core::scan(
+        let result = rivet_core::scan(
             |carry: &Vec<Tensor>, item: &Vec<Tensor>| {
                 callbacks.trace(|py| {
                     let result = f

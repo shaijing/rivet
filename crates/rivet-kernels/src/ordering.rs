@@ -1,5 +1,7 @@
-use crate::ReduceElement;
 use std::cmp::Ordering;
+
+use crate::ReduceElement;
+
 // Only NaNs are unordered for Rivet's numeric dtypes. Keep them last in
 // either direction. The caller breaks ties by original position.
 #[inline]

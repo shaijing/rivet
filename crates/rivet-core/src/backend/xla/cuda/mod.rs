@@ -1,9 +1,13 @@
 //! CUDA PJRT calls use the stream's context.
 //! Keep handles thread-local so concurrent launches cannot change each other's stream.
-use crate::OpId;
-use cudarc::{cublas::sys as blas, cusolver::sys as solver, driver::sys as cu};
-use rivet_pjrt::{PjrtClient, ffi::*};
+
 use std::{cell::RefCell, collections::HashMap, ffi::c_void, ptr::null_mut};
+
+use cudarc::{cublas::sys as blas, cusolver::sys as solver, driver::sys as cu};
+
+use rivet_pjrt::{PjrtClient, ffi::*};
+
+use crate::OpId;
 
 type Result<T> = std::result::Result<T, FfiError>;
 macro_rules! check {
@@ -139,7 +143,7 @@ struct Gemm;
 impl CudaHandler for Gemm {
     const NAME: &'static str = "rivet_cuda_gemm_v1";
     fn execute(frame: &FfiCallFrame<'_>, stream: FfiStream) -> Result<()> {
-        use blas::cublasOperation_t::CUBLAS_OP_N;
+        use cudarc::cublas::sys::cublasOperation_t::CUBLAS_OP_N;
         if frame.input_count() != 2 || frame.output_count() != 1 {
             return Err(invalid());
         }

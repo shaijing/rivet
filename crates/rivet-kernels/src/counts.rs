@@ -1,6 +1,8 @@
-use crate::Number;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
+
+use crate::Number;
+
 #[derive(Clone, Copy)]
 pub struct Key<T>(pub T);
 impl<T: Number + PartialOrd> Ord for Key<T> {

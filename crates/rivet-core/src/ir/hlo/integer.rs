@@ -1,7 +1,9 @@
 //! Integer decompositions and a single ordered status for checked graphs.
-use super::*;
-use OpId::*;
+
 use rivet_pjrt::RuntimeCheck;
+
+use crate::OpId::*;
+use crate::ir::hlo::*;
 
 // Decide the physical signature before constructing the entry block. Use
 // the same decision at emission so a proven-safe divisor needs no readback.

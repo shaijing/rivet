@@ -1,6 +1,8 @@
 //! Contractions and scaled matrix updates. Broadcast only the batch axes.
-use super::*;
-use OpId::*;
+
+use crate::OpId::*;
+use crate::ir::hlo::*;
+
 impl Lower<'_> {
     pub(super) fn contract(
         &mut self,

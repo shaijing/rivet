@@ -1,5 +1,6 @@
 use pyo3::exceptions::{PyIOError, PyIndexError, PyKeyError, PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
+
 use rivet_data::DataError;
 use rivet_vision::VisionError;
 

@@ -1,9 +1,11 @@
+use std::sync::Arc;
+
+use rivet_core::{DType, Device, Tensor};
+
 use crate::cache::DenseImageMemoryDataset;
 use crate::pipeline::{ImageOptimizationOptions, ImagePipeline};
 use crate::sample::image::ImageBatch;
 use crate::source::ImageSource;
-use rivet_core::{DType, Device, Tensor};
-use std::sync::Arc;
 
 fn pipeline(workers: usize) -> ImagePipeline {
     let images = Tensor::from_vec(

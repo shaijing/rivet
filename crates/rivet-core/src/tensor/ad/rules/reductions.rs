@@ -1,4 +1,4 @@
-use super::*;
+use crate::tensor::ad::rules::*;
 
 pub(super) fn extreme(
     x: &Tensor,

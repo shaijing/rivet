@@ -1,7 +1,9 @@
-use crate::{error::to_py_err, numpy::tensor_to_numpy, structured::tensor_from_numpy};
 use pyo3::{prelude::*, types::PyDict};
+
 use rivet_core::Generator;
 use rivet_vision::spectrogram::{SpectrogramAxis, SpectrogramSample};
+
+use crate::{error::to_py_err, numpy::tensor_to_numpy, structured::tensor_from_numpy};
 
 #[pyclass(name = "_SpectrogramSample")]
 pub(crate) struct PySpectrogramSample {

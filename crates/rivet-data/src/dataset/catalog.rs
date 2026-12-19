@@ -1,13 +1,17 @@
 //! Discover completed downloads and prepared bundles in a Rivet cache.
 
-use super::PreparedFormat;
-use super::download::cache::{RawEntry, detach_entry, is_corrupt, lock_entry, prepared_manifest};
-use crate::errors::{DataResult, invalid_argument};
-use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::dataset::PreparedFormat;
+use crate::dataset::download::cache::{
+    RawEntry, detach_entry, is_corrupt, lock_entry, prepared_manifest,
+};
+use crate::errors::{DataResult, invalid_argument};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DatasetEntry {

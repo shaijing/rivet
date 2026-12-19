@@ -1,16 +1,20 @@
 //! Arrow text sources. Batches retain their Arrow buffers; requested rows become
 //! owned strings. IPC stream loading eagerly retains all batches in memory.
-use crate::TextSample;
-use crate::errors::{TextResult, invalid};
+
+use std::io::Read;
+use std::path::Path;
+
 use arrow::array::{Array, Int64Array, LargeStringArray, StringArray};
 use arrow::datatypes::{DataType, Schema};
 use arrow::record_batch::RecordBatch;
 use arrow_ipc::reader::StreamReader;
+
 use rivet_data::dataset::arrow::MmapArrowTable;
 use rivet_data::dataset::source::{Dataset, SourceCapabilities, validate_indices};
 use rivet_data::errors::{DataResult, invalid_argument};
-use std::io::Read;
-use std::path::Path;
+
+use crate::TextSample;
+use crate::errors::{TextResult, invalid};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TextColumns {

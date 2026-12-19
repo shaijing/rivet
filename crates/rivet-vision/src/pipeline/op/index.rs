@@ -1,7 +1,8 @@
-use crate::errors::VisionResult;
 use rivet_core::random::combine;
 use rivet_data::random::RandomContext;
 use rivet_data::sampler::{SamplerPlan, permute};
+
+use crate::errors::VisionResult;
 
 #[derive(Clone)]
 pub enum IndexOp {
@@ -84,8 +85,9 @@ pub fn compile_sampler(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use rivet_data::sampler::IndexSampler;
+
+    use crate::pipeline::op::index::*;
 
     fn selected(len: usize, ops: &[IndexOp], random: RandomContext) -> Vec<usize> {
         let plan = compile_sampler(len, ops, random).unwrap();

@@ -1,4 +1,4 @@
-use super::*;
+use crate::tensor::batch::rules::*;
 use crate::{ConvOptions, DType, Pool2dOptions, SpatialLayout};
 
 rule!(Matmul, 2, (), |[x, y], ()| {

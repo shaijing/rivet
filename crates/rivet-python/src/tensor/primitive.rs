@@ -1,4 +1,4 @@
-use super::*;
+use crate::tensor::*;
 
 /// A logical operation resolved from the static Rust registry.
 #[pyclass(name = "Primitive", module = "rivet", frozen)]

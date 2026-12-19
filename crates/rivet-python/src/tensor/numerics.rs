@@ -1,4 +1,4 @@
-use super::*;
+use crate::tensor::*;
 
 fn numeric_error(error: Error) -> PyErr {
     match error {

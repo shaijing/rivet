@@ -1,6 +1,7 @@
 //! Static lowering registrations. The same selection is used by export,
 //! eager compilation, registry inspection and PJRT registration.
-use super::hlo::LoweringCall;
+
+use crate::ir::hlo::LoweringCall;
 use crate::{DType, LoweringContext, LoweringTarget, Primitive, PrimitiveId, Result};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -60,8 +61,8 @@ impl LoweringPolicy {
         _dtype: DType,
         _eager: bool,
     ) -> Option<LoweringStrategy> {
+        use crate::LoweringTarget::*;
         use LoweringStrategy as S;
-        use LoweringTarget::*;
         match self {
             Self::VendorFfi => (ctx.target != Portable).then_some(S::VendorFfi),
             Self::StableHlo => Some(S::StableHlo),

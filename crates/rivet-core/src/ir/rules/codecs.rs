@@ -1,6 +1,7 @@
 //! Typed bind parameters ↔ owned instruction parameters. Each declaration
 //! gives the bind argument order, including signed vs normalized axes.
-use super::*;
+
+use crate::ir::rules::*;
 use crate::{
     ConvOptions, DType, Device, FftNorm, GridSampleOptions, MatrixSide, PadMode, PaddingSide,
     Pool2dOptions, ResizeOptions, SpatialLayout, StftOptions, TensorIndex,

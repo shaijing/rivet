@@ -1,8 +1,12 @@
 //! Run with the default allocator. Keep construction outside timed loops.
-use criterion::{Criterion, criterion_group, criterion_main};
-use rivet_core::{DType, Device, Tensor, TensorIndex};
+
 use std::hint::black_box;
 use std::time::Duration;
+
+use criterion::{Criterion, criterion_group, criterion_main};
+
+use rivet_core::{DType, Device, Tensor, TensorIndex};
+
 mod support;
 
 fn layouts(c: &mut Criterion) {

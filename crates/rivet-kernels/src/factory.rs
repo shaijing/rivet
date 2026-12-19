@@ -1,7 +1,11 @@
 //! Host factories write directly into caller-owned typed buffers.
-use crate::ReduceElement;
-use rivet_host::{AlignedBufferBuilder, BufferElement, StridedBufferRef};
+
 use std::ops::Add;
+
+use rivet_host::{AlignedBufferBuilder, BufferElement, StridedBufferRef};
+
+use crate::ReduceElement;
+use crate::counts::lerp;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -131,7 +135,6 @@ macro_rules! integers {
 }
 integers!(u8, u32, i16, i32, i64);
 
-use crate::counts::lerp;
 macro_rules! floats {
     ($($t:ty),*) => {$(
         impl LinspaceElement for $t {

@@ -1,8 +1,10 @@
 //! Explicit SplitMix64 state. Uniform and normal draws address the stream
 //! directly. Unbiased integer sampling and shuffling need data-dependent
 //! loops to consume exactly the same words as Generator.
-use super::*;
+
+use crate::ir::hlo::random_sequence::*;
 use crate::tensor::random::STEP;
+
 mod multinomial;
 
 impl LoweringCall<'_, '_> {

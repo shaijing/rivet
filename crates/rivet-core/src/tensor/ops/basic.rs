@@ -1,8 +1,9 @@
+use half::{bf16, f16};
+
 use crate::tensor::Tensor;
 use crate::tensor::ops::Eager;
 use crate::{DType, Error, Layout, Result, Shape, TensorElement};
 use crate::{bind, primitives};
-use half::{bf16, f16};
 
 crate::tensor::ops::define_ops! { Basic;
     229: RdivScalar => Tensor::rdiv_scalar, Composite, Fixed(1) -> Tensor [lhs] => preserve jvp(Custom) jet(Recurrence) batch(Elementwise, scalar) param(Left BroadcastDiv) ir(Scalar "rivet.rdiv_scalar") lowering(Decomposition shared(all));

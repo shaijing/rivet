@@ -1,4 +1,5 @@
 use rivet_core::*;
+
 #[test]
 fn counted() -> Result<()> {
     let x = Tensor::from_slice(&[2f32], (), &Device::Cpu)?;

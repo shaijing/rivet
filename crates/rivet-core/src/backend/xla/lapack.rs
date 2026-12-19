@@ -1,12 +1,14 @@
 //! Dense CPU factorizations. The ABI uses one row-major matrix and one
 //! buffer per result, with the same ordering as the public tensor methods.
-use super::buffer::CpuBuffer;
-use crate::OpId;
+
 use rivet_kernels::{
     Workspace,
     lapack::{Factor, Factors},
 };
 use rivet_pjrt::ffi::*;
+
+use crate::OpId;
+use crate::backend::xla::buffer::CpuBuffer;
 
 fn invalid() -> FfiError {
     FfiError::invalid_argument("invalid matrix factorization signature")

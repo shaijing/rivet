@@ -141,8 +141,8 @@ impl<T: TensorElement> Eager<&[&Tensor], (&[usize], T)> for primitives::StackPad
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::Device;
+    use crate::tensor::ops::padding::*;
 
     #[test]
     fn stacks_strided_and_empty_inputs_with_padding() {

@@ -5,13 +5,14 @@
 //! representation. Modality adapters should translate its values into their
 //! own sample types at the backend boundary.
 
-use crate::errors::{DataError, DataResult, invalid_argument};
 use arrow::array::{
     Array, BinaryArray, Int32Array, Int64Array, LargeBinaryArray, LargeStringArray, StringArray,
     StructArray,
 };
 use arrow::record_batch::RecordBatch;
 use arrow_buffer::Buffer;
+
+use crate::errors::{DataError, DataResult, invalid_argument};
 
 /// A single row view over an Arrow table with typed, zero-copy column
 /// extraction. Extraction understands Arrow types, not modalities.
@@ -188,10 +189,12 @@ fn null_value(column: &str, row: usize) -> DataError {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::sync::Arc;
+
     use arrow::array::ArrayRef;
     use arrow::datatypes::{DataType, Field, Schema};
-    use std::sync::Arc;
+
+    use crate::dataset::arrow::row::*;
 
     fn build() -> RecordBatch {
         let bytes_field = Arc::new(Field::new("bytes", DataType::Binary, true));

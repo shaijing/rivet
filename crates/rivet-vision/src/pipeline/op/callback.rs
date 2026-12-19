@@ -1,6 +1,8 @@
-use crate::errors::{VisionResult, invalid_argument};
-use rivet_core::{Generator, Tensor};
 use std::sync::Arc;
+
+use rivet_core::{Generator, Tensor};
+
+use crate::errors::{VisionResult, invalid_argument};
 
 pub type TargetCallback = dyn Fn(&str, &Tensor, u64) -> VisionResult<Tensor> + Send + Sync;
 

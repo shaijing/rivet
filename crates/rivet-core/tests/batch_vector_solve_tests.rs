@@ -1,6 +1,6 @@
-mod support;
 use rivet_core::{DType, Device, Error, MatrixSide, Shape, Tensor, TriangularOptions};
 
+mod support;
 fn t(v: &[f64], shape: impl Into<Shape>, dtype: DType) -> Tensor {
     Tensor::from_vec(v.to_vec(), shape, &Device::Cpu)
         .unwrap()

@@ -1,8 +1,10 @@
 //! Random parameter policies whose execution stays in the native kernels.
-use super::{ArbitraryRotateConfig, InterpolationMode};
+
+use rivet_core::Generator;
+
 use crate::errors::{VisionResult, invalid_argument};
 use crate::sample::image::{ImageAxisOrder, ImageSample};
-use rivet_core::Generator;
+use crate::transforms::spatial::{ArbitraryRotateConfig, InterpolationMode};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RandomRotationConfig {

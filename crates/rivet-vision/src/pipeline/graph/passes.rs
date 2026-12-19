@@ -1,9 +1,11 @@
 //! Image rewrite driver. Run the ordered image passes to convergence
 //! before assigning worker stages. Recheck shared edges after each edit.
-use super::*;
+
+use crate::pipeline::graph::*;
 use crate::pipeline::planning::{
     inference::VisionPropertyInference, optimizer::NormalizeLayoutFusion,
 };
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PassResult {
     /// A hint for direct callers; the driver derives actual IR change from revision.

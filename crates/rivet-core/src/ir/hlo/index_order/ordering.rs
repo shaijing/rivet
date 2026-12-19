@@ -1,4 +1,4 @@
-use super::*;
+use crate::ir::hlo::index_order::*;
 
 impl Lower<'_> {
     // XLA can flush subnormal floating operands to zero. Signed integer

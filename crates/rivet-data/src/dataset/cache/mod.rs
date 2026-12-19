@@ -1,12 +1,12 @@
 //! Modality-neutral in-memory materialization.
 
-mod policy;
-
 use crate::dataset::memory::MemoryDataset;
 use crate::dataset::source::Dataset;
 use crate::errors::{DataResult, invalid_argument};
 
-pub use policy::{CacheConfig, CacheLevel, CachePolicy, DEFAULT_CHUNK_SIZE};
+mod policy;
+
+pub use crate::dataset::cache::policy::{CacheConfig, CacheLevel, CachePolicy, DEFAULT_CHUNK_SIZE};
 
 /// Materialize any dataset in bounded logical batches.
 pub fn materialize_to_memory<T>(
@@ -40,8 +40,9 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use std::sync::{Arc, Mutex};
+
+    use crate::dataset::cache::*;
 
     struct RecordingDataset {
         len: usize,

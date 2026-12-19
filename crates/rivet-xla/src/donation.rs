@@ -1,9 +1,13 @@
 //! Compile a distinct, explicitly aliased entry point for each donation set.
-use crate::{Error, Result, XlaBuffer, XlaExecutable};
-use rivet_pjrt::{PjrtBuffer, PjrtDevice, PjrtExecutable};
-use sha2::{Digest, Sha256};
+
 use std::borrow::Cow;
 use std::sync::Arc;
+
+use sha2::{Digest, Sha256};
+
+use rivet_pjrt::{PjrtBuffer, PjrtDevice, PjrtExecutable};
+
+use crate::{Error, Result, XlaBuffer, XlaExecutable};
 
 impl XlaExecutable {
     // Uploads and packed views end their lifetime at this launch. Exact

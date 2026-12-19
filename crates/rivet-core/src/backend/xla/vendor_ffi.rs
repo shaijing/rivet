@@ -1,8 +1,10 @@
 //! Typed PJRT custom calls. Each operation binds a CPU handler and can
 //! also bind a CUDA handler. Portable StableHLO has no callback targets.
-use super::buffer::{Slot, dtype};
-use crate::{Device, LoweringTarget, OpId, ir};
+
 use rivet_pjrt::{PjrtClient, ffi::*};
+
+use crate::backend::xla::buffer::{Slot, dtype};
+use crate::{Device, LoweringTarget, OpId, ir};
 
 pub(crate) type Adapter =
     fn(OpId, &crate::OpParams, &[Input<'_>], &mut [Output<'_>]) -> crate::Result<()>;
@@ -197,7 +199,7 @@ fn execute(id: OpId, adapter: Adapter, frame: &FfiCallFrame<'_>) -> Result<(), F
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::backend::xla::vendor_ffi::*;
     use crate::{LoweringRule, OpParams, PrimitiveId};
 
     // Exercise the optional adapter ABI without adding a production lowering.

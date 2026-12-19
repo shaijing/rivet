@@ -1,15 +1,17 @@
-use arrow::array::{ArrayRef, Int64Array, LargeStringArray, StringArray};
-use arrow::record_batch::RecordBatch;
-use arrow_ipc::writer::StreamWriter;
-use rivet_core::DType;
-use rivet_data::dataset::Dataset;
-use rivet_data::errors::DataResult;
-use rivet_text::*;
 use std::io::Cursor;
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
 };
+
+use arrow::array::{ArrayRef, Int64Array, LargeStringArray, StringArray};
+use arrow::record_batch::RecordBatch;
+use arrow_ipc::writer::StreamWriter;
+
+use rivet_core::DType;
+use rivet_data::dataset::Dataset;
+use rivet_data::errors::DataResult;
+use rivet_text::*;
 
 const JSON: &str = include_str!("fixtures/wordlevel.json");
 fn tokenizer() -> TextTokenizer {
@@ -1045,7 +1047,7 @@ fn text_file_decodes_before_normalizing_and_sampling() {
 
 #[test]
 fn text_file_applies_error_policy_to_ascii_and_utf16() {
-    use TextFileEncoding::*;
+    use rivet_text::TextFileEncoding::*;
 
     for (encoding, bytes, replaced, ignored) in [
         (Ascii, &b"a\xff\x80b"[..], "a��b", "ab"),

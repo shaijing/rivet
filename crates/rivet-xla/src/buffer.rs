@@ -1,8 +1,10 @@
-use super::{Error, Result, Target};
+use std::borrow::Cow;
+
 use rivet_core::backend::xla::{pjrt_dtype, tensor_dtype};
 use rivet_core::{DType, Device, Tensor, TensorSpec};
 use rivet_pjrt::{BufferSpec, PjrtBuffer};
-use std::borrow::Cow;
+
+use crate::{Error, Result, Target};
 
 pub(super) fn host_spec(spec: &BufferSpec) -> TensorSpec {
     TensorSpec::new(spec.dims.clone(), tensor_dtype(spec.dtype), Device::Cpu)
@@ -105,8 +107,8 @@ impl From<PjrtBuffer> for XlaBuffer {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::XlaClient;
+    use crate::buffer::*;
 
     #[test]
     fn execution_borrows_exact_buffers_and_packs_views() -> Result<()> {

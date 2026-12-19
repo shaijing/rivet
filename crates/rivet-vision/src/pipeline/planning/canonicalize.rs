@@ -6,7 +6,6 @@ use crate::pipeline::graph::{
     AxisOrder, Diagnostic, ImageGraph, ImageNode, NodeId, NodeKind, OptimizerContext,
     OptimizerPass, PassResult, Representation, ValueGranularity,
 };
-
 use crate::pipeline::op::{ImageOp, IndexOp};
 use crate::sample::image::ImageAxisOrder;
 
@@ -281,14 +280,15 @@ fn simplify_layouts(plan: &mut ImageGraph, context: &mut OptimizerContext) -> Re
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::pipeline::graph::{Contiguity, ShapeDim, ValueProperties, ValueShape};
-    use crate::pipeline::op::compile_sampler;
-    use crate::sample::image::{DecodedSample, ImageSample};
-    use crate::transforms::LayoutConfig;
     use rivet_core::{Device, Tensor};
     use rivet_data::random::RandomContext;
     use rivet_data::sampler::IndexSampler;
+
+    use crate::pipeline::graph::{Contiguity, ShapeDim, ValueProperties, ValueShape};
+    use crate::pipeline::op::compile_sampler;
+    use crate::pipeline::planning::canonicalize::*;
+    use crate::sample::image::{DecodedSample, ImageSample};
+    use crate::transforms::LayoutConfig;
 
     fn index_plan(ops: &[IndexOp]) -> ImageGraph {
         let mut plan = ImageGraph::new();

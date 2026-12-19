@@ -1,11 +1,12 @@
 //! Bounded process-local caches. Never hold the LRU mutex over a user
 //! callback, compilation, execution or wait for another thread.
 
-use once_cell::sync::OnceCell;
 use std::{
     collections::VecDeque,
     sync::{Arc, Mutex},
 };
+
+use once_cell::sync::OnceCell;
 
 const CAPACITY: usize = 64;
 
@@ -189,7 +190,7 @@ impl<S: Eq + Clone, V> Cache<Vec<S>, V> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::backend::xla::cache::*;
 
     #[test]
     fn borrowed_signatures_preserve_arity_order_and_cache_hits() {

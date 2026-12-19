@@ -1,10 +1,12 @@
-use super::*;
 use pyo3::{
     IntoPyObjectExt,
     exceptions::{PyTypeError, PyZeroDivisionError},
     pyclass::CompareOp,
 };
+
 use rivet_core::CmpOp;
+
+use crate::tensor::*;
 
 fn basic_error(err: Error) -> PyErr {
     match err {

@@ -1,6 +1,7 @@
 //! Dense derivative blocks are ordered by output leaf, then input leaf.
 //! The last axes of each block correspond to the input shape.
-use super::{
+
+use crate::tensor::ad::{
     DiffValue, invalid,
     linear::{Program, zeros},
     linearize,

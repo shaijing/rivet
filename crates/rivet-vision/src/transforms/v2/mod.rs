@@ -1,10 +1,6 @@
 //! Configuration and dispatch for image operators behind the v2 frontend.
 
-mod execute;
-mod metadata;
-#[cfg(test)]
-mod tests;
-mod validate;
+use rivet_core::DType;
 
 use crate::transforms::{
     AdditiveNoiseConfig, AdvancedBlurConfig, AnnotationArtifactsConfig, AtmosphericFogConfig,
@@ -19,7 +15,12 @@ use crate::transforms::{
     SquareSymmetry, SuperpixelsConfig, ThinPlateSplineConfig, WaterRefractionConfig,
     XyMaskingConfig,
 };
-use rivet_core::DType;
+
+mod execute;
+mod metadata;
+#[cfg(test)]
+mod tests;
+mod validate;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum V2Config {

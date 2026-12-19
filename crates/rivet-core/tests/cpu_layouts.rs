@@ -137,7 +137,7 @@ fn host_buffer_shares_full_storage_and_packs_views() -> Result<()> {
     use rivet_core::{HostBuffer, host::AlignedBuffer};
     let data = AlignedBuffer::from_slice(&[1i64, 2, 3, i64::MAX])?;
     let ptr = data.base_ptr();
-    let host = HostBuffer::from(rivet_core::host::HostBuffer::from(data));
+    let host = HostBuffer::from(rivet_host::HostBuffer::from(data));
     let tensor = host.to_tensor((2, 2))?;
     assert_eq!(tensor.storage_base_ptr(), ptr);
     assert!(host.to_tensor(3).is_err());

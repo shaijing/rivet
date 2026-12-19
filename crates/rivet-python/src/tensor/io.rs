@@ -1,5 +1,6 @@
-use super::*;
 use std::{collections::BTreeMap, path::PathBuf};
+
+use crate::tensor::*;
 
 fn file_error(error: Error) -> PyErr {
     match error {

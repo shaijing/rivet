@@ -9,9 +9,9 @@ use serde::Deserialize;
 use serde_json::json;
 use xet::xet_session::{Sha256Policy, XetSessionBuilder};
 
-use super::parquet::{HubSharding, prepare_splits, shard_split};
 use crate::dataset::DataFiles;
 use crate::dataset::network::blocking_client;
+use crate::dataset::publish::parquet::{HubSharding, prepare_splits, shard_split};
 use crate::dataset::remote::{self, parse_url};
 use crate::errors::{DataResult, invalid_argument};
 
@@ -254,7 +254,7 @@ fn xet_error(error: xet::error::XetError) -> io::Error {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::dataset::publish::hub::*;
 
     #[test]
     fn replacing_a_split_only_removes_its_obsolete_shards() {

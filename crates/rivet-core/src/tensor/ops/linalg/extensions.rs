@@ -1,5 +1,6 @@
 //! Public CPU F32/F64 extensions over the typed linear algebra kernels.
-use super::*;
+
+use crate::tensor::ops::linalg::*;
 
 impl Tensor {
     /// Computes beta*C + alpha*x*x^T. Reads only C's selected triangle

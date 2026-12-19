@@ -1,7 +1,9 @@
 //! Float32 image whitening in torchvision's CHW flattening order.
+
+use rivet_core::{DType, Tensor};
+
 use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageSample};
-use rivet_core::{DType, Tensor};
 
 #[derive(Clone, Debug)]
 pub struct LinearTransformationConfig {

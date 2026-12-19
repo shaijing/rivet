@@ -2,23 +2,22 @@
 
 use std::sync::Arc;
 
+use crate::errors::invalid_pipeline;
 use crate::pipeline::graph::{
     AxisOrder, Contiguity, DeviceClass, FusionCandidate, ImageGraph, ImageNode, KernelCapabilities,
     KernelCapability, KernelClass, KernelRequirements, MachineProfile, NodeId, NodeKind,
     OperatorStage, OptimizerContext, OptimizerPass, PassResult, PropertyAnnotations,
     PropertyInference, ValueProperties,
 };
-
-use super::cached_inference::CachedInferProperties as InferProperties;
-use super::inference::VisionPropertyInference;
-use super::logical::FusionGroupPayload;
-use super::options::ImageOptimizationOptions;
-use crate::errors::invalid_pipeline;
-#[cfg(test)]
-use crate::pipeline::op::SourceOp;
 use crate::pipeline::op::{ImageOp, IndexOp};
+use crate::pipeline::planning::cached_inference::CachedInferProperties as InferProperties;
+use crate::pipeline::planning::inference::VisionPropertyInference;
+use crate::pipeline::planning::logical::FusionGroupPayload;
+use crate::pipeline::planning::options::ImageOptimizationOptions;
 use crate::sample::image::ImageAxisOrder;
 
+#[cfg(test)]
+use crate::pipeline::op::SourceOp;
 #[cfg(test)]
 pub(crate) fn optimize_vision_plan(
     plan: &mut ImageGraph,
@@ -1121,9 +1120,9 @@ pub(super) fn vision_kernel_capabilities() -> KernelCapabilities {
 
 #[cfg(test)]
 mod device_cut_tests {
-    use super::*;
     use crate::pipeline::graph::{DeviceCut, DeviceTarget, ImageNode};
     use crate::pipeline::op::ImageOp;
+    use crate::pipeline::planning::optimizer::*;
 
     #[test]
     fn normalize_layout_fusion_does_not_cross_a_device_cut() {
@@ -1163,10 +1162,11 @@ mod device_cut_tests {
 
 #[cfg(test)]
 mod index_pushdown_tests {
-    use super::*;
+    use rivet_data::dataset::Dataset;
+
+    use crate::pipeline::planning::optimizer::*;
     use crate::sample::image::DecodedSample;
     use crate::source::ImageSource;
-    use rivet_data::dataset::Dataset;
 
     struct UnreadDataset;
     impl Dataset for UnreadDataset {

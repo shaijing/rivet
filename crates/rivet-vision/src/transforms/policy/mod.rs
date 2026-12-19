@@ -2,7 +2,7 @@
 
 pub mod autoaugment;
 
-pub use autoaugment::{
+pub use crate::transforms::policy::autoaugment::{
     AugMixConfig, AugMixPlan, AugmentOp, AugmentStep, AutoAugmentConfig, AutoAugmentPolicy,
     RandAugmentConfig, TrivialAugmentWideConfig,
 };

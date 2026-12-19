@@ -1,7 +1,8 @@
-use super::V2Config;
-use crate::errors::{VisionResult, invalid_argument};
-use crate::transforms::{AdvancedBlurConfig, InterpolationMode, degradation};
 use rivet_core::DType;
+
+use crate::errors::{VisionResult, invalid_argument};
+use crate::transforms::v2::V2Config;
+use crate::transforms::{AdvancedBlurConfig, InterpolationMode, degradation};
 
 impl V2Config {
     pub fn validate(&self) -> VisionResult<()> {

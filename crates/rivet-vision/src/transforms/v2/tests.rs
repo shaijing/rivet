@@ -1,11 +1,12 @@
-use super::V2Config;
-use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageSample};
-use crate::transforms::representation::channels::permute;
-use crate::transforms::*;
 use rivet_core::{DType, Device, Generator, Tensor};
 
+use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageSample};
+use crate::transforms::representation::channels::permute;
+use crate::transforms::v2::V2Config;
+use crate::transforms::*;
+
 mod v2_tests {
-    use super::*;
+    use crate::transforms::v2::tests::*;
     fn run(config: V2Config, image: Tensor, axis: ImageAxisOrder, seed: u64) -> Tensor {
         let mut rng = Generator::new(seed);
         config
@@ -188,7 +189,7 @@ mod v2_tests {
 }
 
 mod batch_contract_tests {
-    use super::*;
+    use crate::transforms::v2::tests::*;
     #[test]
     fn unscaled_batch_cast_requires_rank_four() {
         let input = Tensor::from_vec(vec![1u8; 3], [1, 1, 3], &Device::Cpu).unwrap();

@@ -1,4 +1,4 @@
-use super::{ExecutionKind, ImageOp};
+use crate::pipeline::op::image::{ExecutionKind, ImageOp};
 
 impl ImageOp {
     /// Stable semantic name used to assign per-operator random namespaces.

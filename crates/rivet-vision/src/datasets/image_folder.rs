@@ -1,10 +1,13 @@
-use crate::sample::image::EncodedImageSample;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
 use arrow_buffer::Buffer;
+
 use rivet_data::dataset::image_folder::{class_directories, image_paths_under};
 use rivet_data::dataset::source::{Dataset, validate_indices};
 use rivet_data::errors::{DataError, DataResult, invalid_argument};
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+
+use crate::sample::image::EncodedImageSample;
 
 #[derive(Clone)]
 pub struct ImageFolderSample {
@@ -120,7 +123,7 @@ impl ImageFolderDatasetCore {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::datasets::filesystem::*;
 
     #[test]
     fn get_reads_file_bytes_into_buffer() {

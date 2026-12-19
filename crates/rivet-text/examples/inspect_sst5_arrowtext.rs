@@ -1,11 +1,12 @@
-use arrow::array::{Array, Int64Array, StringArray};
-use arrow::record_batch::RecordBatch;
-use arrow_ipc::reader::StreamReader;
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
+
+use arrow::array::{Array, Int64Array, StringArray};
+use arrow::record_batch::RecordBatch;
+use arrow_ipc::reader::StreamReader;
 
 const SPLITS: [&str; 3] = ["train", "validation", "test"];
 

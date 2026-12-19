@@ -4,10 +4,12 @@
 //! bindings, and split locations. Arrow remains the source of truth for
 //! physical schemas and storage layout.
 
-use crate::errors::{DataResult, invalid_argument};
-use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::errors::{DataResult, invalid_argument};
 
 pub const MANIFEST_FILE_NAME: &str = "dataset.json";
 pub(crate) const CURRENT_FORMAT_VERSION: u32 = 2;
@@ -252,7 +254,7 @@ fn resolve_local_uri(root: &Path, uri: &str) -> Result<PathBuf, &'static str> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::dataset::manifest::*;
 
     #[test]
     fn reads_v2_with_semantic_features() {

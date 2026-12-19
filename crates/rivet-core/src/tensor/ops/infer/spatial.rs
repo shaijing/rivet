@@ -1,5 +1,5 @@
-use super::super::{Transform, spectral::spectrum_shape, window_len};
-use super::*;
+use crate::tensor::ops::infer::*;
+use crate::tensor::ops::{Transform, spectral::spectrum_shape, window_len};
 
 pub(crate) fn spectral_op(c: &Context) -> Result<Vec<InferredTensor>> {
     c.uniform()?;

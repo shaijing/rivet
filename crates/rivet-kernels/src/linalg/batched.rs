@@ -1,6 +1,8 @@
 //! Batched Rust GEMM with BLAS GEMV for compatible single-column products.
-use super::*;
+
 use rayon::prelude::*;
+
+use crate::linalg::*;
 
 pub(crate) struct StridedBatch<'a, T> {
     pub(super) lhs: Input<'a, T>,
@@ -271,7 +273,7 @@ pub(super) struct GemvParameters {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::linalg::batched::*;
 
     #[test]
     fn overflowing_output_is_rejected_before_allocating_or_entering_blas() {

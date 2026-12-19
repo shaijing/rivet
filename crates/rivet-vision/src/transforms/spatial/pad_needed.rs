@@ -1,6 +1,7 @@
+use rivet_core::Generator;
+
 use crate::errors::{VisionResult, invalid_argument};
 use crate::transforms::{PadConfig, PaddingMode};
-use rivet_core::Generator;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PadPosition {

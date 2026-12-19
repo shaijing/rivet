@@ -1,4 +1,6 @@
-use super::CallbackConfig;
+use rivet_core::DType;
+
+use crate::pipeline::op::CallbackConfig;
 use crate::sample::image::ImageAxisOrder;
 use crate::transforms::{
     AffineConfig, ArbitraryRotateConfig, AugMixConfig, AutoAugmentConfig, AutocontrastConfig,
@@ -12,7 +14,6 @@ use crate::transforms::{
     RandomRotationConfig, ResizeConfig, RotateConfig, SaturationConfig, SharpnessConfig,
     SolarizeConfig, TenCropConfig, TrivialAugmentWideConfig,
 };
-use rivet_core::DType;
 
 mod constructors;
 mod execute;

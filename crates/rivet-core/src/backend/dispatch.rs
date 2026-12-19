@@ -1,4 +1,5 @@
 //! Concrete primitive calls enter here after transform selection.
+
 use crate::Result;
 use crate::tensor::ops::Eager;
 
@@ -14,7 +15,7 @@ where
 {
     #[inline]
     fn execute(self, inputs: I, params: P) -> Result<Self::Output> {
-        use super::xla::CompileRule;
+        use crate::backend::xla::CompileRule;
         if let Some(device) = inputs.primary_device() {
             let location = *device;
             let id = self.id();

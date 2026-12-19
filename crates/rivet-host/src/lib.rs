@@ -1,16 +1,26 @@
 //! Device-independent, owned and borrowed host memory.
 #![doc = include_str!("../README.md")]
+
+mod allocation;
 pub mod allocator;
 mod buffer;
+mod copy;
 mod dtype;
+#[cfg(test)]
+mod element;
+mod materialize;
 mod storage;
+mod strided;
 mod view;
-pub use view::{BufferElement, BufferMut, BufferRef, checked_element_count};
 
-pub use allocator::TensorAllocator;
-pub use buffer::{AlignedBuffer, AlignedBufferBuilder, HOST_STORAGE_ALIGNMENT};
-pub use dtype::{DType, WithDType};
-pub use storage::{BufferView, BufferViewMut, HostBuffer, HostLayout};
+pub use crate::allocation::{ones, zeros};
+pub use crate::allocator::TensorAllocator;
+pub use crate::buffer::{AlignedBuffer, AlignedBufferBuilder, HOST_STORAGE_ALIGNMENT};
+pub use crate::copy::copy_logical;
+pub use crate::dtype::{DType, WithDType};
+pub use crate::storage::{BufferView, BufferViewMut, HostBuffer, HostLayout};
+pub use crate::strided::{StridedBufferRef, StridedIndex, StridedLayoutRef};
+pub use crate::view::{BufferElement, BufferMut, BufferRef, checked_element_count};
 
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -39,20 +49,9 @@ pub enum Error {
     UninitializedStorage { initialized: usize, len: usize },
 }
 
-mod allocation;
-mod copy;
-#[cfg(test)]
-mod element;
-mod materialize;
-mod strided;
-pub use allocation::{ones, zeros};
-pub use copy::copy_logical;
-
-pub use strided::{StridedBufferRef, StridedIndex, StridedLayoutRef};
-
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::*;
 
     fn assert_aligned(storage: &HostBuffer) {
         assert!(

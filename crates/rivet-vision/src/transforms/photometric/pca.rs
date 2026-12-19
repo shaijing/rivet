@@ -1,6 +1,7 @@
+use rivet_core::{DType, Generator, Tensor, TensorElement};
+
 use crate::errors::{VisionResult, invalid_argument};
 use crate::transforms::contiguous_values;
-use rivet_core::{DType, Generator, Tensor, TensorElement};
 
 pub(in crate::transforms) fn fancy_pca(
     input: &Tensor,
@@ -145,7 +146,7 @@ pub(in crate::transforms) fn diagonalize(mut a: [[f64; 3]; 3]) -> ([f64; 3], [[f
 
 #[cfg(test)]
 mod tests {
-    use super::diagonalize;
+    use crate::transforms::photometric::pca::diagonalize;
 
     #[test]
     fn jacobi_axes_reconstruct_correlated_covariance() {

@@ -1,11 +1,14 @@
 //! Run both actual Rivet kernels in one process with identical aligned inputs
 //! and output allocation. Fix both libraries' thread counts for a fair run:
 //! `RAYON_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 cargo bench -j 12 -p rivet-core --bench matmul_backends --features bench-internals`
-use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
-use rivet_core::bench::MatmulCase;
-use rivet_core::{DType, Device, Layout, Tensor};
+
 use std::hint::black_box;
 use std::time::Duration;
+
+use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
+
+use rivet_core::bench::MatmulCase;
+use rivet_core::{DType, Device, Layout, Tensor};
 
 fn matmul_backends(criterion: &mut Criterion) {
     let mut group = criterion.benchmark_group("matmul_backends");

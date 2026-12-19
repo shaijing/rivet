@@ -2,15 +2,14 @@
 
 use std::sync::Arc;
 
+use crate::errors::{VisionResult, invalid_pipeline};
+use crate::pipeline::builder::{ImagePipeline, PipelineStep};
 use crate::pipeline::graph::{
     DeviceCut, DomainOp, ImageGraph, ImageNode, InferenceError, NodeId, NodeKind, PlanError,
     PropertyAnnotations, ValueProperties,
 };
-
-use super::inference::VisionPropertyInference;
-use crate::errors::{VisionResult, invalid_pipeline};
-use crate::pipeline::builder::{ImagePipeline, PipelineStep};
 use crate::pipeline::op::{BatchConfig, ImageOp, IndexOp, SourceOp};
+use crate::pipeline::planning::inference::VisionPropertyInference;
 use crate::runtime::RuntimeConfig;
 
 #[derive(Clone)]
@@ -349,9 +348,10 @@ pub(crate) fn assign_missing_random_identities(plan: &mut ImageGraph) -> VisionR
 
 #[cfg(test)]
 mod ordered_builder_tests {
-    use super::*;
-    use crate::sample::image::EncodedImageSample;
     use rivet_data::dataset::Dataset;
+
+    use crate::pipeline::planning::logical::*;
+    use crate::sample::image::EncodedImageSample;
 
     struct EmptyImages;
     impl Dataset for EmptyImages {

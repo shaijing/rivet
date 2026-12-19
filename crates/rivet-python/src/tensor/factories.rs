@@ -1,5 +1,6 @@
-use super::*;
 use rivet_core::GridIndexing;
+
+use crate::tensor::*;
 
 pub(super) fn indexing(name: &str) -> PyResult<GridIndexing> {
     match name {

@@ -1,5 +1,8 @@
 //! Native torchvision augmentation policies. Sampling uses Rivet streams;
 //! resolved operations can be executed independently for differential tests.
+
+use rivet_core::{Device, Generator, Tensor};
+
 use crate::errors::{VisionResult, invalid_argument};
 use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageSample};
 use crate::transforms::{
@@ -7,7 +10,6 @@ use crate::transforms::{
     InvertConfig, PosterizeConfig, SaturationConfig, SharpnessConfig, SolarizeConfig,
     with_rgb_pixels,
 };
-use rivet_core::{Device, Generator, Tensor};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AugmentOp {
@@ -106,7 +108,7 @@ impl AugmentStep {
         interpolation: InterpolationMode,
         fill: u8,
     ) -> VisionResult<ImageSample> {
-        use AugmentOp::*;
+        use crate::transforms::policy::autoaugment::AugmentOp::*;
         let m = self.magnitude;
         if !m.is_finite() {
             return Err(invalid_argument("augmentation magnitude must be finite"));
@@ -285,7 +287,7 @@ fn magnitude(
     wide: bool,
     mix: bool,
 ) -> (f32, bool) {
-    use AugmentOp::*;
+    use crate::transforms::policy::autoaugment::AugmentOp::*;
     let upper = |normal, wide_value| if wide { wide_value } else { normal };
     match op {
         ShearX | ShearY => (linspace(0.0, upper(0.3, 0.99), bins, index), true),
@@ -863,7 +865,7 @@ const SVHN: [[(AugmentOp, f32, usize); 2]; 25] = [
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::transforms::policy::autoaugment::*;
     fn reference() -> serde_json::Value {
         serde_json::from_str(include_str!(
             "../../../tests/fixtures/torchvision_augment.json"

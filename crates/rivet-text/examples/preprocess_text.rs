@@ -1,4 +1,5 @@
 //! An offline text-classification pipeline; optionally pass a tokenizer.json path.
+
 use rivet_text::{PaddingParams, TextPipeline, TextSample, TextTokenizer};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

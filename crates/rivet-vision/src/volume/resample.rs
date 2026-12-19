@@ -1,6 +1,7 @@
-use super::{VolumeSample, volume_axis_mask};
-use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use rivet_core::{Tensor, TensorElement};
+
+use crate::errors::{VisionResult, invalid_argument, invalid_shape};
+use crate::volume::{VolumeSample, volume_axis_mask};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VolumeInterpolation {

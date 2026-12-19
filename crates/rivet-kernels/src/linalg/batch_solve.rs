@@ -1,8 +1,10 @@
 //! Batched triangular solves with one final output, shared matrix metadata,
 //! and a preflight diagonal scan before any exclusive destination is changed.
-use super::extensions::ExtendedFloat;
-use super::*;
+
 use rivet_host::StridedIndex;
+
+use crate::linalg::extensions::ExtendedFloat;
+use crate::linalg::*;
 
 struct SolveShape {
     count: usize,
@@ -272,7 +274,7 @@ pub(super) fn solve_triangular_blocks<T: LinearFloat>(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::linalg::batch_solve::*;
 
     #[test]
     fn invalid_output_spans_are_rejected_before_mutation() {

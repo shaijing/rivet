@@ -1,7 +1,8 @@
 //! Lower closed subprograms into the current StableHLO module. Status is
 //! carried through the selected branch and through completed iterations.
-use super::*;
+
 use crate::ir::control::{Control, Region, RegionPrimitive};
+use crate::ir::hlo::*;
 
 impl Lower<'_> {
     fn nested(

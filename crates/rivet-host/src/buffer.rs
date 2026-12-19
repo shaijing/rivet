@@ -1,9 +1,10 @@
-use crate::TensorAllocator;
-use crate::{Error, Result};
 use std::alloc::{Allocator, Layout};
 use std::mem::{self, ManuallyDrop, MaybeUninit};
 use std::ops::Deref;
 use std::ptr::{self, NonNull};
+
+use crate::TensorAllocator;
+use crate::{Error, Result};
 
 /// Alignment guaranteed for every non-empty Rivet-owned CPU allocation.
 pub const HOST_STORAGE_ALIGNMENT: usize = 64;
@@ -397,12 +398,14 @@ unsafe fn allocation_layout_unchecked<T>(len: usize) -> Layout {
 
 #[cfg(test)]
 mod tests {
-    use super::{AlignedBuffer, AlignedBufferBuilder, HOST_STORAGE_ALIGNMENT};
-    use crate::Error;
-    use half::{bf16, f16};
     use std::fmt::Debug;
     use std::panic::{AssertUnwindSafe, catch_unwind};
     use std::sync::{Arc, atomic::AtomicUsize, atomic::Ordering};
+
+    use half::{bf16, f16};
+
+    use crate::Error;
+    use crate::buffer::{AlignedBuffer, AlignedBufferBuilder, HOST_STORAGE_ALIGNMENT};
 
     fn assert_dtype<T>(sample: T)
     where

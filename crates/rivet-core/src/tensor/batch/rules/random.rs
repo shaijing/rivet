@@ -1,5 +1,5 @@
-use super::*;
 use crate::DType;
+use crate::tensor::batch::rules::*;
 
 rule!(RngRand, 1, (&[usize], DType), |[state], (shape, dtype)| {
     state.rng_rand(shape, dtype)

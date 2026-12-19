@@ -1,6 +1,7 @@
+use rivet_core::Generator;
+
 use crate::errors::{VisionResult, invalid_argument};
 use crate::transforms::{InterpolationMode, PadConfig, PaddingMode};
-use rivet_core::Generator;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum CropPadAmounts {

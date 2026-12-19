@@ -68,7 +68,7 @@ pub fn permute(len: usize, seed: u64) -> Vec<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::{IndexSampler, SamplerPlan, permute};
+    use crate::sampler::sequential::{IndexSampler, SamplerPlan, permute};
 
     #[test]
     fn sequential_sampler_yields_ranges() {

@@ -1,8 +1,11 @@
 //! Use matching Rayon and OpenBLAS thread counts to compare fused and composed operations.
-use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
-use rivet_core::{DType, Device, Tensor};
+
 use std::hint::black_box;
 use std::time::Duration;
+
+use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
+
+use rivet_core::{DType, Device, Tensor};
 
 fn check(lhs: &Tensor, rhs: &Tensor) {
     assert_eq!(lhs.dims(), rhs.dims());

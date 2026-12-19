@@ -1,7 +1,8 @@
+use rivet_core::{DType, Tensor};
+
 use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use crate::sample::image::{ImageAxisOrder, ImageSample};
 use crate::transforms::contiguous_values;
-use rivet_core::{DType, Tensor};
 
 /// Semantic image dtype conversion.
 ///
@@ -153,9 +154,10 @@ impl ConvertImageDtypeConfig {
 
 #[cfg(test)]
 mod tests {
-    use super::ConvertImageDtypeConfig;
-    use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageSample};
     use rivet_core::{DType, Device, Tensor};
+
+    use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageSample};
+    use crate::transforms::representation::dtype::ConvertImageDtypeConfig;
 
     #[test]
     fn semantic_u8_f32_conversion_matches_torchvision() {

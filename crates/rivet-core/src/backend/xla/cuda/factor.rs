@@ -1,8 +1,9 @@
-use super::*;
-use solver::{
+use cudarc::cusolver::sys::{
     cublasFillMode_t::CUBLAS_FILL_MODE_LOWER as LOWER,
     cusolverEigMode_t::CUSOLVER_EIG_MODE_VECTOR as VECTORS,
 };
+
+use crate::backend::xla::cuda::*;
 
 // Free scratch in stream order, including when a library reports an error.
 struct Scratch {

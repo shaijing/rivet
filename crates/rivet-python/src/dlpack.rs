@@ -1,7 +1,10 @@
-use crate::dtype;
-use pyo3::{ffi, prelude::*};
-use rivet_core::{ExclusiveTensor, Tensor};
 use std::ffi::{c_char, c_void};
+
+use pyo3::{ffi, prelude::*};
+
+use rivet_core::{ExclusiveTensor, Tensor};
+
+use crate::dtype;
 
 const DLTENSOR: &[u8] = b"dltensor\0";
 const DLTENSOR_VERSIONED: &[u8] = b"dltensor_versioned\0";
@@ -404,8 +407,9 @@ impl PyDLPackTensor {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use rivet_core::{DType, Device};
+
+    use crate::dlpack::*;
 
     fn capsule_tensor<'py>(py: Python<'py>, tensor: Tensor) -> (Py<PyAny>, &'py DLTensor) {
         let producer = PyDLPackTensor::new(tensor);

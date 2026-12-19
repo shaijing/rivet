@@ -1,7 +1,6 @@
 //! Typed image dataflow. Only image sources, sampling, batching and
 //! image transforms can occur in this graph.
-mod metadata;
-pub use metadata::*;
+
 use std::{
     fmt,
     sync::{
@@ -9,18 +8,23 @@ use std::{
         atomic::{AtomicU64, Ordering},
     },
 };
+
 use thiserror::Error;
-mod passes;
-mod placement;
-mod properties;
-use super::{
+
+use crate::pipeline::{
     ImageConcat,
     op::{BatchConfig, ImageOp, IndexOp, SourceOp},
     planning::logical::{FusionGroupPayload, ImagePipelineContext},
 };
-pub(crate) use passes::*;
-pub use placement::*;
-pub use properties::*;
+
+mod metadata;
+pub use crate::pipeline::graph::metadata::*;
+mod passes;
+mod placement;
+mod properties;
+pub(crate) use crate::pipeline::graph::passes::*;
+pub use crate::pipeline::graph::placement::*;
+pub use crate::pipeline::graph::properties::*;
 
 /// Globally unique mutation token, including across independently edited clones.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -632,7 +636,7 @@ pub(crate) trait DomainOp {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::pipeline::graph::*;
     use crate::pipeline::graph::{ImageNode, ImageOp, ImagePayload};
     #[test]
     fn traversal_is_stable() {

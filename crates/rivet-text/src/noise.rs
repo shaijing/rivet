@@ -1,5 +1,6 @@
-use crate::errors::{TextResult, invalid};
 use rivet_core::Generator;
+
+use crate::errors::{TextResult, invalid};
 
 const COMMON_WORDS: &[&str] = &[
     "the", "a", "is", "it", "and", "to", "of", "in", "for", "with",
@@ -31,7 +32,7 @@ pub enum TextNoiseKind {
 }
 
 const KINDS: [(TextNoiseKind, &str); 14] = {
-    use TextNoiseKind::*;
+    use crate::TextNoiseKind::*;
     [
         (Clean, "clean"),
         (CharDelete, "char_delete"),
@@ -97,7 +98,7 @@ impl TextNoise {
     }
 
     pub fn apply(self, text: &str, rng: &mut Generator) -> TextResult<String> {
-        use TextNoiseKind::*;
+        use crate::TextNoiseKind::*;
         match self.kind {
             Clean => Ok(text.to_owned()),
             Lowercase => Ok(text.to_lowercase()),
@@ -118,7 +119,7 @@ impl TextNoise {
     }
 
     fn apply_chars(self, text: &str, rng: &mut Generator) -> TextResult<String> {
-        use TextNoiseKind::*;
+        use crate::TextNoiseKind::*;
         let mut chars: Vec<char> = text.chars().collect();
         let count = self.edit_count(chars.len());
         match self.kind {
@@ -154,7 +155,7 @@ impl TextNoise {
     }
 
     fn apply_words(self, text: &str, rng: &mut Generator) -> TextResult<String> {
-        use TextNoiseKind::*;
+        use crate::TextNoiseKind::*;
         // Python str.split() also treats the ASCII information separators as whitespace.
         let mut words: Vec<_> = text
             .split(|ch: char| ch.is_whitespace() || (28..=31).contains(&(ch as u32)))

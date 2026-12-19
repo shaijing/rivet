@@ -1,5 +1,7 @@
 //! CPU computations on slices. Callers own layout conversion and allocation.
+
 use rivet_host::WithDType;
+
 pub mod arithmetic;
 mod element;
 pub mod factory;
@@ -137,4 +139,4 @@ pub mod spectral;
 pub mod linalg;
 
 mod workspace;
-pub use workspace::Workspace;
+pub use crate::workspace::Workspace;

@@ -1,9 +1,10 @@
 //! Random Gaussian blur parameter sampling.
 
-use super::GaussianBlurConfig;
+use rivet_core::Generator;
+
 use crate::errors::{VisionResult, invalid_argument};
 use crate::sample::image::ImageSample;
-use rivet_core::Generator;
+use crate::transforms::filtering::GaussianBlurConfig;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RandomGaussianBlurConfig {

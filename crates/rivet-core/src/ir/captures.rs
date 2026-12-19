@@ -1,7 +1,8 @@
 //! Resolve an otherwise unknown extent from an immutable captured operand.
 //! Keep abstract evaluation storage-free and never fetch a device buffer just
 //! to trace a function. Freeze rechecks the same capture against the SSA type.
-use super::invalid;
+
+use crate::ir::invalid;
 use crate::{Error, OpId, OpParams, Result, Tensor, TensorSpec};
 
 /// Only this operand's values affect the output shape. All other operands

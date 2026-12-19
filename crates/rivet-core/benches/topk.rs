@@ -1,8 +1,12 @@
 //! Select a small prefix versus sorting the entire axis then narrowing.
-use criterion::{Criterion, criterion_group, criterion_main};
-use rivet_core::{Device, Generator, Tensor};
+
 use std::hint::black_box;
 use std::time::Duration;
+
+use criterion::{Criterion, criterion_group, criterion_main};
+
+use rivet_core::{Device, Generator, Tensor};
+
 mod support;
 
 fn topk(c: &mut Criterion) {

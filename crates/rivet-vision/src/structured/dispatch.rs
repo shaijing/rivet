@@ -1,18 +1,19 @@
-use super::annotations::{BoxFormat, StructuredSample, convert_boxes};
-use super::geometry::{
+use rivet_core::{Device, Generator, Tensor};
+use rivet_data::random::OpKey;
+
+use crate::errors::{VisionResult, invalid_argument, invalid_shape};
+use crate::pipeline::op::{ImageOp, PipelineImageState, SampleContext};
+use crate::sample::image::ImageAxisOrder;
+use crate::structured::annotations::{BoxFormat, StructuredSample, convert_boxes};
+use crate::structured::geometry::{
     affine_inverse, affine_matrix, apply_occlusion, crop, crop_visible_instances, flip, image,
     inverse, masks_map_fill, pad, pad_with_mask_fill, remap_structured, remap_targets, resize,
     rotate_quarters, targets, transpose, validate_occlusion_fill, warp_targets,
 };
-use crate::errors::{VisionResult, invalid_argument, invalid_shape};
-use crate::pipeline::op::{ImageOp, PipelineImageState, SampleContext};
-use crate::sample::image::ImageAxisOrder;
 use crate::transforms::{
     AffineConfig, ArbitraryRotateConfig, FlipDirection, InterpolationMode, PadConfig,
     PerspectiveConfig, Point2, ResizeConfig, RotationAngle, V2Config,
 };
-use rivet_core::{Device, Generator, Tensor};
-use rivet_data::random::OpKey;
 
 fn apply_sequence(
     mut sample: StructuredSample,

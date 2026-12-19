@@ -1,11 +1,13 @@
-use crate::TextSample;
-use crate::errors::{TextResult, invalid};
-use rivet_data::dataset::source::{Dataset, SourceCapabilities, validate_indices};
-use rivet_data::errors::DataResult;
 use std::io::{self, Read};
 use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
+
+use rivet_data::dataset::source::{Dataset, SourceCapabilities, validate_indices};
+use rivet_data::errors::DataResult;
+
+use crate::TextSample;
+use crate::errors::{TextResult, invalid};
 
 /// The unit of text represented by one dataset row.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

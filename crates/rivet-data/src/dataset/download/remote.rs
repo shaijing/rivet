@@ -11,12 +11,14 @@ use serde::Deserialize;
 use url::Url;
 use walkdir::WalkDir;
 
-use super::{DataFiles, archive, cache::clone_or_copy, parse_url, storage, transfer};
+use crate::dataset::download::transfer::{json_body, request};
+use crate::dataset::download::{
+    DataFiles, archive, cache::clone_or_copy, parse_url, storage, transfer,
+};
 use crate::dataset::network::{blocking_client, git_command};
 use crate::dataset::remote::{at, hf_token};
 use crate::dataset::selection::match_selection;
 use crate::errors::{DataResult, invalid_argument};
-use transfer::{json_body, request};
 
 pub(super) fn git_url(location: &str) -> DataResult<String> {
     let location = if location.contains("://") {
@@ -587,10 +589,11 @@ fn reuse_hf_file(source: &Path, target: &Path, object: Option<&LfsObject>) -> Da
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
     use std::time::Duration;
+
+    use crate::dataset::download::remote::*;
 
     #[test]
     fn slow_progressing_body_can_exceed_the_timeout() {

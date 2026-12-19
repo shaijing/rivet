@@ -1,6 +1,7 @@
+use rivet_core::Tensor;
+
 use crate::errors::{VisionResult, invalid_shape};
 use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageSample};
-use rivet_core::Tensor;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LayoutConfig {
@@ -79,9 +80,10 @@ impl LayoutConfig {
 
 #[cfg(test)]
 mod tests {
-    use super::LayoutConfig;
-    use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageSample};
     use rivet_core::{Device, Tensor};
+
+    use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageSample};
+    use crate::transforms::representation::layout::LayoutConfig;
 
     #[test]
     fn converts_hwc_to_chw_as_a_shared_view() {

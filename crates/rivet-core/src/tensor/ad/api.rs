@@ -1,12 +1,13 @@
-use super::{
-    Context, Tangent, invalid,
-    linear::{Program, Step, Tape, Variable, zeros},
-};
-use crate::{Result, Tensor, TensorSpec, TransformKind};
 use std::{
     marker::PhantomData,
     sync::{Arc, Mutex},
 };
+
+use crate::tensor::ad::{
+    Context, Tangent, invalid,
+    linear::{Program, Step, Tape, Variable, zeros},
+};
+use crate::{Result, Tensor, TensorSpec, TransformKind};
 
 /// A tensor or a flat collection of tensors accepted by differentiation APIs.
 pub trait DiffValue: Sized {

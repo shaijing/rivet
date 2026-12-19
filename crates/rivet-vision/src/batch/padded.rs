@@ -1,6 +1,7 @@
+use rivet_core::{Device, Error, Tensor, TensorElement};
+
 use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageBatch};
-use rivet_core::{Device, Error, Tensor, TensorElement};
 
 #[derive(Clone, Debug)]
 pub struct PaddedImageBatch {

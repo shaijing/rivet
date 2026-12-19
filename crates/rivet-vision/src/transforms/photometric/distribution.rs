@@ -1,7 +1,9 @@
+use std::sync::Arc;
+
+use rivet_core::{Generator, Tensor, TensorElement};
+
 use crate::errors::{VisionResult, invalid_argument};
 use crate::transforms::{ReferenceImages, contiguous_values};
-use rivet_core::{Generator, Tensor, TensorElement};
-use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DistributionMode {

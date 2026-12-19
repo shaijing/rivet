@@ -1,4 +1,5 @@
 use crate::{Number, ReduceElement};
+
 pub fn moments<T: Number>(
     mut group: impl Iterator<Item = T>,
     width: usize,

@@ -3,30 +3,32 @@
 mod annotations;
 mod bbox_safe;
 mod bbox_subset;
-pub use bbox_safe::BBoxSafeRandomCropConfig;
-pub use bbox_subset::BBoxSubsetSafeRandomCropConfig;
+pub use crate::structured::bbox_safe::BBoxSafeRandomCropConfig;
+pub use crate::structured::bbox_subset::BBoxSubsetSafeRandomCropConfig;
 mod constrained_dropout;
-pub use constrained_dropout::ConstrainedCoarseDropoutConfig;
+pub use crate::structured::constrained_dropout::ConstrainedCoarseDropoutConfig;
 mod copy_paste;
-pub use copy_paste::{CopyAndPasteConfig, CopyPasteDonor};
+pub use crate::structured::copy_paste::{CopyAndPasteConfig, CopyPasteDonor};
 mod dispatch;
 mod geometry;
 mod guided_dropout;
-pub use guided_dropout::GuidedCoarseDropoutConfig;
+pub use crate::structured::guided_dropout::GuidedCoarseDropoutConfig;
 mod mask_crop;
 mod mask_dropout;
-pub use mask_crop::CropNonEmptyMaskConfig;
-pub use mask_dropout::MaskDropoutConfig;
+pub use crate::structured::mask_crop::CropNonEmptyMaskConfig;
+pub use crate::structured::mask_dropout::MaskDropoutConfig;
 mod mosaic;
-pub use mosaic::{MosaicConfig, MosaicFit};
+pub use crate::structured::mosaic::{MosaicConfig, MosaicFit};
 mod near_bbox;
 mod overlay;
-pub use overlay::{OverlayElement, OverlayElementsConfig};
+pub use crate::structured::overlay::{OverlayElement, OverlayElementsConfig};
 mod pipeline;
 mod spatial_dropout;
-pub use annotations::{
+pub use crate::structured::annotations::{
     AtLeastOneBBoxRandomCropConfig, BoxFormat, RandomIoUCropConfig, StructuredSample,
 };
-pub use near_bbox::RandomCropNearBBoxConfig;
-pub use pipeline::{StructuredBatch, StructuredLoader, StructuredOp, StructuredPipeline};
-pub use spatial_dropout::{SpatialDropout, StructuredDropoutConfig};
+pub use crate::structured::near_bbox::RandomCropNearBBoxConfig;
+pub use crate::structured::pipeline::{
+    StructuredBatch, StructuredLoader, StructuredOp, StructuredPipeline,
+};
+pub use crate::structured::spatial_dropout::{SpatialDropout, StructuredDropoutConfig};

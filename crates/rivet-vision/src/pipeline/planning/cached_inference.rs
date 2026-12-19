@@ -34,15 +34,16 @@ impl OptimizerPass for CachedInferProperties {
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use super::super::inference::VisionPropertyInference;
-    use super::*;
+    use rivet_core::{DType, Device, Tensor};
+
     use crate::cache::DecodedImageMemoryDataset;
     use crate::pipeline::builder::ImagePipeline;
     use crate::pipeline::graph::{AxisOrder, DataType, ImageNode, NodeKind, ValueProperties};
     use crate::pipeline::op::ImageOp;
+    use crate::pipeline::planning::cached_inference::*;
+    use crate::pipeline::planning::inference::VisionPropertyInference;
     use crate::sample::image::DecodedSample;
     use crate::source::ImageSource;
-    use rivet_core::{DType, Device, Tensor};
 
     struct CountingVisionInference(Arc<AtomicUsize>);
 

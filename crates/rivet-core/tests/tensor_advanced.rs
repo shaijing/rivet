@@ -3,6 +3,7 @@ use rivet_core::{
     DType, Device, Error, Result, Tensor,
     TensorIndex::{Ellipsis, Index, NewAxis, Slice},
 };
+
 const CPU: Device = Device::Cpu;
 
 #[test]

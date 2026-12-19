@@ -1,5 +1,6 @@
 //! Shape rules for dense, real, unbatched LAPACK operations.
-use super::*;
+
+use crate::tensor::ops::infer::*;
 
 fn matrix(c: &Context) -> Result<(usize, usize)> {
     c.uniform()?;

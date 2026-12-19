@@ -1,9 +1,11 @@
+use std::ops::{AddAssign, Mul, Shr};
+use std::str::FromStr;
+
+use rivet_core::ExactOutput;
+
 use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use crate::sample::image::ImageSample;
 use crate::transforms::with_rgb_pixels;
-use rivet_core::ExactOutput;
-use std::ops::{AddAssign, Mul, Shr};
-use std::str::FromStr;
 
 /// Interpolation policy owned by Rivet rather than the image backend.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -481,11 +483,12 @@ pub(crate) fn resize_rgb(
 
 #[cfg(test)]
 mod tests {
-    use super::{
+    use rivet_core::{DType, Device, Tensor};
+
+    use crate::sample::image::{DecodedSample, ImageSample};
+    use crate::transforms::spatial::resize::{
         Coefficients, InterpolationMode, PRECISION, ResizeConfig, coefficients, resize_rgb,
     };
-    use crate::sample::image::{DecodedSample, ImageSample};
-    use rivet_core::{DType, Device, Tensor};
 
     fn scalar_vertical(pixels: &[u8], row_bytes: usize, rows: &[Coefficients]) -> Vec<u8> {
         rows.iter()

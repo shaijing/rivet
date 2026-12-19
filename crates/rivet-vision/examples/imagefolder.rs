@@ -13,12 +13,13 @@
 //! └── val/<class>/*.jpg
 //! ```
 
-use rivet_data::dataset::Dataset;
-use rivet_vision::datasets::ImageFolderDatasetCore;
-use rivet_vision::pipeline::ImagePipeline;
 use std::env;
 use std::path::PathBuf;
 use std::sync::Arc;
+
+use rivet_data::dataset::Dataset;
+use rivet_vision::datasets::ImageFolderDatasetCore;
+use rivet_vision::pipeline::ImagePipeline;
 
 const IMAGE_SIZE: u32 = 224;
 const BATCH_SIZE: usize = 8;

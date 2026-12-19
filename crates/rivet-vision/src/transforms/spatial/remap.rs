@@ -1,9 +1,11 @@
 //! Pixel-center coordinates in the same input and output canvas.
 //! Backward maps drive pixels and masks; forward maps move keypoints.
+
+use rivet_core::Generator;
+
 use crate::errors::VisionResult;
 use crate::sample::image::{ImageAxisOrder, ImageSample};
 use crate::transforms::InterpolationMode;
-use rivet_core::Generator;
 
 pub(crate) trait SpatialRemap {
     fn source(&self, output: [f64; 2]) -> [f64; 2];

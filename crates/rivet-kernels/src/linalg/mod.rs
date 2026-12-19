@@ -1,4 +1,15 @@
 //! Typed fused linear algebra. All writes target final aligned storage.
+
+use std::ops::{Add, Div, Mul, Sub};
+
+use rivet_blas_sys::cblas::prelude::*;
+use rivet_host::BufferElement;
+use rivet_host::{StridedBufferRef, StridedLayoutRef as LayoutRef};
+
+use crate::linalg::batched::StridedBatch;
+use crate::linalg::product::{multiply, multiply_scaled, scale};
+use crate::linalg::scalar::{matrix, matrix_strides};
+
 #[cfg(any(test, feature = "bench-internals"))]
 use rivet_host::{AlignedBuffer, AlignedBufferBuilder};
 
@@ -12,28 +23,20 @@ mod product;
 mod scalar;
 mod structured;
 
-use rivet_host::BufferElement;
 mod options;
-pub use options::{MatrixSide, RankOptions, RankUpdate, TriangularOptions};
-use rivet_host::{StridedBufferRef, StridedLayoutRef as LayoutRef};
+pub use crate::linalg::options::{MatrixSide, RankOptions, RankUpdate, TriangularOptions};
 mod api;
-pub use api::*;
+pub use crate::linalg::api::*;
 
 #[cfg(test)]
-use batch_product::batched_fused;
+use crate::linalg::batch_product::batched_fused;
 #[cfg(test)]
-use batch_product::batched_into;
+use crate::linalg::batch_product::batched_into;
 
-use batched::StridedBatch;
 #[cfg(test)]
-pub(crate) use product::addmm;
-use product::{multiply, multiply_scaled, scale};
-use scalar::{matrix, matrix_strides};
-use std::ops::{Add, Div, Mul, Sub};
+pub(crate) use crate::linalg::product::addmm;
 #[cfg(test)]
-use structured::gram_into;
-
-use rivet_blas_sys::cblas::prelude::*;
+use crate::linalg::structured::gram_into;
 
 pub(crate) trait LinearFloat:
     BufferElement
@@ -140,9 +143,9 @@ fn seed<T: LinearFloat>(
 
 #[cfg(test)]
 mod output_bounds_tests {
-    use super::*;
+    use crate::linalg::extensions::rank_update_into;
 
-    use extensions::rank_update_into;
+    use crate::linalg::*;
 
     #[test]
     fn output_span_and_shape_errors_precede_any_writes() {

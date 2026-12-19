@@ -1,5 +1,6 @@
-use rivet_core::{Device, Result, Tensor, grad, jvp, linearize, value_and_grad, vjp};
 use std::cell::Cell;
+
+use rivet_core::{Device, Result, Tensor, grad, jvp, linearize, value_and_grad, vjp};
 
 fn scalar(x: f64) -> Result<Tensor> {
     Tensor::full(x, (), &Device::Cpu)

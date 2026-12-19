@@ -1,5 +1,6 @@
-use super::*;
 use rivet_core::{FftNorm, StftOptions};
+
+use crate::tensor::*;
 
 pub(super) fn parse_norm(norm: &str) -> PyResult<FftNorm> {
     match norm {

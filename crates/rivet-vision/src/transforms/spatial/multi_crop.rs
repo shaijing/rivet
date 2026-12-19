@@ -1,8 +1,9 @@
+use rivet_core::DType;
+
 use crate::errors::VisionResult;
 use crate::sample::image::{ImageAxisOrder, ImageSample};
 use crate::transforms::spatial::crop::CropConfig;
 use crate::transforms::spatial::flip::FlipConfig;
-use rivet_core::DType;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FiveCropConfig {
@@ -131,9 +132,10 @@ impl TenCropConfig {
 
 #[cfg(test)]
 mod tests {
-    use super::{FiveCropConfig, TenCropConfig};
-    use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageSample};
     use rivet_core::{Device, Tensor};
+
+    use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageSample};
+    use crate::transforms::spatial::multi_crop::{FiveCropConfig, TenCropConfig};
 
     fn sample() -> ImageSample {
         ImageSample::Decoded(DecodedSample {

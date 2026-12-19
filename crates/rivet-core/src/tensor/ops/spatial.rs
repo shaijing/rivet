@@ -1,10 +1,10 @@
 //! Strided image and signal operations. The host kernels receive an NCHW
 //! view and write directly in the requested output order.
+
 use crate::tensor::Tensor;
 use crate::tensor::ops::Eager;
-use crate::{bind, primitives};
-
 use crate::{Error, Result};
+use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Spatial;
     175: MaxPool2d => Tensor::max_pool2d, Kernel, Fixed(1) -> Tensor [options] => spatial_op jvp(Custom) jet(Recurrence) batch(Pooling) ir(MaxPool "rivet.max_pool2d") lowering(StableHlo shared(all));
@@ -26,7 +26,7 @@ crate::tensor::ops::define_ops! { Spatial;
 }
 
 mod options;
-pub use options::{
+pub use crate::tensor::ops::spatial::options::{
     ConvOptions, GridPadding, GridSampleOptions, Pool2dOptions, ResizeMode, ResizeOptions,
     SpatialLayout,
 };

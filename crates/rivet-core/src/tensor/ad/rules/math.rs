@@ -1,4 +1,4 @@
-use super::*;
+use crate::tensor::ad::rules::*;
 
 fn select(mask: &Tensor, t: Tangent, left: bool) -> Result<Tangent> {
     t.map(Op::Select {

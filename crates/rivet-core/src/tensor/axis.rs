@@ -1,4 +1,4 @@
-use super::Tensor;
+use crate::tensor::Tensor;
 use crate::{Error, Result};
 
 pub(crate) fn resolve(axis: isize, rank: usize) -> Result<usize> {

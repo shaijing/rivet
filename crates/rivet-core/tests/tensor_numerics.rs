@@ -1,5 +1,6 @@
-use rivet_core::{DType, Device, Error, Result, Tensor};
 use std::f64::consts::{FRAC_PI_2, PI};
+
+use rivet_core::{DType, Device, Error, Result, Tensor};
 
 const CPU: Device = Device::Cpu;
 

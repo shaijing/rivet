@@ -1,29 +1,29 @@
 //! Python only adapts flat input and nested output structures. Rust owns the IR.
-use super::{
+
+use pyo3::{
+    prelude::*,
+    types::{PyDict, PyString, PyTuple},
+};
+
+use crate::tensor::ir::regions::{NestedRegion, RegionCapture, RegionSignature};
+use crate::tensor::{
     PyTensor,
     ad::{Callback, Structure, unpack},
     inference::{operand, spec_dict},
     input_error,
 };
-use pyo3::{
-    prelude::*,
-    types::{PyDict, PyString, PyTuple},
-};
-use rivet_core as core;
 
 mod regions;
 mod xla;
-use regions::{NestedRegion, RegionCapture, RegionSignature};
-
 #[pyclass(module = "rivet", unsendable, frozen)]
 struct Program {
-    inner: core::Program,
+    inner: rivet_core::Program,
     output: Structure,
 }
 
 #[pyclass(module = "rivet", frozen)]
 struct FrozenProgram {
-    inner: core::FrozenProgram,
+    inner: rivet_core::FrozenProgram,
     output: Structure,
 }
 
@@ -31,14 +31,14 @@ struct FrozenProgram {
 fn make_ir(f: &Bound<'_, PyAny>, inputs: &Bound<'_, PyAny>) -> PyResult<Program> {
     let specs = input_specs(inputs)?;
     let mut cb = Callback::new(f);
-    let result = core::make_ir(|xs| cb.call(xs), &specs);
+    let result = rivet_core::make_ir(|xs| cb.call(xs), &specs);
     Ok(Program {
         inner: cb.finish(result)?,
         output: cb.output,
     })
 }
 
-fn input_specs(inputs: &Bound<'_, PyAny>) -> PyResult<Vec<core::TensorSpec>> {
+fn input_specs(inputs: &Bound<'_, PyAny>) -> PyResult<Vec<rivet_core::TensorSpec>> {
     let single = inputs.is_instance_of::<PyTensor>()
         || inputs.is_instance_of::<PyDict>()
         || (inputs.is_instance_of::<PyTuple>()
@@ -55,23 +55,23 @@ fn input_specs(inputs: &Bound<'_, PyAny>) -> PyResult<Vec<core::TensorSpec>> {
 fn trace_jit(f: &Bound<'_, PyAny>, inputs: &Bound<'_, PyAny>) -> PyResult<FrozenProgram> {
     let specs = input_specs(inputs)?;
     let mut cb = Callback::new(f);
-    let result = core::ir::trace_jit(|xs| cb.call(xs), &specs);
+    let result = rivet_core::ir::trace_jit(|xs| cb.call(xs), &specs);
     Ok(FrozenProgram {
         inner: cb.finish(result)?,
         output: cb.output,
     })
 }
 
-fn args(inputs: &Bound<'_, PyTuple>) -> PyResult<Vec<core::Tensor>> {
+fn args(inputs: &Bound<'_, PyTuple>) -> PyResult<Vec<rivet_core::Tensor>> {
     if inputs.len() == 1 {
         return Ok(unpack(&inputs.get_item(0)?)?.1);
     }
     Ok(unpack(inputs.as_any())?.1)
 }
 
-pub(super) fn lowering(target: &str) -> PyResult<core::LoweringContext> {
-    use core::LoweringTarget::*;
-    Ok(core::LoweringContext {
+pub(super) fn lowering(target: &str) -> PyResult<rivet_core::LoweringContext> {
+    use rivet_core::LoweringTarget::*;
+    Ok(rivet_core::LoweringContext {
         target: match target {
             "portable" => Portable,
             "cpu" => Cpu,

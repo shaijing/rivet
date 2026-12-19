@@ -1,9 +1,15 @@
 //! FFT plans own scratch storage reused across all lanes of a transform.
-use crate::float::FloatElement;
-use rivet_host::{Error, Result};
-use rustfft::{Fft, FftPlanner};
-pub use rustfft::{FftNum, num_complex::Complex};
+
 use std::sync::Arc;
+
+use rustfft::{Fft, FftPlanner};
+
+use rivet_host::{Error, Result};
+
+use crate::Workspace;
+use crate::float::FloatElement;
+
+pub use rustfft::{FftNum, num_complex::Complex};
 /// Scaling of a forward or inverse transform of length n.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FftNorm {
@@ -16,7 +22,6 @@ pub enum FftNorm {
     Ortho,
 }
 
-use crate::Workspace;
 pub struct Runner<T> {
     plan: Arc<dyn Fft<T>>,
     data: Workspace<Complex<T>>,

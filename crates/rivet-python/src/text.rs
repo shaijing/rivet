@@ -1,8 +1,10 @@
-use crate::dlpack::PyDLPackTensor;
-use crate::numpy::tensor_to_numpy;
+use std::path::PathBuf;
+use std::sync::Arc;
+
 use pyo3::exceptions::{PyIndexError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
+
 use rivet_core::{DType, Tensor};
 use rivet_data::dataset::Dataset;
 use rivet_text::{
@@ -11,8 +13,9 @@ use rivet_text::{
     TextFileDataset, TextFileOptions, TextPipeline, TextRecordsDataset, TextRecordsOptions,
     TextSample, TextSampleBy, TextTokenizer,
 };
-use std::path::PathBuf;
-use std::sync::Arc;
+
+use crate::dlpack::PyDLPackTensor;
+use crate::numpy::tensor_to_numpy;
 
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyTextDataset>()?;

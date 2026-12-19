@@ -1,5 +1,11 @@
 //! Executable vision nodes. Both the fused CPU path and the DAG executor use
 //! these same statically typed kernels; no compatibility execution plan exists.
+
+use std::sync::Arc;
+
+use rivet_core::Tensor;
+use rivet_data::random::{OpKey, RandomContext, SampleKey};
+
 use crate::errors::{VisionResult, invalid_pipeline};
 use crate::pipeline::graph::ValueGranularity;
 use crate::pipeline::op::{
@@ -8,9 +14,6 @@ use crate::pipeline::op::{
 use crate::runtime::schedule::{ExecutableGraph, ExecutionValue, Morsel, PhysicalOperator};
 use crate::runtime::{RuntimeError, RuntimeResult};
 use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageBatch, ImageSample};
-use rivet_core::Tensor;
-use rivet_data::random::{OpKey, RandomContext, SampleKey};
-use std::sync::Arc;
 
 /// Compile-time diagnostics only. Executable kernels live on physical nodes.
 #[derive(Clone)]

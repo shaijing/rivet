@@ -8,15 +8,16 @@
 //! Set RIVET_TEST_ARROW_FILE to an Arrow IPC stream. The optional argument
 //! limits the number of batches.
 
+use std::env;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Instant;
+
 use rivet_data::dataset::Dataset;
 use rivet_vision::datasets::ArrowImageDataset;
 use rivet_vision::pipeline::ImagePipeline;
 use rivet_vision::runtime::ImageDataLoader;
 use rivet_vision::sample::image::ImageBatch;
-use std::env;
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::Instant;
 
 const IMAGE_COLUMN: &str = "img";
 const LABEL_COLUMN: &str = "label";

@@ -1,8 +1,9 @@
-use rivet_core::{Device, Tensor};
-use rivet_vision::{DecodedSample, ImagePipeline, ImageSource};
 use std::hint::black_box;
 use std::sync::Arc;
 use std::time::Instant;
+
+use rivet_core::{Device, Tensor};
+use rivet_vision::{DecodedSample, ImagePipeline, ImageSource};
 
 const BATCH: usize = 128;
 const ITERATIONS: usize = 40;

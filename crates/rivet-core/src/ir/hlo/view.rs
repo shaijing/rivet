@@ -1,7 +1,9 @@
 //! Lower a logical strided view of an opaque PJRT buffer without host indices.
-use super::*;
-use crate::LayoutRef;
+
 use stablehlo::attributes::GatherDimensionNumbersAttr;
+
+use crate::LayoutRef;
+use crate::ir::hlo::*;
 
 pub(super) fn dims(shape: &[usize]) -> Result<Vec<i64>> {
     shape

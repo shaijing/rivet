@@ -1,7 +1,9 @@
+use half::{bf16, f16};
+
 use crate::{
     AlignedBufferBuilder, DType, Error, HostBuffer, Result, StridedLayoutRef as LayoutRef,
 };
-use half::{bf16, f16};
+
 impl HostBuffer {
     pub fn try_clone<'a>(&self, layout: impl Into<LayoutRef<'a>>) -> Result<Self> {
         let layout = layout.into();

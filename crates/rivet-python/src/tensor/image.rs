@@ -1,8 +1,9 @@
-use super::*;
 use rivet_vision::{
     sample::ImageAxisOrder,
     transforms::{FlipDirection, NormalizeConfig, tensor},
 };
+
+use crate::tensor::*;
 
 fn order(layout: &str, rank: usize) -> PyResult<ImageAxisOrder> {
     match (layout.to_ascii_lowercase().as_str(), rank) {

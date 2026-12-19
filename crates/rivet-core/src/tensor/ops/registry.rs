@@ -1,4 +1,4 @@
-use super::*;
+use crate::tensor::ops::*;
 use crate::{Error, Result};
 
 // Each family contributes its own stable numeric IDs. Duplicate slots are
@@ -112,7 +112,7 @@ macro_rules! register_ops {
                 // Constant patterns also reject duplicate public keys at compile time.
                 #[allow(non_upper_case_globals)]
                 mod keys {
-                    use super::*;
+                    use $crate::tensor::ops::*;
                     $(pub(super) const $id: &str = $family::defs::$id.name;)+
                 }
                 match name {

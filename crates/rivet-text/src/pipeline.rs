@@ -1,14 +1,16 @@
-use crate::errors::invalid;
-use crate::{
-    EncodeOptions, LabelMode, Override, PaddingParams, PaddingStrategy, TextBatch, TextBatchDTypes,
-    TextError, TextNoise, TextResult, TextSample, TextTokenizer, TruncationParams,
-};
+use std::sync::Arc;
+
 use rivet_data::dataset::Dataset;
 use rivet_data::dataset::memory::MemoryDataset;
 use rivet_data::dataset::source::validate_indices;
 use rivet_data::random::{OpKey, RandomContext, SampleKey};
 use rivet_data::sampler::{IndexSampler, SamplerPlan};
-use std::sync::Arc;
+
+use crate::errors::invalid;
+use crate::{
+    EncodeOptions, LabelMode, Override, PaddingParams, PaddingStrategy, TextBatch, TextBatchDTypes,
+    TextError, TextNoise, TextResult, TextSample, TextTokenizer, TruncationParams,
+};
 
 /// A CPU text pipeline. The tokenizer owns its internal batch parallelism;
 /// source batches are pulled synchronously, in sampler order, without a second

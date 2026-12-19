@@ -1,5 +1,11 @@
 //! Asynchronous CPU and CUDA execution of static StableHLO modules.
 //! No dependency on Rivet tensors, tracing, or kernel backends.
+
+use std::{
+    collections::HashMap,
+    sync::{Arc, LazyLock, OnceLock},
+};
+
 use ryft_pjrt::{
     Client, ClientOptions, ExecutionDeviceInputs, ExecutionInput, LoadedExecutable,
     Program as PjrtProgram, load_cpu_plugin,
@@ -8,17 +14,15 @@ use ryft_pjrt::{
         ExecutableCompilationOptions,
     },
 };
-use std::{
-    collections::HashMap,
-    sync::{Arc, LazyLock, OnceLock},
-};
+
 mod buffer;
+pub mod ffi;
 mod pending;
 mod pool;
-pub use pool::{CpuPoolInfo, MIN_REUSE_BYTES};
-pub mod ffi;
 mod signature;
-pub use buffer::{BufferSpec, PjrtBuffer, PjrtDType, PjrtView, WeakPjrtView};
+
+pub use crate::buffer::{BufferSpec, PjrtBuffer, PjrtDType, PjrtView, WeakPjrtView};
+pub use crate::pool::{CpuPoolInfo, MIN_REUSE_BYTES};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PjrtDevice {
@@ -414,8 +418,9 @@ impl PjrtExecutable {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use ryft_pjrt::ExecutionFence;
+
+    use crate::*;
 
     #[test]
     fn cpu_client_uses_one_logical_device() -> Result<()> {

@@ -1,5 +1,9 @@
 //! Scoped, thread-local state for composing tensor transformations.
-use super::{
+
+use std::cell::RefCell;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use crate::tensor::{
     ad::{JetRegistration, JetRule, JvpRegistration, JvpRule},
     ops::{Eager, PrimitiveInputs},
 };
@@ -7,8 +11,6 @@ use crate::{
     Error, Result,
     ir::{Builder, IrRegistration, IrRule},
 };
-use std::cell::RefCell;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Process-wide identity of one invocation, independent of nesting depth.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]

@@ -1,11 +1,14 @@
 //! Fix provider/Rayon thread counts. Each case compares the legacy loop+stack
 //! with one allocated batch output and, for solves, reused RHS storage.
-use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
-use rivet_core::{DType, Device, MatrixSide, Tensor, TriangularOptions};
+
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
+
+use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
+
+use rivet_core::{DType, Device, MatrixSide, Tensor, TriangularOptions};
 
 struct Counter;
 static COUNTING: AtomicBool = AtomicBool::new(false);

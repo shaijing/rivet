@@ -1,4 +1,5 @@
 //! Keep this example in sync with test_compiled_loss_and_gradient in test_xla.py.
+
 use rivet_core::{Device, Tensor, make_ir, value_and_grad};
 use rivet_xla::{Result, XlaClient};
 

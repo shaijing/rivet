@@ -1,6 +1,7 @@
+use rivet_core::{DType, Generator, Tensor, TensorElement};
+
 use crate::errors::{VisionResult, invalid_argument};
 use crate::sample::image::ImageAxisOrder;
-use rivet_core::{DType, Generator, Tensor, TensorElement};
 
 pub(crate) fn apply(
     input: &Tensor,
@@ -208,8 +209,9 @@ pub(crate) fn sample_coarse_dropout(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use rivet_core::Device;
+
+    use crate::transforms::occlusion::pixel_mask::*;
 
     #[test]
     fn pixel_masks_preserve_layout_and_storage_offsets() {

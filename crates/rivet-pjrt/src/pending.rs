@@ -1,11 +1,14 @@
 //! Device barriers include dropped outputs and work from other clients.
 //! Store completion fences only. Never wait while holding a queue lock.
-use crate::{Error, PjrtDevice, Result};
-use ryft_pjrt::ExecutionFence;
+
 use std::{
     collections::HashMap,
     sync::{LazyLock, Mutex},
 };
+
+use ryft_pjrt::ExecutionFence;
+
+use crate::{Error, PjrtDevice, Result};
 
 const BATCH: usize = 32;
 
@@ -107,9 +110,10 @@ impl PjrtDevice {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::{BufferSpec, PjrtClient, PjrtDType};
     use std::sync::Arc;
+
+    use crate::pending::*;
+    use crate::{BufferSpec, PjrtClient, PjrtDType};
 
     #[test]
     fn overlapping_barriers_retain_errors_and_later_work() -> Result<()> {

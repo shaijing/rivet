@@ -10,5 +10,5 @@ pub(super) mod optimizer;
 mod options;
 mod semantics;
 
-pub use dag::ImageConcat;
-pub use options::ImageOptimizationOptions;
+pub use crate::pipeline::planning::dag::ImageConcat;
+pub use crate::pipeline::planning::options::ImageOptimizationOptions;

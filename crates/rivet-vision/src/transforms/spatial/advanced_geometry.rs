@@ -1,9 +1,10 @@
-use super::elastic_map::ElasticMap;
-use super::resize::InterpolationMode;
+use rivet_core::{DType, Generator, Tensor};
+
 use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageSample};
 use crate::transforms::logical_offset;
-use rivet_core::{DType, Generator, Tensor};
+use crate::transforms::spatial::elastic_map::ElasticMap;
+use crate::transforms::spatial::resize::InterpolationMode;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Point2 {
@@ -660,7 +661,7 @@ impl ElasticTransformConfig {
         axis_order: ImageAxisOrder,
         map: &ElasticMap,
     ) -> VisionResult<ImageSample> {
-        use super::remap::SpatialRemap;
+        use crate::transforms::spatial::remap::SpatialRemap;
         warp_decoded::<true, _>(
             sample,
             axis_order,
@@ -1317,14 +1318,15 @@ pub(in crate::transforms) fn chromatic_aberration(
 
 #[cfg(test)]
 mod tests {
-    use super::{
+    use rivet_core::{DType, Device, Tensor};
+    use rivet_data::random::{OpKey, RandomContext};
+
+    use crate::pipeline::op::SampleContext;
+    use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageSample};
+    use crate::transforms::spatial::advanced_geometry::{
         AffineConfig, ArbitraryRotateConfig, ElasticTransformConfig, PerspectiveConfig, Point2,
         RandomAffineConfig, RandomPerspectiveConfig,
     };
-    use crate::pipeline::op::SampleContext;
-    use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageSample};
-    use rivet_core::{DType, Device, Tensor};
-    use rivet_data::random::{OpKey, RandomContext};
 
     #[test]
     fn tensor_displacement_sampling_matches_local_torchvision() {

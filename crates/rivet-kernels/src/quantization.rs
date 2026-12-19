@@ -1,3 +1,5 @@
+use crate::ReduceElement;
+
 pub fn parameters(lo: f64, hi: f64) -> (f64, f64) {
     let span = hi - lo;
     let scale = if span == 0. {
@@ -9,7 +11,6 @@ pub fn parameters(lo: f64, hi: f64) -> (f64, f64) {
     };
     (scale, (-lo / scale).round_ties_even())
 }
-use crate::ReduceElement;
 pub fn quantize<T: ReduceElement>(
     x: &[T],
     inner: usize,

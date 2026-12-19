@@ -1,6 +1,10 @@
 //! Ordinary truncated power series. Coefficient k multiplies t^k.
 //! Only the public API converts between coefficients and derivatives.
-use super::{
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::tensor::ad::jet::recurrences::*;
+use crate::tensor::ad::{
     Bilinear, Composite, Context, DiffValue, Eager, Independent, Linear, NonDifferentiable,
     Tangent, TensorRepr, TraceValue, Zero,
     api::{input_specs, specs},
@@ -8,8 +12,6 @@ use super::{
     linear::zeros,
 };
 use crate::{AdvancedIndex, DType, JetKind, Result, Tensor, TransformFrame, primitives as p};
-
-use std::collections::{BTreeMap, BTreeSet};
 
 /// Nonzero or potentially active Taylor coefficients indexed by positive degree.
 pub type JetTerms = BTreeMap<usize, Tensor>;
@@ -69,9 +71,7 @@ impl Tensor {
 }
 
 pub(super) mod recurrences;
-pub(super) use recurrences::Polynomial;
-use recurrences::*;
-
+pub(super) use crate::tensor::ad::jet::recurrences::Polynomial;
 #[derive(Debug)]
 pub(in crate::tensor) struct JetTracer {
     pub(in crate::tensor) primal: Tensor,
@@ -602,9 +602,10 @@ pub(super) fn rebase(primal: Tensor, result: &Tensor, frame: TransformFrame) -> 
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::{Device, TransformKind};
     use std::cell::Cell;
+
+    use crate::tensor::ad::jet::*;
+    use crate::{Device, TransformKind};
 
     fn scalar(x: f64) -> Result<Tensor> {
         Tensor::full(x, (), &Device::Cpu)

@@ -1,3 +1,5 @@
 pub mod image;
 
-pub use image::{DecodedSample, EncodedImageSample, ImageAxisOrder, ImageBatch, ImageSample};
+pub use crate::sample::image::{
+    DecodedSample, EncodedImageSample, ImageAxisOrder, ImageBatch, ImageSample,
+};

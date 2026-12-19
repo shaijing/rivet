@@ -1,3 +1,5 @@
+use crate::ReduceElement;
+
 /// Layout of input and output samples. The batch dimension is optional.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum SpatialLayout {
@@ -96,7 +98,6 @@ impl<const D: usize> Default for ConvOptions<D> {
         }
     }
 }
-use crate::ReduceElement;
 fn nearest(dst: usize, input: usize, output: usize, exact: bool) -> usize {
     // dst < output. The centered numerator still fits in u128 for 64-bit inputs.
     let numerator = dst as u128 * input as u128 + if exact { input as u128 / 2 } else { 0 };

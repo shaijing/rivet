@@ -1,4 +1,4 @@
-use super::V2Config;
+use crate::transforms::v2::V2Config;
 use crate::transforms::{DitherMethod, PadPosition};
 
 impl V2Config {

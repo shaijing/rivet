@@ -74,8 +74,9 @@ mod batch;
 mod extensions;
 mod mutation;
 
-pub use extensions::givens_rotation;
 pub use rivet_kernels::linalg::{MatrixSide, TriangularOptions};
+
+pub use crate::tensor::ops::linalg::extensions::givens_rotation;
 pub(crate) use rivet_kernels::linalg::{RankOptions, RankUpdate};
 
 impl Tensor {

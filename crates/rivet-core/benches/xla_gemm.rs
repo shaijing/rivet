@@ -1,8 +1,10 @@
 //! Compare CPU BLAS and native XLA Dot with the same PJRT launch and wait.
 //! cargo bench -p rivet-core -j 12 --bench xla_gemm --features bench-internals
+
+use std::time::Instant;
+
 use rivet_kernels::linalg::bench_sgemm;
 use rivet_pjrt::{PjrtClient, ffi::*};
-use std::time::Instant;
 
 struct Gemm;
 impl CpuHandler for Gemm {

@@ -1,4 +1,4 @@
-use super::{Builder, Definition, invalid};
+use crate::ir::{Builder, Definition, invalid};
 use crate::{
     DiffValue, Error, OpParams, OpScalar, Result, Shape, Tensor, TensorElement, TransformFrame,
     tensor::ops::Eager,
@@ -121,9 +121,9 @@ impl<S: TensorElement> Encode<S> for Scalar {
 }
 
 mod operands;
-pub(crate) use operands::{Operands, advanced};
+pub(crate) use crate::ir::rules::operands::{Operands, advanced};
 mod codecs;
-pub(crate) use codecs::*;
+pub(crate) use crate::ir::rules::codecs::*;
 
 // Emit the replay call with its original Rust types. In particular scalar
 // integers never travel through f64, and replay always re-enters bind.

@@ -1,4 +1,7 @@
 use half::{bf16, f16};
+
+use crate::Number;
+
 #[derive(Clone, Copy)]
 pub struct Tolerance {
     pub rtol: f64,
@@ -53,7 +56,6 @@ macro_rules! float_close {
 }
 float_close!(f16, bf16, f32, f64);
 
-use crate::Number;
 pub fn reduce<T: Number>(values: impl Iterator<Item = T>, mean: bool) -> T {
     if !mean {
         return values.fold(T::zero(), T::add);

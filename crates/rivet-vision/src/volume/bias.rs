@@ -1,11 +1,12 @@
-use super::{
+use rivet_core::Generator;
+use rivet_core::{DType, Tensor};
+
+use crate::errors::{VisionResult, invalid_argument};
+use crate::transforms::degradation::noise::normal_pair;
+use crate::volume::{
     VolumeSample,
     resample::{AxisSample, axis_samples},
 };
-use crate::errors::{VisionResult, invalid_argument};
-use crate::transforms::degradation::noise::normal_pair;
-use rivet_core::Generator;
-use rivet_core::{DType, Tensor};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BiasFieldConfig {

@@ -1,5 +1,7 @@
 //! Scalar implementations and BLAS entry points.
-use super::*;
+
+use crate::linalg::*;
+
 pub(super) fn matrix(layout: LayoutRef<'_>) -> Option<(CBlasTranspose, CBlasInt)> {
     let [rows, cols] = *layout.dims() else {
         return None;

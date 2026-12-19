@@ -1,7 +1,9 @@
-use super::V2Config;
+use rivet_core::{DType, Generator, Tensor};
+
 use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use crate::sample::image::{ImageAxisOrder, ImageSample};
 use crate::transforms::representation::channels::{convert_rgb, permute};
+use crate::transforms::v2::V2Config;
 use crate::transforms::{
     AdvancedBlurConfig, BrightnessConfig, ContrastConfig, ConvertImageDtypeConfig, CropConfig,
     HueConfig, InterpolationMode, LayoutConfig, PadConfig, ResizeConfig, SaturationConfig,
@@ -9,7 +11,6 @@ use crate::transforms::{
     quarter_turn, representation, require_u8_hwc, sample_border_crop, sample_scale, shot_noise,
     spatial,
 };
-use rivet_core::{DType, Generator, Tensor};
 
 impl V2Config {
     pub fn apply_batch(&self, input: Tensor, axis: ImageAxisOrder) -> VisionResult<Tensor> {
@@ -778,7 +779,7 @@ impl V2Config {
                 s.image = config.apply(&s.image, rng)?;
             }
             Self::WaterRefraction(config) => {
-                use spatial::remap::SpatialRemap;
+                use crate::transforms::spatial::remap::SpatialRemap;
                 if s.image.dtype() != DType::U8 || h == 0 || w == 0 {
                     return Err(invalid_argument(
                         "WaterRefraction requires nonempty uint8 input",
@@ -800,7 +801,7 @@ impl V2Config {
                 s.image = config.sample(h, w, rng)?.apply(&s.image, axis)?;
             }
             Self::PixelSpread(config) => {
-                use spatial::remap::SpatialRemap;
+                use crate::transforms::spatial::remap::SpatialRemap;
                 if s.image.dtype() != DType::U8 || h == 0 || w == 0 {
                     return Err(invalid_argument(
                         "PixelSpread requires nonempty uint8 input",
@@ -819,7 +820,7 @@ impl V2Config {
                 }
             }
             Self::ThinPlateSpline(config) => {
-                use spatial::remap::SpatialRemap;
+                use crate::transforms::spatial::remap::SpatialRemap;
                 if s.image.dtype() != DType::U8 || h == 0 || w == 0 {
                     return Err(invalid_argument(
                         "ThinPlateSpline requires nonempty uint8 input",
@@ -838,7 +839,7 @@ impl V2Config {
                 }
             }
             Self::GridElasticDeform(config) => {
-                use spatial::remap::SpatialRemap;
+                use crate::transforms::spatial::remap::SpatialRemap;
                 if s.image.dtype() != DType::U8 || h == 0 || w == 0 {
                     return Err(invalid_argument(
                         "GridElasticDeform requires nonempty uint8 input",
@@ -857,7 +858,7 @@ impl V2Config {
                 }
             }
             Self::PiecewiseAffine(config) => {
-                use spatial::remap::SpatialRemap;
+                use crate::transforms::spatial::remap::SpatialRemap;
                 if s.image.dtype() != DType::U8 || h == 0 || w == 0 {
                     return Err(invalid_argument(
                         "PiecewiseAffine requires nonempty uint8 input",
@@ -876,7 +877,7 @@ impl V2Config {
                 }
             }
             Self::GridDistortion(config) => {
-                use spatial::remap::SpatialRemap;
+                use crate::transforms::spatial::remap::SpatialRemap;
                 if s.image.dtype() != DType::U8 || h == 0 || w == 0 {
                     return Err(invalid_argument(
                         "GridDistortion requires nonempty uint8 input",
@@ -895,7 +896,7 @@ impl V2Config {
                 }
             }
             Self::OpticalDistortion(config) => {
-                use spatial::remap::SpatialRemap;
+                use crate::transforms::spatial::remap::SpatialRemap;
                 if s.image.dtype() != DType::U8 || h == 0 || w == 0 {
                     return Err(invalid_argument(
                         "OpticalDistortion requires nonempty uint8 input",

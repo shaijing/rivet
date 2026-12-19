@@ -1,7 +1,11 @@
 //! Convert local tabular files into Arrow IPC file or stream bundles.
 
-use crate::dataset::MANIFEST_FILE_NAME;
-use crate::errors::{DataResult, invalid_argument};
+use std::collections::BTreeMap;
+use std::fs::{self, File};
+use std::io::{BufReader, BufWriter, Seek};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
 use arrow::array::new_null_array;
 use arrow::compute::cast;
 use arrow::csv::reader::{Format, ReaderBuilder as CsvReaderBuilder};
@@ -15,11 +19,9 @@ use arrow::record_batch::{RecordBatch, RecordBatchIterator, RecordBatchReader};
 use arrow_array::RecordBatchWriter;
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
-use std::fs::{self, File};
-use std::io::{BufReader, BufWriter, Seek};
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
+
+use crate::dataset::MANIFEST_FILE_NAME;
+use crate::errors::{DataResult, invalid_argument};
 
 const BATCH_SIZE: usize = 4096;
 type BatchReader = Box<dyn RecordBatchReader + Send>;
@@ -378,7 +380,7 @@ pub(crate) fn merged_schema(schemas: impl IntoIterator<Item = SchemaRef>) -> Dat
 }
 
 fn promote_type(left: &DataType, right: &DataType) -> Option<DataType> {
-    use DataType::*;
+    use arrow::datatypes::DataType::*;
     if left == right || right == &Null {
         return Some(left.clone());
     }

@@ -1,4 +1,4 @@
-use super::Primitive;
+use crate::tensor::ops::Primitive;
 
 /// Device-specific capabilities paired with the canonical definition.
 #[derive(Clone, Copy, Debug)]

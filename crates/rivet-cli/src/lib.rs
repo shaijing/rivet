@@ -1,7 +1,5 @@
 #![deny(clippy::unwrap_used)]
 
-mod catalog;
-
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::fmt::Write;
@@ -10,9 +8,12 @@ use std::path::PathBuf;
 use anstyle::AnsiColor;
 use clap::builder::Styles;
 use clap::{Parser, Subcommand, ValueEnum};
+
 use rivet_data::dataset::{
     self, DataFiles, DownloadFormat, DownloadOptions, PreparedFormat, TorchDatasetProvider,
 };
+
+mod catalog;
 
 #[derive(Parser)]
 #[command(

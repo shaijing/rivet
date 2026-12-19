@@ -1,12 +1,14 @@
 //! Differentiate closed regions. Forward rules thread coefficients alongside
 //! the primal carry. Transposition runs a second, reversed device loop.
-use super::*;
+
+use std::sync::Arc;
+
+use crate::tensor::ad::*;
 use crate::{
     LoopBound, LoopOptions, TensorSpec, TransformKind, cond, fori_loop,
     ir::control::{Control, Region, RegionPrimitive},
     tensor::control::{history, lane, loop_flat, scalar, write},
 };
-use std::sync::Arc;
 
 type Values = Vec<Tensor>;
 

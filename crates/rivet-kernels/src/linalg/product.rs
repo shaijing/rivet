@@ -1,5 +1,6 @@
 //! Matrix products and vector updates.
-use super::*;
+
+use crate::linalg::*;
 
 // Production uses BLAS only for matrix-vector products. Benchmarks can
 // force either implementation independently of the production policy.

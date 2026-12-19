@@ -9,15 +9,17 @@
 //! cargo run -j 12 -p rivet-vision --release --example pipeline_baseline_bench
 //! ```
 
-use arrow_buffer::Buffer;
-use image::{DynamicImage, ImageBuffer, ImageFormat, Rgb};
-use rivet_data::dataset::MemoryDataset;
-use rivet_vision::pipeline::ImagePipeline;
-use rivet_vision::sample::image::EncodedImageSample;
 use std::env;
 use std::io::Cursor;
 use std::sync::Arc;
 use std::time::Instant;
+
+use arrow_buffer::Buffer;
+use image::{DynamicImage, ImageBuffer, ImageFormat, Rgb};
+
+use rivet_data::dataset::MemoryDataset;
+use rivet_vision::pipeline::ImagePipeline;
+use rivet_vision::sample::image::EncodedImageSample;
 
 const DEFAULT_SAMPLES: usize = 256;
 const DEFAULT_BATCH: usize = 32;

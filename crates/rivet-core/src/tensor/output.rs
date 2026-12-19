@@ -1,5 +1,6 @@
-use crate::Result;
 use rivet_host::{AlignedBuffer, AlignedBufferBuilder};
+
+use crate::Result;
 
 /// A statically dispatched writer for a fixed-size tensor output.
 ///

@@ -1,8 +1,9 @@
 //! Scale before squaring so normalization remains defined when the
 //! unscaled norm is larger than the largest representable value.
-use super::*;
-use DType::F64;
-use OpId::*;
+
+use crate::DType::F64;
+use crate::OpId::*;
+use crate::ir::hlo::*;
 
 impl Lower<'_> {
     pub(super) fn wide(&mut self, x: Value, shape: &[i64]) -> Value {

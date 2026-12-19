@@ -1,4 +1,4 @@
-use super::*;
+use crate::tensor::ops::infer::*;
 
 pub(in crate::tensor::ops) fn matmul_shape(
     a: &[usize],

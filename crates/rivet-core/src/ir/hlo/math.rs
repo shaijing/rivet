@@ -1,6 +1,7 @@
 //! Elementwise lowerings. Keep predicates as i1 inside StableHLO and expose
 //! Rivet masks as u8 at tensor boundaries.
-use super::*;
+
+use crate::ir::hlo::*;
 
 impl Lower<'_> {
     pub(super) fn cmp(&mut self, a: Value, b: Value, d: DType, direction: Dir) -> Result<Value> {
@@ -28,7 +29,7 @@ impl Lower<'_> {
         d: DType,
         ty: TypeHandle,
     ) -> Result<Value> {
-        use OpId::*;
+        use crate::OpId::*;
         Ok(match op {
             BitwiseAnd | BitwiseAndScalar => emit!(self, AndOp, x, y, ty),
             BitwiseOr | BitwiseOrScalar => emit!(self, OrOp, x, y, ty),
@@ -114,8 +115,9 @@ impl Lower<'_> {
         ty: TypeHandle,
         coefficient: Option<Value>,
     ) -> Result<Value> {
-        use OpId::*;
         use std::f64::consts::LN_2;
+
+        use crate::OpId::*;
         let zero = self.splat(ty, 0);
         let one = self.number(ty, d, 1.);
         Ok(match s.op {
@@ -522,7 +524,7 @@ impl Lower<'_> {
         params: &OpParams,
         args: &[Value],
     ) -> Result<Value> {
-        use DType::F64;
+        use crate::DType::F64;
         let OpParams::Close {
             rtol,
             atol,

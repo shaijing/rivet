@@ -1,7 +1,9 @@
-use super::*;
-use crate::MatrixSide;
-use rivet_pjrt::RuntimeCheck;
 use stablehlo::attributes::{ArrayOfLayoutAttr, LayoutAttr};
+
+use rivet_pjrt::RuntimeCheck;
+
+use crate::MatrixSide;
+use crate::ir::hlo::*;
 
 pub(super) fn runtime_check(s: &Step) -> Option<RuntimeCheck> {
     match (s.op, &s.params) {

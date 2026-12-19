@@ -1,4 +1,4 @@
-use super::*;
+use crate::tensor::*;
 
 macro_rules! unary_methods {
     ($($name:ident),+ $(,)?) => {

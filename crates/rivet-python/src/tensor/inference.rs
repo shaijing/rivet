@@ -1,5 +1,6 @@
-use super::*;
 use rivet_core::{InferOptions, TensorSpec};
+
+use crate::tensor::*;
 
 pub(super) fn operand(value: &Bound<'_, PyAny>) -> PyResult<TensorSpec> {
     if let Ok(tensor) = value.extract::<PyRef<'_, PyTensor>>() {

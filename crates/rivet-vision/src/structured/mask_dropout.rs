@@ -1,7 +1,9 @@
-use super::StructuredSample;
-use crate::errors::{VisionResult, invalid_argument, invalid_shape};
-use rivet_core::{Generator, Tensor};
 use std::collections::BTreeSet;
+
+use rivet_core::{Generator, Tensor};
+
+use crate::errors::{VisionResult, invalid_argument, invalid_shape};
+use crate::structured::StructuredSample;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MaskDropoutConfig {

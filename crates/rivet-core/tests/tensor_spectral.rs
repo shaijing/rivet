@@ -1,4 +1,5 @@
 use rivet_core::{DType, Device, FftNorm, Result, StftOptions, Tensor};
+
 const CPU: Device = Device::Cpu;
 
 #[test]

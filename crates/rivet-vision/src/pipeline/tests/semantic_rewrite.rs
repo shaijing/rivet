@@ -1,12 +1,15 @@
+use std::io::Cursor;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use arrow_buffer::Buffer;
+
+use rivet_data::dataset::Dataset;
+
 use crate::pipeline::graph::{ImageGraph, ImageNode, NodeKind};
 use crate::pipeline::op::{BatchConfig, ImageOp, IndexOp};
 use crate::pipeline::{ImageConcat, ImagePipeline};
 use crate::sample::image::{EncodedImageSample, ImageBatch};
-use arrow_buffer::Buffer;
-use rivet_data::dataset::Dataset;
-use std::io::Cursor;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 struct Images {
     bytes: Vec<Buffer>,

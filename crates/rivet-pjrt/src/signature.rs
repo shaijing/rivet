@@ -1,12 +1,14 @@
 //! PJRT exposes output metadata, but not the input shapes. Read the compiled
 //! host signature without parsing MLIR or decoding the HLO instruction graph.
-use super::{Error, Result, buffer};
-use crate::BufferSpec;
+
 use prost::Message;
 use ryft_pjrt::{
     LoadedExecutable, Program,
     protos::{BufferType, Shape},
 };
+
+use crate::BufferSpec;
+use crate::{Error, Result, buffer};
 
 // Projections of OpenXLA's HloModuleProtoWithConfig (xla.proto),
 // HloModuleProto (service/hlo.proto) and ProgramShapeProto (xla_data.proto).

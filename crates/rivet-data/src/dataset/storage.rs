@@ -9,9 +9,9 @@ use percent_encoding::percent_decode_str;
 use tokio::runtime::Runtime;
 use url::Url;
 
-use super::network::opendal_transport;
-use super::remote::parse_url;
-use super::selection::relative_path;
+use crate::dataset::network::opendal_transport;
+use crate::dataset::remote::parse_url;
+use crate::dataset::selection::relative_path;
 use crate::errors::{DataResult, invalid_argument};
 
 pub(super) struct S3Location {

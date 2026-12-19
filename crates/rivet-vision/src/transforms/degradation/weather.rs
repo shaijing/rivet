@@ -1,6 +1,7 @@
+use rivet_core::{DType, Generator, Tensor};
+
 use crate::errors::{VisionResult, invalid_argument};
 use crate::transforms::contiguous_values;
-use rivet_core::{DType, Generator, Tensor};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RainType {

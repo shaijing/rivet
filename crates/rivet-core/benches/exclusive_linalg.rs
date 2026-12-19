@@ -1,11 +1,14 @@
 //! Compare allocated outputs with a destination reused across iterations.
 //! Fix BLAS/Rayon thread counts between runs. Allocation counts are Rust-only.
-use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
-use rivet_core::{DType, Device, ExclusiveTensor, Tensor};
+
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
+
+use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
+
+use rivet_core::{DType, Device, ExclusiveTensor, Tensor};
 
 struct CountingAllocator;
 static COUNTING: AtomicBool = AtomicBool::new(false);

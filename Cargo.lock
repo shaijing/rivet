@@ -5188,6 +5188,7 @@ dependencies = [
  "rivet-cli",
  "rivet-core",
  "rivet-data",
+ "rivet-host",
  "rivet-text",
  "rivet-vision",
  "rivet-xla",

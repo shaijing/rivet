@@ -1,4 +1,5 @@
 use rivet_core::{Device, Result, Tensor, cuda_device_count};
+
 #[test]
 fn cuda_transfer_uses_pjrt() -> Result<()> {
     let x = Tensor::from_slice(&[1f32, 2., 3., 4.], (2, 2), &Device::Cpu)?;

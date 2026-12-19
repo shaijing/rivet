@@ -1,3 +1,7 @@
+use std::sync::Arc;
+
+use rivet_data::sampler::IndexSampler;
+
 use crate::batch::ImageBatchBuilder;
 use crate::errors::{VisionError, VisionResult};
 use crate::pipeline::{ImageExecutionGraph, ImageGraphInfo};
@@ -7,8 +11,6 @@ use crate::runtime::{
     PipelineError,
 };
 use crate::sample::image::{DecodedSample, ImageBatch, ImageSample};
-use rivet_data::sampler::IndexSampler;
-use std::sync::Arc;
 
 struct ImagePipelineAdapter {
     graph: Arc<ImageExecutionGraph>,
@@ -422,16 +424,19 @@ impl<'a> IntoIterator for &'a mut ImageDataLoader {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::cache::DenseImageMemoryDataset;
-    use crate::pipeline::{ImagePipeline, TransformSequence};
-    use crate::sample::image::EncodedImageSample;
-    use crate::source::ImageSource;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use arrow_buffer::Buffer;
+
     use rivet_core::{DType, Device, Tensor};
     use rivet_data::dataset::Dataset;
     use rivet_data::random::OpKey;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use crate::cache::DenseImageMemoryDataset;
+    use crate::pipeline::{ImagePipeline, TransformSequence};
+    use crate::runtime::loader::*;
+    use crate::sample::image::EncodedImageSample;
+    use crate::source::ImageSource;
 
     // 1x1 RGB PNG (red pixel), valid input for decode_image.
     const PNG_1X1: &[u8] = b"\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44\x52\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90\x77\x53\xde\x00\x00\x00\x0c\x49\x44\x41\x54\x78\x9c\x63\xf8\xcf\xc0\x00\x00\x03\x01\x01\x00\xc9\xfe\x92\xef\x00\x00\x00\x00\x49\x45\x4e\x44\xae\x42\x60\x82";
@@ -545,8 +550,9 @@ mod tests {
     #[test]
     #[ignore = "release repeated compilation benchmark"]
     fn reuse_prepared_short_graph_benchmark() {
-        use rivet_data::sampler::SamplerPlan;
         use std::time::Instant;
+
+        use rivet_data::sampler::SamplerPlan;
 
         for workers in [0, 4] {
             let builder = pipeline(128, workers)

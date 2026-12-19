@@ -1,6 +1,7 @@
 //! Taylor identities over simpler primitives. The enclosing rule keeps
 //! the published primitive's primal (including validation and rounding).
-use super::*;
+
+use crate::tensor::ad::rules::*;
 
 // As in JAX's deriv_prop, integrate the product of x'(t) and a known
 // slope series. No first-order transform or replay of the user function.

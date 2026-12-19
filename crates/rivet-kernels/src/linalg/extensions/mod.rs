@@ -1,7 +1,8 @@
 //! Additional typed kernels; inputs are borrowed and outputs stay aligned.
-mod scalar;
-use super::*;
 
+use crate::linalg::*;
+
+mod scalar;
 pub(crate) trait ExtendedFloat: LinearFloat {
     fn native_solve_matrix(
         output: &mut [Self],

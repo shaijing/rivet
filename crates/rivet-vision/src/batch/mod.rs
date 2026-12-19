@@ -1,8 +1,8 @@
 mod image;
 mod padded;
 
-pub use image::ImageBatchBuilder;
-pub use padded::{PaddedImageBatch, pad_image_batch};
+pub use crate::batch::image::ImageBatchBuilder;
+pub use crate::batch::padded::{PaddedImageBatch, pad_image_batch};
 
 pub mod mix;
-pub use mix::BatchMixConfig;
+pub use crate::batch::mix::BatchMixConfig;

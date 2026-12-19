@@ -1,9 +1,11 @@
-use crate::{Error, PjrtClient, PjrtDevice, Result};
-use ryft_pjrt::{Buffer, BufferType, ExecutionFence, Layout, TiledLayout};
 use std::sync::{
     Arc, Mutex, OnceLock, Weak,
     atomic::{AtomicUsize, Ordering},
 };
+
+use ryft_pjrt::{Buffer, BufferType, ExecutionFence, Layout, TiledLayout};
+
+use crate::{Error, PjrtClient, PjrtDevice, Result};
 
 // PJRT requires external reference count changes on the same buffer to be
 // serialized. This lock is taken only on first access and release.

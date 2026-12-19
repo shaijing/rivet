@@ -11,9 +11,9 @@ use parquet::basic::Compression;
 use parquet::file::metadata::KeyValue;
 use parquet::file::properties::WriterProperties;
 
-use super::image_folder::ImageFolder;
 use crate::dataset::DataFiles;
 use crate::dataset::prepare::{align_batch, merged_schema, open_file};
+use crate::dataset::publish::image_folder::ImageFolder;
 use crate::dataset::selection::select_files_if_present;
 use crate::errors::{DataResult, invalid_argument};
 

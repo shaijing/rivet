@@ -1,9 +1,12 @@
 //! Run with fixed native thread counts.
 //! `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 cargo bench -j 12 -p rivet-core --bench blas_ops`
-use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
-use rivet_core::{DType, Device, Tensor};
+
 use std::hint::black_box;
 use std::time::Duration;
+
+use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
+
+use rivet_core::{DType, Device, Tensor};
 
 fn vector_reductions(criterion: &mut Criterion) {
     let mut group = criterion.benchmark_group("vector_reductions");

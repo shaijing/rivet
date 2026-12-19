@@ -1,10 +1,12 @@
 //! Warm static CPU primitives, excluding compilation, upload and download.
 //! cargo bench -p rivet-core -j 12 --bench xla_eager
 //! Allocation counts cover Rust only. PJRT plugin allocations are external.
-mod support;
+
+use std::{hint::black_box, time::Instant};
 
 use rivet_core::{Device, Tensor, backend::xla::primitive_cache_info};
-use std::{hint::black_box, time::Instant};
+
+mod support;
 
 fn measure(name: &str, inputs: &[&Tensor], run: impl Fn() -> Tensor) {
     const CALLS: usize = 10_000;

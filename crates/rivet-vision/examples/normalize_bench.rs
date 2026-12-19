@@ -5,12 +5,13 @@
 //! RIVET_NORMALIZE_BENCH_ITERS=20 cargo run -p rivet-vision --release --example normalize_bench
 //! ```
 
-use rivet_core::{Device, Tensor};
-use rivet_vision::sample::image::ImageAxisOrder;
-use rivet_vision::transforms::representation::{normalize_u8_batch_to_f32, normalize_u8_to_f32};
 use std::env;
 use std::hint::black_box;
 use std::time::Instant;
+
+use rivet_core::{Device, Tensor};
+use rivet_vision::sample::image::ImageAxisOrder;
+use rivet_vision::transforms::representation::{normalize_u8_batch_to_f32, normalize_u8_to_f32};
 
 const BATCH_SIZE: usize = 128;
 const HEIGHT: usize = 32;

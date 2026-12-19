@@ -1,4 +1,5 @@
 //! This binary owns its process-wide eager cache counters.
+
 use rivet_core::backend::xla::{clear_primitive_cache, primitive_cache_info};
 use rivet_core::{Device, OpId, OpScalar, ParamKind, Result, Tensor};
 

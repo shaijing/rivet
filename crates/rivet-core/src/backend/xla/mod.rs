@@ -1,27 +1,29 @@
 //! Rivet strides address logical row-major values. Direct CPU reads require
 //! a checked dense physical layout. Accelerator memory stays opaque.
+
+use std::{borrow::Cow, sync::LazyLock};
+
+use once_cell::sync::OnceCell;
+
+use rivet_host::HostBuffer;
+use rivet_pjrt::{BufferSpec, PjrtBuffer, PjrtClient, PjrtDType, PjrtDevice};
+
+use crate::{DType, Device, Error, LayoutRef, Result, Storage, Tensor};
+
 mod buffer;
 pub mod cache;
 #[cfg(feature = "cuda-13")]
 mod cuda;
 mod diagnostic;
 pub(crate) mod vendor_ffi;
-pub use vendor_ffi::VendorFfiRegistration;
+pub use crate::backend::xla::vendor_ffi::VendorFfiRegistration;
 mod lapack;
 
 mod preflight;
 mod primitive;
 
-use once_cell::sync::OnceCell;
-pub(crate) use primitive::{CompileRule, compiles, supported_dtypes};
-pub use primitive::{clear_primitive_cache, primitive_cache_info};
-use rivet_host::HostBuffer;
-use std::{borrow::Cow, sync::LazyLock};
-
-use crate::{DType, Device, Error, LayoutRef, Result, Storage, Tensor};
-
-use rivet_pjrt::{BufferSpec, PjrtBuffer, PjrtClient, PjrtDType, PjrtDevice};
-
+pub(crate) use crate::backend::xla::primitive::{CompileRule, compiles, supported_dtypes};
+pub use crate::backend::xla::primitive::{clear_primitive_cache, primitive_cache_info};
 macro_rules! dtype_mapping {
     ($($variant:ident),+) => {
         pub fn pjrt_dtype(dtype: DType) -> PjrtDType {
@@ -369,7 +371,7 @@ impl Tensor {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::backend::xla::*;
 
     #[test]
     fn eager_inputs_borrow_exact_storage_and_pack_views() -> Result<()> {

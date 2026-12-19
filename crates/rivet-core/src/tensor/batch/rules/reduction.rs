@@ -1,4 +1,4 @@
-use super::*;
+use crate::tensor::batch::rules::*;
 
 macro_rules! single_axis {
     ($($id:ident),+) => {$(

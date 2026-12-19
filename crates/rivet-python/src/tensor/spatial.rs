@@ -1,8 +1,9 @@
-use super::*;
 use rivet_core::{
     ConvOptions, GridPadding, GridSampleOptions, Pool2dOptions, ResizeMode, ResizeOptions,
     SpatialLayout,
 };
+
+use crate::tensor::*;
 
 #[derive(FromPyObject)]
 pub(super) enum Pair {

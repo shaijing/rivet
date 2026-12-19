@@ -9,8 +9,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
-use super::{cache_key, relative_path, valid_key};
 use crate::dataset::DatasetManifest;
+use crate::dataset::download::{cache_key, relative_path, valid_key};
 use crate::errors::{DataError, DataResult};
 
 const METADATA: &str = "download.json";

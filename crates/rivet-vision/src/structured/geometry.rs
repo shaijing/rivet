@@ -1,12 +1,13 @@
-use super::annotations::{BoxFormat, StructuredSample, convert_boxes};
+use rivet_core::{Device, Tensor};
+
 use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageSample};
+use crate::structured::annotations::{BoxFormat, StructuredSample, convert_boxes};
 use crate::transforms::spatial::remap::{SpatialRemap, remap_image};
 use crate::transforms::{
     AffineConfig, CropConfig, FlipConfig, InterpolationMode, LayoutConfig, PadConfig, PaddingMode,
     ResizeConfig,
 };
-use rivet_core::{Device, Tensor};
 
 pub(super) type Matrix = [[f64; 3]; 3];
 pub(super) fn image(sample: &StructuredSample) -> ImageSample {

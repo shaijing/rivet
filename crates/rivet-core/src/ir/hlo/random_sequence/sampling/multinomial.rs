@@ -1,4 +1,5 @@
-use super::*;
+use crate::ir::hlo::random_sequence::sampling::*;
+
 impl Lower<'_> {
     pub(super) fn multinomial(
         &mut self,

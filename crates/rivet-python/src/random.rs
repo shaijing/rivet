@@ -1,9 +1,12 @@
-use crate::{error::to_py_err, tensor::PyTensor};
+use std::sync::Mutex;
+
 use pyo3::{exceptions::PyValueError, prelude::*, types::PyList};
+
 use rivet_core::Generator;
 use rivet_data::{OpKey, RandomContext, SampleKey};
 use rivet_vision::pipeline::op::SampleContext;
-use std::sync::Mutex;
+
+use crate::{error::to_py_err, tensor::PyTensor};
 
 #[pyclass(name = "Generator", module = "rivet", frozen)]
 pub(crate) struct PyGenerator(Mutex<Generator>);

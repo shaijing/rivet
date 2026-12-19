@@ -1,5 +1,7 @@
-use super::*;
 use std::collections::{HashMap, HashSet};
+
+use crate::pipeline::graph::*;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KernelCapability {
     pub name: String,
@@ -927,7 +929,7 @@ fn element_count(properties: &ValueProperties) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::pipeline::graph::placement::*;
     use crate::pipeline::graph::{ImageNode, ImageOp, ImagePayload};
     #[test]
     fn unknown_logical_contiguity_accepts_concrete_writers_in_linear_and_dag_plans() {

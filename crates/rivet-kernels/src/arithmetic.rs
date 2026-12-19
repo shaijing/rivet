@@ -1,12 +1,13 @@
+use rayon::prelude::*;
+
+use crate::Number;
+
 pub fn round_integer(value: i128, scale: i128) -> i128 {
     let quotient = value / scale;
     let twice = 2 * (value % scale).abs();
     let adjust = twice > scale || (twice == scale && quotient % 2 != 0);
     (quotient + if adjust { value.signum() } else { 0 }) * scale
 }
-
-use crate::Number;
-use rayon::prelude::*;
 
 #[derive(Clone, Copy)]
 pub enum Division {

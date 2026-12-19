@@ -1,9 +1,11 @@
 //! Image transforms use HWC/CHW sample axes. The public NHWC/NCHW
 //! convenience paths map the same functions over the leading dimension.
-use super::{FlipDirection, NormalizeConfig, representation::normalize::affine_params};
-use crate::sample::ImageAxisOrder;
-use ImageAxisOrder::{Chw, Hwc};
+
 use rivet_core::{DType, Error, Result, Tensor, vmap};
+
+use crate::sample::ImageAxisOrder;
+use crate::sample::ImageAxisOrder::{Chw, Hwc};
+use crate::transforms::{FlipDirection, NormalizeConfig, representation::normalize::affine_params};
 
 fn invalid(reason: &'static str) -> Error {
     Error::InvalidArgument {

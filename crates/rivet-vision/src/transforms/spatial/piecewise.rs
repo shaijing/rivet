@@ -1,5 +1,6 @@
-use crate::transforms::{InterpolationMode, spatial::remap::SpatialRemap};
 use rivet_core::Generator;
+
+use crate::transforms::{InterpolationMode, spatial::remap::SpatialRemap};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PiecewiseAffineConfig {
@@ -180,7 +181,7 @@ impl SpatialRemap for TriangleGrid {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::transforms::spatial::piecewise::*;
 
     #[test]
     fn bounded_triangles_roundtrip_pixel_centers() {

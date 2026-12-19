@@ -1,8 +1,9 @@
 //! Channel permutation and conversion to RGB.
 
+use rivet_core::{DType, Tensor};
+
 use crate::errors::{VisionResult, invalid_argument};
 use crate::sample::image::ImageAxisOrder;
-use rivet_core::{DType, Tensor};
 
 pub(in crate::transforms) fn permute(
     input: &Tensor,
@@ -165,8 +166,9 @@ pub(in crate::transforms) fn convert_rgb(
 
 #[cfg(test)]
 mod rgb_tests {
-    use super::*;
     use rivet_core::Device;
+
+    use crate::transforms::representation::channels::*;
 
     #[test]
     fn rgb_modes_preserve_layout_and_strided_offsets() {

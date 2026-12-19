@@ -1,9 +1,10 @@
+use rivet_core::{DType, Device, Generator, Tensor};
+
 use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use crate::sample::image::{ImageAxisOrder, ImageSample};
 use crate::transforms::with_rgb_pixels;
-use rivet_core::{DType, Device, Generator, Tensor};
 
-pub use super::u8_color::{
+pub use crate::transforms::photometric::u8_color::{
     AutocontrastConfig, EqualizeConfig, InvertConfig, PosterizeConfig, SharpnessConfig,
     SolarizeConfig,
 };
@@ -492,14 +493,15 @@ impl RandomGrayscaleConfig {
 
 #[cfg(test)]
 mod tests {
-    use super::{
+    use rivet_core::{DType, Device, Tensor};
+    use rivet_data::random::{OpKey, RandomContext};
+
+    use crate::pipeline::op::SampleContext;
+    use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageSample};
+    use crate::transforms::photometric::color::{
         BrightnessConfig, ColorJitterConfig, ContrastConfig, GrayscaleConfig, HueConfig,
         RandomGrayscaleConfig,
     };
-    use crate::pipeline::op::SampleContext;
-    use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageSample};
-    use rivet_core::{DType, Device, Tensor};
-    use rivet_data::random::{OpKey, RandomContext};
 
     fn sample() -> ImageSample {
         ImageSample::Decoded(DecodedSample {

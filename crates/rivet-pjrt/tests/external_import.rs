@@ -1,5 +1,6 @@
-use rivet_pjrt::{BufferSpec, Error, PjrtClient, PjrtDType, Result};
 use std::sync::Arc;
+
+use rivet_pjrt::{BufferSpec, Error, PjrtClient, PjrtDType, Result};
 
 #[repr(align(64))]
 struct Data([u8; 16]);

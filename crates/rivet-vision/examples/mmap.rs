@@ -1,11 +1,12 @@
+use std::error::Error;
+use std::fs::File;
+use std::path::Path;
+
 use arrow::array::{Array, BinaryArray, StructArray};
 use arrow_buffer::Buffer;
 use arrow_ipc::reader::StreamDecoder;
 use bytes::Bytes;
 use memmap2::Mmap;
-use std::error::Error;
-use std::fs::File;
-use std::path::Path;
 
 fn mmap_arrow_file(path: impl AsRef<Path>) -> Result<Buffer, Box<dyn Error>> {
     let file = File::open(path)?;

@@ -611,7 +611,7 @@ pub(super) fn digest_file(path: &Path, expected_size: u64) -> io::Result<Option<
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::dataset::download::transfer::*;
 
     #[test]
     fn pruning_leaves_active_partial_and_removes_it_after_unlock() {

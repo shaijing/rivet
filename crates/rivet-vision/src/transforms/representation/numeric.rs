@@ -1,6 +1,7 @@
+use rivet_core::{DType, Tensor};
+
 use crate::errors::{VisionResult, invalid_argument};
 use crate::transforms::contiguous_values;
-use rivet_core::{DType, Tensor};
 
 fn wrapping_u8(value: f32) -> u8 {
     if value.is_finite() {
@@ -52,8 +53,9 @@ pub(in crate::transforms) fn cast_unscaled(input: &Tensor, dtype: DType) -> Visi
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use rivet_core::Device;
+
+    use crate::transforms::representation::numeric::*;
 
     #[test]
     fn unscaled_cast_truncates_wraps_and_reads_strides() {

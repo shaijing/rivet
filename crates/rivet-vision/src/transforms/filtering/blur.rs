@@ -11,6 +11,7 @@ fn filter_rows<T: rivet_core::TensorElement + Default>(
     write_row: impl Fn(usize, &mut [T]) + Sync,
 ) -> rivet_core::Result<rivet_core::Tensor> {
     use rayon::prelude::*;
+
     use rivet_core::{Storage, Tensor};
 
     let height = input.dims()[0];
@@ -207,9 +208,10 @@ impl GaussianBlurConfig {
 
 #[cfg(test)]
 mod tests {
-    use super::GaussianBlurConfig;
-    use crate::sample::image::{DecodedSample, ImageSample};
     use rivet_core::{DType, Device, Tensor};
+
+    use crate::sample::image::{DecodedSample, ImageSample};
+    use crate::transforms::filtering::blur::GaussianBlurConfig;
 
     #[test]
     fn gaussian_blur_materializes_and_preserves_shape_dtype() {
@@ -594,8 +596,9 @@ where
 
 #[cfg(test)]
 mod box_tests {
-    use super::*;
     use rivet_core::{Device, Tensor};
+
+    use crate::transforms::filtering::blur::*;
 
     fn direct(input: &Tensor, size: usize) -> Tensor {
         let area = size * size;
@@ -915,9 +918,10 @@ fn write_square<T: rivet_core::TensorElement + Into<f64> + Default>(
 
 #[cfg(test)]
 mod convolution_tests {
-    use super::*;
-    use crate::transforms::PaddingMode;
     use rivet_core::{Device, Tensor};
+
+    use crate::transforms::PaddingMode;
+    use crate::transforms::filtering::blur::*;
 
     #[test]
     fn parallel_filters_replay_serial_pixels_and_random_state() {

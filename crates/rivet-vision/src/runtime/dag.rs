@@ -1,15 +1,18 @@
 //! Bounded batch-morsel scheduling for executable DAGs. Nodes run in dependency
 //! order within each morsel; independent morsels execute on persistent workers.
-#[cfg(test)]
-use super::memory::ManagedMemorySnapshot;
-use super::{RuntimeResult, WorkItem, WorkerPool, runtime_error};
-use crate::runtime::memory::{ManagedMemoryBudget, MemoryReservation};
-use crate::runtime::schedule::{ExecutableGraph, GraphScratch, Morsel};
-use rivet_data::sampler::IndexSampler;
+
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use rivet_data::sampler::IndexSampler;
+
+use crate::runtime::memory::{ManagedMemoryBudget, MemoryReservation};
+use crate::runtime::schedule::{ExecutableGraph, GraphScratch, Morsel};
+use crate::runtime::{RuntimeResult, WorkItem, WorkerPool, runtime_error};
+
+#[cfg(test)]
+use crate::runtime::memory::ManagedMemorySnapshot;
 /// Per-morsel managed footprint, including allocation while the morsel runs.
 #[derive(Clone, Debug)]
 pub struct DagMemoryAdmission {
@@ -371,11 +374,12 @@ impl Drop for DagPipelineExecutor {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use rivet_data::sampler::SamplerPlan;
+
+    use crate::runtime::dag::*;
     use crate::runtime::schedule::{
         ExecutionLane, PhysicalNodeKind, PhysicalNodeSpec, PhysicalOperator,
     };
-    use rivet_data::sampler::SamplerPlan;
 
     struct Read {
         panic_at: Option<usize>,
@@ -450,9 +454,10 @@ mod tests {
     }
     #[test]
     fn bounded_tensor_results_keep_reservations_while_reordered() {
-        use crate::runtime::schedule::ExecutionValue;
         use std::sync::{Mutex, mpsc};
         use std::time::Duration;
+
+        use crate::runtime::schedule::ExecutionValue;
 
         struct GateFirst(Mutex<mpsc::Receiver<()>>);
         impl PhysicalOperator for GateFirst {

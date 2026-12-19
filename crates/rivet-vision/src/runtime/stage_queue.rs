@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex};
 
-use super::{RuntimeResult, runtime_error};
+use crate::runtime::{RuntimeResult, runtime_error};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StageQueueLimits {
@@ -189,9 +189,10 @@ impl<T> BoundedStageQueue<T> {
 
 #[cfg(test)]
 mod tests {
-    use super::{BoundedStageQueue, StageQueueLimits};
     use std::sync::mpsc;
     use std::time::Duration;
+
+    use crate::runtime::stage_queue::{BoundedStageQueue, StageQueueLimits};
 
     fn limits(items: usize, bytes: usize) -> StageQueueLimits {
         StageQueueLimits {

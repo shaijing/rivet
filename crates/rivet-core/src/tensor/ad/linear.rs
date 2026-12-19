@@ -1,8 +1,10 @@
 //! The linear part of a JVP. Every instruction has a forward action and
 //! its transpose. Only residual coefficients survive the primal evaluation.
-use super::{Tangent, invalid};
-use crate::{DType, Result, Shape, Tensor, TensorSpec};
+
 use std::sync::{Arc, Mutex};
+
+use crate::tensor::ad::{Tangent, invalid};
+use crate::{DType, Result, Shape, Tensor, TensorSpec};
 
 #[derive(Debug)]
 pub(super) enum Op {
@@ -572,7 +574,7 @@ impl Tangent {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::tensor::ad::linear::*;
 
     #[test]
     fn push_releases_a_shared_intermediate_only_after_its_last_use() -> Result<()> {

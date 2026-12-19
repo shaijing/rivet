@@ -1,13 +1,16 @@
 //! Python keeps a NumPy view alive. Every Rust borrow ends before the
 //! method returns, including when Python retains a returned flat view.
-use super::{PyHostBuffer, PyTensor, dtype_from_name};
-use crate::numpy::tensor_to_numpy;
+
 use half::{bf16, f16};
 use numpy::{
     PyArrayDescrMethods, PyArrayDyn, PyArrayMethods, PyUntypedArray, PyUntypedArrayMethods,
 };
 use pyo3::{exceptions::PyValueError, prelude::*, types::PyTuple};
+
 use rivet_core::{BufferMut, BufferRef, DType};
+
+use crate::numpy::tensor_to_numpy;
+use crate::tensor::{PyHostBuffer, PyTensor, dtype_from_name};
 
 fn invalid(err: impl std::fmt::Display) -> PyErr {
     PyValueError::new_err(err.to_string())
@@ -60,7 +63,7 @@ impl Dense {
                 }
             };
         }
-        rivet_core::host::for_each_dtype!(validate);
+        rivet_host::for_each_dtype!(validate);
         Err(invalid("unsupported buffer dtype"))
     }
 
@@ -180,7 +183,7 @@ methods!(
                 }
             };
         }
-        rivet_core::host::for_each_dtype!(copy);
+        rivet_host::for_each_dtype!(copy);
         Err(invalid("unsupported buffer dtype"))
     }
 );

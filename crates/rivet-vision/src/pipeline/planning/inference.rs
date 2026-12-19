@@ -1,15 +1,15 @@
 //! Vision-specific value-property inference and validation.
 
+use rivet_core::DType as CoreDType;
+
+use crate::errors::{VisionResult, invalid_pipeline};
 use crate::pipeline::graph::{
     AxisOrder, Contiguity, DataType, DeviceCut, DomainPropertiesValue, ImageNode, NodeKind,
     OperatorProperties, OperatorStage, PropertyInference, Representation, Residency, ShapeDim,
     ValueGranularity, ValueProperties, ValueShape,
 };
-use rivet_core::DType as CoreDType;
-
-use super::logical::FusionGroupPayload;
-use crate::errors::{VisionResult, invalid_pipeline};
 use crate::pipeline::op::{BatchConfig, ImageOp, IndexOp, PipelineImageState, SourceOp};
+use crate::pipeline::planning::logical::FusionGroupPayload;
 use crate::sample::image::ImageAxisOrder;
 
 /// Logical image semantics are independent of executor worker configuration.
@@ -260,7 +260,7 @@ pub(crate) fn infer_image_op(
         validate_rank(input, op.name())?;
     }
 
-    use PipelineImageState::{Decoded, Encoded};
+    use crate::pipeline::op::PipelineImageState::{Decoded, Encoded};
     let mut output = input.clone();
     match op {
         ImageOp::Callback(_) => {
@@ -1547,8 +1547,8 @@ fn merge_contiguity(a: Option<Contiguity>, b: Option<Contiguity>) -> Option<Cont
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::pipeline::graph::{DeviceClass, Mutability};
+    use crate::pipeline::planning::inference::*;
 
     fn decoded_properties(dtype: DataType) -> ValueProperties {
         image_properties(

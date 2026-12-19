@@ -1,9 +1,11 @@
 //! Dense masks, compaction and category counts. Dynamic result sizes come
 //! from the same specialization as the rest of the frozen graph.
-use super::*;
-use DType::{F64, I64, U8};
-use OpId::*;
+
 use rivet_pjrt::RuntimeCheck;
+
+use crate::DType::{F64, I64, U8};
+use crate::OpId::*;
+use crate::ir::hlo::*;
 
 impl LoweringCall<'_, '_> {
     pub(crate) fn mask_counts(self) -> Result<()> {

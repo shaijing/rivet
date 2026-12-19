@@ -1,6 +1,7 @@
 //! Rules with axis-dependent parameters. All helpers below operate in the
 //! parent frame on [batch, sample...] tensors, including shared operands.
-use super::{BatchRule, TransformContext};
+
+use crate::tensor::batch::{BatchRule, TransformContext};
 use crate::tensor::{resolve_axis, vmap::move_axis};
 use crate::{
     Error, PadMode, Result, Shape, Tensor, TensorElement, TensorIndex, bind, primitives as p,

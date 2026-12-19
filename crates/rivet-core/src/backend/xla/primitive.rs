@@ -1,11 +1,13 @@
 //! Single-primitive PJRT execution with layout-specialized CPU inputs.
-use super::{cache::Cache, client};
-use crate::tensor::ops::{Eager, infer::check_dtype};
-use crate::{DType, Device, Error, OpId, OpParams, Result, Tensor, TensorSpec};
-use rivet_pjrt::{PjrtExecutable, RuntimeCheck};
+
 use std::sync::LazyLock;
 
-use DType::*;
+use rivet_pjrt::{PjrtExecutable, RuntimeCheck};
+
+use crate::DType::*;
+use crate::backend::xla::{cache::Cache, client};
+use crate::tensor::ops::{Eager, infer::check_dtype};
+use crate::{DType, Device, Error, OpId, OpParams, Result, Tensor, TensorSpec};
 
 #[cfg(test)]
 fn shared_compiled_dtypes(id: OpId) -> &'static [DType] {
@@ -457,7 +459,7 @@ fn submit(
 mod fixtures;
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::backend::xla::primitive::*;
     use crate::{Device, IrKind, OpScalar};
 
     #[test]
@@ -495,7 +497,7 @@ mod tests {
     }
 
     fn check_device(device: Device) -> Result<()> {
-        use OpId::*;
+        use crate::OpId::*;
         // This fixture supplies the homogeneous 2x2 signatures of the
         // shared CPU/CUDA set. Structured CPU calls have per-op fixtures in
         // rivet-xla/tests/cpu_ops.rs and tests/test_xla_cpu_ops.py.

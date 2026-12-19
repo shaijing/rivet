@@ -1,11 +1,14 @@
 //! Tensor-leaf trees for loop regions and nested transform outputs.
-use super::PyTensor;
+
 use pyo3::{
     exceptions::{PyTypeError, PyValueError},
     prelude::*,
     types::{PyDict, PyList, PyTuple},
 };
+
 use rivet_core::Tensor;
+
+use crate::tensor::PyTensor;
 
 #[derive(Clone, PartialEq)]
 pub(super) enum Tree {

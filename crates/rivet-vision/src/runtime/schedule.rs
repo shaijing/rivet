@@ -1,15 +1,14 @@
 //! Morsel execution and scheduling for stages bound by data pipelines.
 
 use std::any::{Any, TypeId};
-
 use std::fmt;
 use std::mem::DropGuard;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::pipeline::graph::{DeviceClass, NodeId, ValueGranularity};
 use rivet_core::{DType, Tensor};
 
+use crate::pipeline::graph::{DeviceClass, NodeId, ValueGranularity};
 use crate::runtime::memory::KernelMemoryRequirements;
 use crate::runtime::{RuntimeError, RuntimeResult};
 
@@ -1230,7 +1229,7 @@ fn observe_graph_memory<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::runtime::schedule::*;
     fn stage(
         graph: &mut ExecutableGraph<()>,
         kind: PhysicalNodeKind,

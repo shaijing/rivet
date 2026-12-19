@@ -1,6 +1,7 @@
 //! Group reductions and inclusive prefix scans over statically known axes.
-use super::*;
-use OpId::*;
+
+use crate::OpId::*;
+use crate::ir::hlo::*;
 
 impl Lower<'_> {
     pub(super) fn identity(&mut self, ty: TypeHandle, d: DType, op: OpId) -> Value {
@@ -215,7 +216,7 @@ impl Lower<'_> {
         correction: usize,
         std_dev: bool,
     ) -> Result<(Value, Value)> {
-        use DType::F64;
+        use crate::DType::F64;
         let dims = shape
             .iter()
             .enumerate()

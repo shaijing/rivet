@@ -1,4 +1,5 @@
 //! A data context returns ordinary core generators for every consumer.
+
 use rivet_core::{DType, Device, Generator, Result, Tensor};
 use rivet_data::RandomContext;
 use rivet_data::sampler::permute;

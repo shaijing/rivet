@@ -1,8 +1,11 @@
 //! Vectorization rules operate on physical values in the parent transform.
-mod rules;
-use super::{Tensor, TensorRepr, TransformContext, TransformKind, ops::Eager, tracer::TraceValue};
+
+use crate::tensor::{
+    Tensor, TensorRepr, TransformContext, TransformKind, ops::Eager, tracer::TraceValue,
+};
 use crate::{Error, Result};
 
+mod rules;
 #[derive(Debug)]
 pub(super) struct BatchTracer {
     pub value: Tensor,

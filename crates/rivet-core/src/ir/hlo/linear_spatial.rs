@@ -1,7 +1,9 @@
 //! Standard StableHLO implementations of structured matrix and image operations.
-use super::*;
+
+use crate::OpId::*;
+use crate::ir::hlo::*;
 use crate::{MatrixSide, TriangularOptions};
-use OpId::*;
+
 mod solve;
 mod spatial;
 

@@ -1,5 +1,6 @@
 //! Storage-independent tensor metadata.
-use super::{DType, Device, Shape, Tensor};
+
+use crate::tensor::{DType, Device, Shape, Tensor};
 
 /// Logical shape, element type and device, independent of strides and storage.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -1,11 +1,12 @@
-mod decoded;
+use rivet_data::dataset::Dataset;
 
 use crate::errors::{VisionResult, invalid_argument};
 use crate::sample::image::EncodedImageSample;
 use crate::transforms::representation::decode_rgb;
-use rivet_data::dataset::Dataset;
 
-pub use decoded::{
+mod decoded;
+
+pub use crate::cache::decoded::{
     DecodedImageMemoryDataset, DenseImageMemoryDataset, PackedImageMemoryDataset,
     VariableImageMemoryDataset,
 };

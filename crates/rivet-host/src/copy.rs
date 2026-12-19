@@ -1,8 +1,10 @@
+use half::{bf16, f16};
+
 use crate::{
     AlignedBuffer, AlignedBufferBuilder, Error, HostBuffer, Result, StridedBufferRef,
     StridedLayoutRef as LayoutRef,
 };
-use half::{bf16, f16};
+
 fn checked_slice<T>(data: &[T], start: usize, end: usize) -> Result<&[T]> {
     data.get(start..end).ok_or(Error::StorageOutOfBounds)
 }

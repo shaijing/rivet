@@ -1,6 +1,7 @@
-use super::RNG_ALGORITHM_VERSION;
-use super::key::{OpKey, SampleKey};
 use rivet_core::{Generator, random::combine};
+
+use crate::random::RNG_ALGORITHM_VERSION;
+use crate::random::key::{OpKey, SampleKey};
 
 pub const DOMAIN_SAMPLER: u64 = 0x5341_4D50_4C45_5201;
 pub const DOMAIN_TRANSFORM: u64 = 0x5452_414E_5346_4D01;
@@ -78,7 +79,9 @@ impl RandomContext {
 
 #[cfg(test)]
 mod tests {
-    use super::{DOMAIN_SAMPLER, DOMAIN_TENSOR, DOMAIN_TRANSFORM, RandomContext, RandomDomain};
+    use crate::random::context::{
+        DOMAIN_SAMPLER, DOMAIN_TENSOR, DOMAIN_TRANSFORM, RandomContext, RandomDomain,
+    };
     use crate::random::{OpKey, RNG_ALGORITHM_VERSION, SampleKey};
 
     #[test]

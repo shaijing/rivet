@@ -4,9 +4,10 @@ use std::fmt::Write;
 use anstyle::{AnsiColor, Style};
 use anyhow::{Context, Result, bail};
 use comfy_table::{Cell, Table, TableComponent, presets::NOTHING};
-use rivet_data::dataset::{DatasetEntry, DownloadFormat};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+
+use rivet_data::dataset::{DatasetEntry, DownloadFormat};
 
 #[derive(Serialize)]
 pub(crate) struct Row<'a> {
@@ -293,7 +294,7 @@ pub(crate) fn table(rows: &[Row<'_>], color: bool) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::catalog::*;
 
     #[test]
     fn table_aligns_wide_dataset_names() {

@@ -1,6 +1,7 @@
-use super::VolumeSample;
-use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use rivet_core::Tensor;
+
+use crate::errors::{VisionResult, invalid_argument, invalid_shape};
+use crate::volume::VolumeSample;
 
 impl VolumeSample {
     /// Reorient output DHW axes by permuting input axes and then reflecting

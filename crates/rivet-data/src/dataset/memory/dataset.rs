@@ -1,6 +1,7 @@
+use std::sync::Arc;
+
 use crate::dataset::source::{Dataset, validate_indices};
 use crate::errors::DataResult;
-use std::sync::Arc;
 
 /// An eagerly materialized, read-only dataset.
 ///
@@ -57,7 +58,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::dataset::memory::dataset::*;
 
     #[test]
     fn get_many_preserves_order() {

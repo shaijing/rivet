@@ -1,9 +1,10 @@
 //! Fold is the scatter-add adjoint of unfold. For resize and adaptive pooling,
 //! generate only per-axis geometry, never an image-sized host index table.
-use super::*;
-use crate::{GridPadding, GridSampleOptions, ResizeMode, ResizeOptions, SpatialLayout};
-use DType::{F64, I64};
-use SpatialLayout::ChannelsLast;
+
+use crate::DType::{F64, I64};
+use crate::SpatialLayout::ChannelsLast;
+use crate::ir::hlo::linear_spatial::*;
+use crate::{GridPadding, GridSampleOptions, ResizeMode, ResizeOptions};
 
 impl LoweringCall<'_, '_> {
     pub(crate) fn image(self) -> Result<()> {

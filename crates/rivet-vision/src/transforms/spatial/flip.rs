@@ -1,8 +1,10 @@
+use image::imageops::{flip_horizontal, flip_vertical};
+
+use rivet_core::{DType, Generator, Tensor};
+
 use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageSample};
 use crate::transforms::{from_rgb_image, into_rgb_image, with_rgb_pixels};
-use image::imageops::{flip_horizontal, flip_vertical};
-use rivet_core::{DType, Generator, Tensor};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FlipDirection {
@@ -243,13 +245,14 @@ fn flip_decoded(
 
 #[cfg(test)]
 mod tests {
-    use super::FlipConfig;
-    use super::RandomHorizontalFlipConfig;
+    use rivet_core::{Device, Tensor};
+    use rivet_data::random::{OpKey, RandomContext};
+
     use crate::pipeline::op::SampleContext;
     use crate::sample::image::ImageSample::Decoded;
     use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageSample};
-    use rivet_core::{Device, Tensor};
-    use rivet_data::random::{OpKey, RandomContext};
+    use crate::transforms::spatial::flip::FlipConfig;
+    use crate::transforms::spatial::flip::RandomHorizontalFlipConfig;
 
     /// 2x2 RGB image with asymmetric content so a flip is observable.
     fn asymmetric_image() -> DecodedSample {

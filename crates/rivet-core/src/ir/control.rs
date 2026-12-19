@@ -1,11 +1,13 @@
 //! Closed, typed subprograms. Region arguments consist of carry leaves
 //! followed by the live lexical captures, in first-use order.
-use super::*;
-use crate::{DType, Device, backend::xla};
+
 use std::{
     ops::Range,
     sync::{Arc, LazyLock},
 };
+
+use crate::ir::*;
+use crate::{DType, Device, backend::xla};
 
 #[derive(Clone)]
 pub(super) enum Instruction {
@@ -313,7 +315,7 @@ impl FrozenProgram {
     }
 
     fn required_inputs(&self, outputs: &[bool]) -> Vec<bool> {
-        use OpId::*;
+        use crate::OpId::*;
         let mut needed = vec![false; self.specs.len()];
         for (&i, &live) in self.outputs.iter().zip(outputs) {
             needed[i] |= live;
@@ -365,7 +367,7 @@ impl FrozenProgram {
     // Only speculate total operations on inactive lanes. A counted scan
     // always executes the same steps for all lanes, including checked writes.
     pub(crate) fn can_vectorize(&self, uniform: bool) -> bool {
-        use OpId::*;
+        use crate::OpId::*;
         self.steps.iter().all(|op| {
             let Instruction::Primitive(s) = op else {
                 return false;

@@ -1,7 +1,9 @@
 //! Weak scalar arguments are a tracing property. Promotion becomes an
 //! explicit Cast in the program and needs no runtime metadata.
-use crate::{DType, Result, Tensor, TensorId};
+
 use std::cell::{Cell, RefCell};
+
+use crate::{DType, Result, Tensor, TensorId};
 
 thread_local! {
     static DEPTH: Cell<usize> = const { Cell::new(0) };

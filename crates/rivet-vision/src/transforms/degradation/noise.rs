@@ -1,6 +1,7 @@
+use rivet_core::{DType, Generator, LayoutRef, Tensor, TensorElement};
+
 use crate::errors::{VisionResult, invalid_argument};
 use crate::transforms::contiguous_values;
-use rivet_core::{DType, Generator, LayoutRef, Tensor, TensorElement};
 
 pub(in crate::transforms) fn validate_gaussian_noise(mean: f64, sigma: f64) -> VisionResult<()> {
     if !mean.is_finite() || !sigma.is_finite() || sigma < 0.0 {
@@ -142,8 +143,9 @@ pub fn shot_noise(input: &Tensor, intensity: f32, rng: &mut Generator) -> Vision
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use rivet_core::Device;
+
+    use crate::transforms::degradation::noise::*;
 
     #[test]
     fn shot_noise_scales_each_strided_pixel_and_clips() {

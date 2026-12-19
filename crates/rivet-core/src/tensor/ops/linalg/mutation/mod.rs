@@ -1,11 +1,13 @@
 //! Convert tensor operands into linear algebra inputs and publish results.
+
 use rivet_host::StridedBufferRef;
 use rivet_kernels::linalg::Blas;
-mod writes;
+
 use crate::{
     Error, ExclusiveTensor, MatrixSide, Result, Shape, Tensor, TensorElement, TriangularOptions,
 };
 
+mod writes;
 // Specialize the scalar once outside the hot loop.
 macro_rules! linear {
     ($dtype:expr, $op:expr, $fun:ident $(, $arg:expr)* $(,)?) => {
@@ -72,5 +74,5 @@ pub(crate) fn update_scale<T: Blas>(tensor: &mut ExclusiveTensor, alpha: f64) ->
 
 mod batch;
 mod extensions;
-pub(crate) use batch::*;
-pub(crate) use extensions::*;
+pub(crate) use crate::tensor::ops::linalg::mutation::batch::*;
+pub(crate) use crate::tensor::ops::linalg::mutation::extensions::*;

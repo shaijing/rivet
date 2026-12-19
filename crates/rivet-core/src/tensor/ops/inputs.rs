@@ -1,7 +1,9 @@
 //! Visit tensor operands before eager execution, including optional operands,
 //! index tensors and immutable inputs to exclusive updates.
-use crate::{AdvancedIndex, ExclusiveTensor, Result, Tensor, TransformFrame};
+
 use std::borrow::Borrow;
+
+use crate::{AdvancedIndex, ExclusiveTensor, Result, Tensor, TransformFrame};
 
 /// Input contract for typed binding. Implementations must check every tensor
 /// operand before a kernel can read data, write a destination or draw samples.

@@ -1,8 +1,10 @@
-use crate::error::to_py_err;
 use half::f16;
 use numpy::{PY_ARRAY_API, PyArrayDescrMethods, PyArrayDyn, PyArrayMethods, dtype, npyffi};
 use pyo3::{exceptions::PyValueError, prelude::*};
+
 use rivet_core::{DType, Device, Tensor};
+
+use crate::error::to_py_err;
 
 pub(crate) fn tensor_from_numpy(value: &Bound<'_, PyAny>) -> PyResult<Tensor> {
     tensor_from_numpy_on(value, Device::Cpu)
@@ -138,9 +140,11 @@ pub(crate) fn tensor_to_numpy(py: Python<'_>, tensor: Tensor) -> PyResult<Py<PyA
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use numpy::PyUntypedArrayMethods;
+
     use rivet_core::Device;
+
+    use crate::numpy::*;
 
     #[test]
     fn numpy_export_keeps_permute_narrow_and_broadcast_zero_copy() {

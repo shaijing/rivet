@@ -10,38 +10,40 @@ pub mod representation;
 pub mod spatial;
 pub mod tensor;
 
-pub use degradation::{
+pub use crate::transforms::degradation::{
     AdditiveDistribution, AdditiveNoiseConfig, AnnotationArtifactsConfig, ArtifactElement,
     AtmosphericFogConfig, FogDepthMode, NoiseSharing, RainType, RandomFogConfig,
     RandomGravelConfig, RandomRainConfig, RandomSnowConfig, SnowMethod, SpatterConfig, SpatterMode,
     gaussian_noise, shot_noise,
 };
-pub use filtering::{
+pub use crate::transforms::filtering::{
     DiffusionAlgorithm, DitherMethod, DitheringConfig, EnhanceMode, GaussianBlurConfig,
     LinearTransformationConfig, MorphologicalConfig, MorphologicalOperation, PixelSpreadConfig,
     RandomGaussianBlurConfig, SuperpixelsConfig,
 };
-pub use occlusion::{
+pub use crate::transforms::occlusion::{
     ChannelDropoutConfig, ChannelDropoutFill, EraseConfig, EraseRegion, ErasingValue,
     GridMaskConfig, PixelDropoutConfig, RandomErasingConfig, StripLength, XyMaskingConfig,
 };
-pub(crate) use occlusion::{replace_spatial_pixels, sample_coarse_dropout, sample_grid_dropout};
-pub use photometric::{
+pub(crate) use crate::transforms::occlusion::{
+    replace_spatial_pixels, sample_coarse_dropout, sample_grid_dropout,
+};
+pub use crate::transforms::photometric::{
     AutocontrastConfig, BrightnessConfig, ColorJitterConfig, ColorJitterParams, ColorizeConfig,
     ContrastConfig, DistributionMode, EqualizeConfig, FdaConfig, GammaConfig, GrayscaleConfig,
     HEStainConfig, HistogramMatchingConfig, HueConfig, InvertConfig,
     PixelDistributionAdaptationConfig, PosterizeConfig, RandomGrayscaleConfig, ReferenceImages,
     SaturationConfig, SharpnessConfig, SolarizeConfig, StainBasis, StainResidual,
 };
-pub use policy::{
+pub use crate::transforms::policy::{
     AugMixConfig, AugMixPlan, AugmentOp, AugmentStep, AutoAugmentConfig, AutoAugmentPolicy,
     RandAugmentConfig, TrivialAugmentWideConfig,
 };
-pub use representation::{
+pub use crate::transforms::representation::{
     ConvertImageDtypeConfig, DecodeImageConfig, LayoutConfig, NormalizeConfig,
 };
-pub use spatial::PaddingMode;
-pub use spatial::{
+pub use crate::transforms::spatial::PaddingMode;
+pub use crate::transforms::spatial::{
     AffineConfig, ArbitraryRotateConfig, CenterCropConfig, CropAndPadConfig, CropConfig,
     CropPadAmounts, CropRegion, ElasticTransformConfig, FiveCropConfig, FlipConfig, FlipDirection,
     GridDistortionConfig, GridElasticDeformConfig, InterpolationMode, LetterBoxConfig,
@@ -52,18 +54,20 @@ pub use spatial::{
     ResizeConfig, RotateConfig, RotationAngle, SafeRotateConfig, SquareSymmetry, TenCropConfig,
     ThinPlateSplineConfig, WaterRefractionConfig,
 };
-pub(crate) use spatial::{
+pub(crate) use crate::transforms::spatial::{
     homography, pillow_affine_map, quarter_turn, rotation_inverse, sample_border_crop, sample_scale,
 };
 
 mod rgb;
-pub(crate) use rgb::{
+pub(crate) use crate::transforms::rgb::{
     contiguous_values, from_rgb_image, into_rgb_image, logical_offset, require_u8_hwc,
     with_rgb_pixels,
 };
 
 mod v2;
-pub use degradation::{LensFlareConfig, RandomSunFlareConfig};
-pub use filtering::AdvancedBlurConfig;
-pub use photometric::{IlluminationEffect, IlluminationMode, RandomShadowConfig};
-pub use v2::V2Config;
+pub use crate::transforms::degradation::{LensFlareConfig, RandomSunFlareConfig};
+pub use crate::transforms::filtering::AdvancedBlurConfig;
+pub use crate::transforms::photometric::{
+    IlluminationEffect, IlluminationMode, RandomShadowConfig,
+};
+pub use crate::transforms::v2::V2Config;

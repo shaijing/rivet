@@ -1,15 +1,18 @@
 //! Numeric-only persistence. Files are always decoded into owned storage.
 //! Serialization visits logical elements, never the parent bytes of a crop.
-use super::Tensor;
-use crate::{DType, Device, Error, Result, Shape};
-use py_literal::Value;
-use safetensors::tensor::{Dtype, SafeTensors, TensorView, serialize_to_file};
+
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::Path;
+
+use py_literal::Value;
+use safetensors::tensor::{Dtype, SafeTensors, TensorView, serialize_to_file};
 use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
+
+use crate::tensor::Tensor;
+use crate::{DType, Device, Error, Result, Shape};
 
 type Archive = BTreeMap<String, Tensor>;
 

@@ -1,7 +1,8 @@
-use super::{VolumeInterpolation, VolumeSample, resample::IntoVolumeFloat};
-use crate::errors::{VisionResult, invalid_argument};
 use rivet_core::Generator;
 use rivet_core::{DType, Tensor, TensorElement};
+
+use crate::errors::{VisionResult, invalid_argument};
+use crate::volume::{VolumeInterpolation, VolumeSample, resample::IntoVolumeFloat};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VolumeBorder {
@@ -356,8 +357,9 @@ fn weighted<T: IntoVolumeFloat>(weights: &[f64; 8], sample: impl Fn(usize) -> T)
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use rivet_core::Device;
+
+    use crate::volume::warp::*;
 
     fn row(y: usize, z: usize) -> impl Fn(usize) -> [f64; 3] {
         move |x| {

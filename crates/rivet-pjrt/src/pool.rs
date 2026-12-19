@@ -2,13 +2,16 @@
 //! The CPU plugin accepts donated parameters, not a destination pointer.
 //! Give each eligible result a private, otherwise unused parameter. XLA
 //! assigns its storage to the result, even on the first (cold) execution.
-use crate::{BufferSpec, PjrtClient, PjrtDevice, PjrtExecutable, Result};
-use ryft_pjrt::{Buffer, BufferSpecification, ExecutionInput};
+
 use std::{
     collections::VecDeque,
     fmt::Write,
     sync::{Arc, Mutex},
 };
+
+use ryft_pjrt::{Buffer, BufferSpecification, ExecutionInput};
+
+use crate::{BufferSpec, PjrtClient, PjrtDevice, PjrtExecutable, Result};
 
 /// Minimum CPU output size for reuse. Avoid extra PJRT arguments for tiny operations.
 pub const MIN_REUSE_BYTES: usize = 64 * 1024;
@@ -187,7 +190,7 @@ fn destinations(text: &str, sizes: impl Iterator<Item = usize>) -> Option<(Strin
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::pool::*;
 
     #[test]
     fn cpu_pool_preserves_live_handles_and_reuses_the_same_address() -> Result<()> {

@@ -1,27 +1,8 @@
 //! Trace typed primitive calls into Pliron and replay verified single-block functions.
 //! Context-bound handles never enter tensors or the frozen execution plan.
-mod captures;
-pub(crate) mod control;
-use control::{Control, Instruction};
-pub(crate) use dialect::options::pack;
-pub(crate) use dialect::options::{unpack, write_fields};
-mod lowering;
-pub use hlo::LoweringCall;
-pub(crate) use lowering::dtypes;
-pub use lowering::{
-    LoweringPlan, LoweringPolicy, LoweringRegistration, LoweringRule, LoweringStrategy,
-};
 
-mod dialect;
-pub(crate) mod hlo;
-pub(crate) use hlo::view_module;
-pub use hlo::{LoweringContext, LoweringTarget};
-pub(crate) mod rules;
-use crate::{
-    DiffValue, Error, OpId, OpParams, Result, Tensor, TensorId, TensorSpec,
-    TransformContext as Trace, TransformFrame, TransformKind,
-};
-use dialect::{Capture, Return, Slot, tensor_type};
+use std::collections::HashMap;
+
 use pliron::{
     builtin::{attributes::TypeAttr, ops::FuncOp, types::FunctionType},
     context::{Context, Ptr},
@@ -33,9 +14,31 @@ use pliron::{
     r#type::{TypeHandle, Typed},
     value::Value,
 };
-use std::collections::HashMap;
 
-pub(crate) use rules::{IrRegistration, IrRule, declare};
+use crate::ir::control::{Control, Instruction};
+use crate::ir::dialect::{Capture, Return, Slot, tensor_type};
+use crate::{
+    DiffValue, Error, OpId, OpParams, Result, Tensor, TensorId, TensorSpec,
+    TransformContext as Trace, TransformFrame, TransformKind,
+};
+
+mod captures;
+pub(crate) mod control;
+pub(crate) use crate::ir::dialect::options::pack;
+pub(crate) use crate::ir::dialect::options::{unpack, write_fields};
+mod lowering;
+pub use crate::ir::hlo::LoweringCall;
+pub(crate) use crate::ir::lowering::dtypes;
+pub use crate::ir::lowering::{
+    LoweringPlan, LoweringPolicy, LoweringRegistration, LoweringRule, LoweringStrategy,
+};
+
+mod dialect;
+pub(crate) mod hlo;
+pub(crate) use crate::ir::hlo::view_module;
+pub use crate::ir::hlo::{LoweringContext, LoweringTarget};
+pub(crate) mod rules;
+pub(crate) use crate::ir::rules::{IrRegistration, IrRule, declare};
 
 pub(crate) fn invalid(s: &str) -> Error {
     Error::Ir(s.into())
@@ -719,9 +722,10 @@ impl FrozenProgram {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::{DType, Device, PRIMITIVES};
     use pliron::{irfmt::parsers::spaced, parsable::parse_from_str};
+
+    use crate::ir::*;
+    use crate::{DType, Device, PRIMITIVES};
 
     #[test]
     fn directly_staged_names_identify_the_registered_primitive() {

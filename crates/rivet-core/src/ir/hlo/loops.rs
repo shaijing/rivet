@@ -1,5 +1,6 @@
 //! Shared builder for StableHLO loops in higher-order and primitive lowerings.
-use super::*;
+
+use crate::ir::hlo::*;
 
 impl Lower<'_> {
     /// Build the condition first, then the body using the same carry signature.

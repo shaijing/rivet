@@ -1,10 +1,11 @@
-use super::{ExecutionKind, ImageOp, PipelineImageState};
+use rivet_core::{DType, Generator};
+use rivet_data::random::OpKey;
+
 use crate::errors::{VisionResult, invalid_argument, invalid_pipeline};
 use crate::pipeline::op::SampleContext;
 use crate::pipeline::op::choice::{choice_cumulative_weights, choose_branch};
+use crate::pipeline::op::image::{ExecutionKind, ImageOp, PipelineImageState};
 use crate::sample::image::{ImageAxisOrder, ImageSample};
-use rivet_core::{DType, Generator};
-use rivet_data::random::OpKey;
 
 impl ImageOp {
     pub fn apply(

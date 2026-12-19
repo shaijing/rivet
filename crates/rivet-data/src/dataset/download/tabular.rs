@@ -6,7 +6,7 @@ use std::{fs, io};
 use serde_json::json;
 use walkdir::WalkDir;
 
-use super::{
+use crate::dataset::download::{
     DataFiles, DownloadOptions, cache_key, lock_preparation, publish_derived, relative_path,
     write_raw_link,
 };

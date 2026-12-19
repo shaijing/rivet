@@ -79,8 +79,8 @@ impl Eager<[&Tensor; 1], &[usize]> for primitives::Flip {
                 origin += (n - 1) * step;
             }
         }
-        let inc = crate::host::StridedIndex::new(x.dims(), &forward, origin);
-        let dec = crate::host::StridedIndex::new(x.dims(), &reverse, 0);
+        let inc = rivet_host::StridedIndex::new(x.dims(), &forward, origin);
+        let dec = rivet_host::StridedIndex::new(x.dims(), &reverse, 0);
         numeric_type!(x.dtype(), |T| {
             let data = x.storage()?.as_slice::<T>()?;
             Tensor::from_exact_iter(inc.zip(dec).map(|(a, b)| data[a - b]), x.dims(), x.device())

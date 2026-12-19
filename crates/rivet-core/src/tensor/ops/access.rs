@@ -1,10 +1,11 @@
+use std::sync::Arc;
+
 use crate::BufferView;
 use crate::tensor::ops::Eager;
 use crate::tensor::{ExclusiveTensor, Tensor, Tensor_, TensorId, TensorRepr};
 use crate::{DType, Error, LayoutRef, Result, TensorElement};
 use crate::{Storage, StorageLayout};
 use crate::{bind, primitives};
-use std::sync::Arc;
 
 crate::tensor::ops::define_ops! { Access;
     298: FlattenAll => Tensor::flatten_all, Composite, Fixed(1) -> Tensor [] => view eager(shared all) host(all) jvp(Linear) batch(Reshape) ir(Plain "rivet.flatten_all") lowering(StableHlo);

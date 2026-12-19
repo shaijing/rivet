@@ -1,14 +1,16 @@
 //! Stateless typed CPU and CUDA custom calls. Device pointers are valid only during the call.
-use crate::{Error, PjrtClient, PjrtDevice, Result};
-pub use ryft_pjrt::extensions::ffi::{
-    FfiAttribute, FfiBuffer, FfiBufferType, FfiCallFrame, FfiError, FfiExecutionContext, FfiInput,
-    FfiOutput, FfiStream, XLA_FFI_Handler as CpuCallback,
-};
+
 use ryft_pjrt::extensions::ffi::{
     FfiExecutionStage, FfiHandler, FfiHandlerTraits, FfiTypeId, XLA_FFI_CallFrame, XLA_FFI_Error,
 };
 
+use crate::{Error, PjrtClient, PjrtDevice, Result};
+
 pub use CpuCallback as CudaCallback;
+pub use ryft_pjrt::extensions::ffi::{
+    FfiAttribute, FfiBuffer, FfiBufferType, FfiCallFrame, FfiError, FfiExecutionContext, FfiInput,
+    FfiOutput, FfiStream, XLA_FFI_Handler as CpuCallback,
+};
 
 pub trait CpuHandler {
     const NAME: &'static str;

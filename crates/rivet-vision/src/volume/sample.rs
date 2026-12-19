@@ -1,5 +1,6 @@
-use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use rivet_core::{DType, Tensor};
+
+use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 
 #[derive(Clone, Debug)]
 pub struct VolumeSample {

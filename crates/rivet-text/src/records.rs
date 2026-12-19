@@ -1,14 +1,17 @@
-use crate::errors::{TextResult, invalid};
-use crate::{TextColumns, TextFileDataset, TextFileOptions, TextSample};
-use calamine::{Data, Reader, open_workbook_auto_from_rs};
-use flate2::read::MultiGzDecoder;
-use rivet_data::dataset::memory::MemoryDataset;
-use rivet_data::dataset::source::{Dataset, SourceCapabilities};
-use rivet_data::errors::DataResult;
-use serde_json::Value;
 use std::fs::File;
 use std::io::{self, BufReader, Cursor, Read};
 use std::path::Path;
+
+use calamine::{Data, Reader, open_workbook_auto_from_rs};
+use flate2::read::MultiGzDecoder;
+use serde_json::Value;
+
+use rivet_data::dataset::memory::MemoryDataset;
+use rivet_data::dataset::source::{Dataset, SourceCapabilities};
+use rivet_data::errors::DataResult;
+
+use crate::errors::{TextResult, invalid};
+use crate::{TextColumns, TextFileDataset, TextFileOptions, TextSample};
 
 #[derive(Clone, Debug, Default)]
 pub struct TextRecordsOptions {

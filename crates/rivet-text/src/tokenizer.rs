@@ -1,4 +1,5 @@
 use std::path::Path;
+
 use tokenizers::pipeline::{Input, Inputs, PipelineTokenizer};
 
 use crate::errors::{TextResult, invalid, tokenizer_error};

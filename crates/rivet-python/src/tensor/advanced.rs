@@ -1,5 +1,6 @@
-use super::*;
 use rivet_core::{AdvancedIndex, TensorDimIter};
+
+use crate::tensor::*;
 
 fn index_error(error: Error) -> PyErr {
     match error {

@@ -1,9 +1,11 @@
 //! Dense row-major views. The shape and storage are borrowed together.
+
+use half::{bf16, f16};
+
 use crate::{
     AlignedBuffer, AlignedBufferBuilder, BufferView, BufferViewMut, DType, Error, HostBuffer,
     Result, WithDType,
 };
-use half::{bf16, f16};
 
 mod private {
     pub trait Sealed {}

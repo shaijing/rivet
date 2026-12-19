@@ -1,7 +1,8 @@
-use super::StructuredSample;
+use rivet_core::{DType, Generator, Tensor, TensorElement};
+
 use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use crate::sample::image::ImageAxisOrder;
-use rivet_core::{DType, Generator, Tensor, TensorElement};
+use crate::structured::StructuredSample;
 
 #[derive(Clone, Debug)]
 pub struct OverlayElement {

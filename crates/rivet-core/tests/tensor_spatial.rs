@@ -4,6 +4,7 @@ use rivet_core::{
     SpatialLayout::{ChannelsFirst, ChannelsLast},
     Tensor,
 };
+
 const CPU: Device = Device::Cpu;
 
 #[test]

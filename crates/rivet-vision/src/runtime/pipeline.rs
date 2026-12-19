@@ -4,14 +4,13 @@ use std::sync::Arc;
 
 use rivet_data::sampler::IndexSampler;
 
-use super::schedule::StageId;
+use crate::runtime::reorder::PrefetchCoordinator;
+use crate::runtime::schedule::StageId;
 use crate::runtime::schedule::{
     ExecutableGraph, ExecutionLane, KernelStage, PhysicalNodeKind, PhysicalNodeSpec, TransferKind,
 };
-
-use super::reorder::PrefetchCoordinator;
-use super::stages::{PersistentStageGraph, StageNodes};
-use super::{RuntimeError, RuntimeResult, StageQueueLimits, WorkerPool, runtime_error};
+use crate::runtime::stages::{PersistentStageGraph, StageNodes};
+use crate::runtime::{RuntimeError, RuntimeResult, StageQueueLimits, WorkerPool, runtime_error};
 
 /// Domain callbacks used by the physical pipeline executor. The executor owns
 /// sampling order, source-to-worker dispatch, prefetch, result ordering, and
@@ -860,13 +859,15 @@ fn default_graph(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::pipeline::graph::DeviceClass;
-    use crate::runtime::schedule::TransferKind;
-    use rivet_data::sampler::SamplerPlan;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::thread;
     use std::time::Duration;
+
+    use rivet_data::sampler::SamplerPlan;
+
+    use crate::pipeline::graph::DeviceClass;
+    use crate::runtime::pipeline::*;
+    use crate::runtime::schedule::TransferKind;
 
     #[derive(Default)]
     struct OverlapProbe {

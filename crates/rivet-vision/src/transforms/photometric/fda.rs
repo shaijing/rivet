@@ -1,7 +1,9 @@
+use rustfft::num_complex::Complex64;
+
+use rivet_core::{DType, Generator, Tensor, TensorElement};
+
 use crate::errors::{VisionResult, invalid_argument};
 use crate::transforms::{ReferenceImages, contiguous_values, degradation::frequency::Fft2};
-use rivet_core::{DType, Generator, Tensor, TensorElement};
-use rustfft::num_complex::Complex64;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct FdaConfig {

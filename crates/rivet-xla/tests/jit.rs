@@ -1,6 +1,7 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use rivet_core::{Device, Tensor, TransformContext, TransformKind, grad, make_ir};
 use rivet_xla::{Result, XlaClient, jit};
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 fn scalar(x: f32) -> rivet_core::Result<Tensor> {
     Tensor::from_vec(vec![x], (), &Device::Cpu)

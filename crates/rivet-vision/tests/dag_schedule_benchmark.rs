@@ -1,14 +1,16 @@
 //! Run with cargo test --release -p rivet-vision --test dag_schedule_benchmark -- --ignored --nocapture.
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
+use std::sync::Arc;
+use std::time::Instant;
+
 use rivet_data::sampler::{IndexSampler, SamplerPlan};
 use rivet_vision::runtime::schedule::{
     ExecutableGraph, ExecutionLane, KernelStage, Morsel, PhysicalNodeKind, PhysicalNodeSpec,
     PhysicalOperator,
 };
 use rivet_vision::runtime::{DagPipelineExecutor, RuntimeResult};
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::Cell;
-use std::sync::Arc;
-use std::time::Instant;
 
 thread_local! {
     static ALLOCATIONS: Cell<Option<usize>> = const { Cell::new(None) };

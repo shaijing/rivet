@@ -1,6 +1,7 @@
+use rivet_core::{Tensor, TensorElement};
+
 use crate::errors::{VisionResult, invalid_argument};
 use crate::sample::image::ImageAxisOrder;
-use rivet_core::{Tensor, TensorElement};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MorphologicalOperation {
@@ -276,8 +277,9 @@ fn write_sliding<T: TensorElement + PartialOrd, const DILATE: bool>(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use rivet_core::Device;
+
+    use crate::transforms::filtering::morphology::*;
 
     #[test]
     fn even_ellipse_preserves_asymmetric_anchor() {

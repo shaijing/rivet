@@ -1,7 +1,6 @@
 //! Rivet's logical tensor dialect. Device placement belongs to the signature.
-pub(super) mod options;
-use crate::{DType, TensorSpec};
-use options::TriangleFlags;
+
+use pliron::{attribute::AttributeDict, builtin::attributes::StringAttr, ident};
 use pliron::{
     builtin::{
         op_interfaces::{IsTerminatorInterface, NOpdsInterface, NResultsInterface},
@@ -12,6 +11,12 @@ use pliron::{
     r#type::TypeHandle,
 };
 
+use crate::ir::dialect::options::TriangleFlags;
+use crate::ir::invalid;
+use crate::{DType, TensorSpec};
+use crate::{OpParams, OpScalar, Result};
+
+pub(super) mod options;
 #[pliron_type(
     name = "rivet.tensor",
     format = "`<` $element ` [` vec($dims, CharSpace(`,`)) ` ]>`",
@@ -83,10 +88,6 @@ pub(super) struct ShapeAttr(pub Vec<i64>);
 )]
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) struct Bits(pub Vec<u64>);
-
-use super::invalid;
-use crate::{OpParams, OpScalar, Result};
-use pliron::{attribute::AttributeDict, builtin::attributes::StringAttr, ident};
 
 pub(crate) fn scalar_bits(s: OpScalar) -> u64 {
     match s {

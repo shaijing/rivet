@@ -1,4 +1,4 @@
-use super::*;
+use crate::ir::hlo::index_order::*;
 
 impl Lower<'_> {
     fn offset_add(&mut self, base: Value, pos: Value, stride: i64) -> Value {

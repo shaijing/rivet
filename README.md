@@ -432,6 +432,15 @@ operators, migrated augmentation policies and remaining interface gaps.
 - `rivet-vision` — image datasets, transforms, batching, and data loaders.
 - `rivet-python` — Python bindings built with PyO3.
 
+Within the workspace, use `crate::` for imports from the current crate and
+the dependency's Rust name (for example, `rivet_pjrt::`) for other crates.
+Group file imports in this order, with a blank line between groups.
+
+1. Standard library
+2. Third-party dependencies
+3. Rivet workspace dependencies
+4. Modules in the current crate
+
 ## Rust
 
 ### Native build requirements

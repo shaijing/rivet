@@ -1,5 +1,5 @@
-use super::VolumeSample;
 use crate::errors::{VisionResult, invalid_argument};
+use crate::volume::VolumeSample;
 
 impl VolumeSample {
     pub fn rician_noise(

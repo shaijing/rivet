@@ -291,10 +291,11 @@ fn static_lowering_rules_match_the_registry() {
 
 #[test]
 fn vendor_registry_and_dispatch_agree_for_every_direct_op() {
+    use std::collections::{HashMap, HashSet};
+
     use rivet_core::{
         LoweringContext, LoweringPlan, LoweringTarget::*, PRIMITIVES, VendorFfiRegistration,
     };
-    use std::collections::{HashMap, HashSet};
     let entries: Vec<_> = VendorFfiRegistration::all().collect();
     let mut symbols = HashSet::new();
     for target in [Cpu, Cuda, Portable] {

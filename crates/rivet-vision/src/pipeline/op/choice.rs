@@ -1,5 +1,6 @@
-use crate::errors::{VisionResult, invalid_argument};
 use rivet_core::Generator;
+
+use crate::errors::{VisionResult, invalid_argument};
 
 /// Validate relative weights and precompute a normalized cumulative distribution.
 /// None preserves the existing uniform integer sampler and its random stream.
@@ -70,7 +71,7 @@ pub(crate) fn choose_branch(
 
 #[cfg(test)]
 mod choice_weight_tests {
-    use super::choice_cumulative_weights;
+    use crate::pipeline::op::choice::choice_cumulative_weights;
 
     #[test]
     fn uniform_choice_keeps_original_sampler() {

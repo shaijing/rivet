@@ -1,6 +1,7 @@
-use super::{Resize3DConfig, VolumeSample};
-use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use rivet_core::{DType, Tensor, TensorElement};
+
+use crate::errors::{VisionResult, invalid_argument, invalid_shape};
+use crate::volume::{Resize3DConfig, VolumeSample};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pad3DConfig {

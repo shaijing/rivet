@@ -48,7 +48,7 @@ impl crate::LayoutRef<'_> {
     // Select the smallest forward view first. Each reversed axis is recorded
     // in output coordinates so inserted and removed axes need no later remap.
     pub(crate) fn slice_plan(&self, indices: &[TensorIndex]) -> Result<(Layout, Vec<usize>)> {
-        use TensorIndex::*;
+        use crate::TensorIndex::*;
         let mut consumed = 0;
         let mut inserted = 0;
         let mut ellipsis = false;

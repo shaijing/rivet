@@ -1,5 +1,5 @@
-use super::extensions::broadcast_matrix_inputs;
-use super::*;
+use crate::tensor::ops::linalg::mutation::extensions::broadcast_matrix_inputs;
+use crate::tensor::ops::linalg::mutation::*;
 
 fn vector_shape(matrix: &[usize], side: MatrixSide) -> Shape {
     let mut dims = matrix.to_vec();

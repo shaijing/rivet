@@ -1,9 +1,11 @@
 //! Integer exponents. Preserve exponent bits even for low precision bases.
-use super::*;
+
 use rivet_pjrt::RuntimeCheck;
 
+use crate::ir::hlo::*;
+
 pub(super) fn check_kind(base: DType, exp: DType) -> Option<RuntimeCheck> {
-    use DType::*;
+    use crate::DType::*;
     if base.is_int() {
         matches!(exp, I16 | I32 | I64).then_some(RuntimeCheck::NegativeExponent)
     } else {

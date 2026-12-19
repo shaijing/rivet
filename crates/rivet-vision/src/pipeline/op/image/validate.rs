@@ -1,6 +1,6 @@
-use super::{ExecutionKind, ImageOp, PipelineImageState};
 use crate::errors::{VisionResult, invalid_argument, invalid_pipeline};
 use crate::pipeline::op::choice_cumulative_weights;
+use crate::pipeline::op::image::{ExecutionKind, ImageOp, PipelineImageState};
 use crate::pipeline::planning::inference;
 
 impl ImageOp {

@@ -1,6 +1,8 @@
 #![cfg(feature = "tensor-io")]
-use rivet_core::{DType, Device, Tensor};
+
 use std::collections::BTreeMap;
+
+use rivet_core::{DType, Device, Tensor};
 
 #[test]
 fn archive_roundtrip() -> Result<(), Box<dyn std::error::Error>> {

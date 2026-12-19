@@ -1,8 +1,9 @@
-use super::{BoxFormat, StructuredSample, geometry};
+use rivet_core::{DType, Generator, Tensor};
+
 use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use crate::sample::image::ImageAxisOrder;
+use crate::structured::{BoxFormat, StructuredSample, geometry};
 use crate::transforms::{InterpolationMode, PadConfig};
-use rivet_core::{DType, Generator, Tensor};
 
 #[derive(Clone, Copy, Debug)]
 pub enum MosaicFit {

@@ -1,4 +1,4 @@
-use super::*;
+use crate::tensor::*;
 
 pub(super) fn schema<'py>(
     py: Python<'py>,

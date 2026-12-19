@@ -1,4 +1,4 @@
-use super::*;
+use crate::tensor::ad::rules::*;
 use crate::{AdvancedIndex, Device, FftNorm, PadMode, TensorIndex};
 
 macro_rules! linear {

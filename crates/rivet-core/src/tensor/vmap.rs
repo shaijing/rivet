@@ -1,5 +1,6 @@
 //! Public vectorization transform. Axis specifications are flat, like DiffValue.
-use super::{TransformContext as Context, TransformKind::Vmap};
+
+use crate::tensor::{TransformContext as Context, TransformKind::Vmap};
 use crate::{DiffValue, Error, Result, Tensor};
 
 /// An axis for all tensor leaves, or one axis per leaf. None means unmapped.

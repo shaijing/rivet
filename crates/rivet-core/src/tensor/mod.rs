@@ -1,4 +1,5 @@
 //! Tensor API, logical devices, views and storage dispatch.
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -29,7 +30,7 @@ pub mod ad;
 mod axis;
 pub(crate) mod batch;
 pub mod control;
-pub(crate) use axis::resolve as resolve_axis;
+pub(crate) use crate::tensor::axis::resolve as resolve_axis;
 mod device;
 mod dtype;
 #[cfg(feature = "tensor-io")]
@@ -46,29 +47,29 @@ mod tracer;
 pub(crate) mod transform;
 pub(crate) mod vmap;
 
-pub use transform::{TraceId, TransformContext, TransformFrame, TransformKind};
+pub use rivet_host::StridedIndex;
 
-pub use device::Device;
-pub use dtype::{DType, TensorElement, WithDType};
-pub use layout::{Layout, LayoutRef, StorageLayout, StridedLayout};
-pub use ops::{
+pub use crate::tensor::device::Device;
+pub use crate::tensor::dtype::{DType, TensorElement, WithDType};
+pub use crate::tensor::layout::{Layout, LayoutRef, StorageLayout, StridedLayout};
+pub use crate::tensor::ops::access::{CpuTensorView, HostBuffer};
+pub use crate::tensor::ops::construction::RangeElement;
+pub use crate::tensor::ops::slice::TensorIndex;
+pub use crate::tensor::ops::{
     AdvancedIndex, ConvOptions, FftNorm, GridIndexing, GridPadding, GridSampleOptions,
     LinspaceElement, MatrixSide, PadMode, PaddingSide, Pool2dOptions, ResizeMode, ResizeOptions,
     SpatialLayout, StftOptions, TensorDimIter, TriangularOptions, givens_rotation,
 };
-pub use output::ExactOutput;
-pub use random::Generator;
-pub use rivet_host::StridedIndex;
-pub use shape::Shape;
-pub use spec::{InferredTensor, TensorSpec};
-pub use storage::{Storage, WeakStorage};
-
-pub use ops::access::{CpuTensorView, HostBuffer};
-pub use ops::construction::RangeElement;
-pub use ops::slice::TensorIndex;
+pub use crate::tensor::output::ExactOutput;
+pub use crate::tensor::random::Generator;
+pub use crate::tensor::shape::Shape;
+pub use crate::tensor::spec::{InferredTensor, TensorSpec};
+pub use crate::tensor::storage::{Storage, WeakStorage};
+pub use crate::tensor::transform::{TraceId, TransformContext, TransformFrame, TransformKind};
 
 pub(crate) use rivet_host::for_each_dtype;
-pub(crate) use shape::checked_element_count;
+
+pub(crate) use crate::tensor::shape::checked_element_count;
 
 /// Unique identifier for a logical tensor node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

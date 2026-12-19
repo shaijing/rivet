@@ -1,6 +1,8 @@
-use super::ad::{Callback, unpack};
 use pyo3::{exceptions::PyTypeError, prelude::*, types::PyTuple};
+
 use rivet_core::{VmapAxes, VmapOptions, vmap_with_options};
+
+use crate::tensor::ad::{Callback, unpack};
 
 #[derive(FromPyObject)]
 enum Axes {

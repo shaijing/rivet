@@ -1,10 +1,12 @@
-use super::*;
 use pyo3::{
     IntoPyObjectExt,
     exceptions::PyTypeError,
     types::{PyBool, PyFloat, PyInt, PyString},
 };
-use xla::{JitArg, JitOptions, StaticValue};
+
+use rivet_xla::{JitArg, JitOptions, StaticValue};
+
+use crate::tensor::ir::xla::*;
 
 fn value(x: &Bound<'_, PyAny>) -> PyResult<StaticValue> {
     Ok(if x.is_none() {
@@ -56,7 +58,7 @@ impl Selectors {
 
 #[pyclass(frozen)]
 struct Decorator {
-    client: Option<xla::XlaClient>,
+    client: Option<rivet_xla::XlaClient>,
     selectors: Selectors,
 }
 #[pymethods]
@@ -65,14 +67,14 @@ impl Decorator {
         let cache = self
             .client
             .clone()
-            .map(xla::JitCache::new)
+            .map(rivet_xla::JitCache::new)
             .unwrap_or_default();
         Jit::new(f, cache, self.selectors.clone())
     }
 }
 pub(super) fn decorate(
     py: Python<'_>,
-    client: Option<xla::XlaClient>,
+    client: Option<rivet_xla::XlaClient>,
     f: Option<&Bound<'_, PyAny>>,
     indices: Option<&Bound<'_, PyAny>>,
     names: Option<&Bound<'_, PyAny>>,

@@ -1,6 +1,7 @@
-use super::*;
-use crate::random::PyGenerator;
 use rivet_core::Generator;
+
+use crate::random::PyGenerator;
+use crate::tensor::*;
 
 fn draw(
     py: Python<'_>,

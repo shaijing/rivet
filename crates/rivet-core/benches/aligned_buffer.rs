@@ -6,13 +6,15 @@
 //! measure real non-contiguous traversal; the contiguous case measures the
 //! dedicated slice fast path over the same logical byte count.
 
+use std::hint::black_box;
+
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
+
 use rivet_core::bench::{
     builder_extend_from_slice, builder_sequential, sum_contiguous, sum_per_element_get,
     sum_validated_strided,
 };
 use rivet_core::{Layout, Shape};
-use std::hint::black_box;
 
 const SIZES: [(&str, usize); 5] = [
     ("3 KiB", 3 * 1024),

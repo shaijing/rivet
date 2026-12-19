@@ -8,8 +8,8 @@ use opendal::blocking::Operator;
 use opendal::options::WriteOptions;
 use walkdir::WalkDir;
 
-use super::parquet::{HubSharding, prepare_splits, shard_split};
 use crate::dataset::DataFiles;
+use crate::dataset::publish::parquet::{HubSharding, prepare_splits, shard_split};
 use crate::dataset::storage::{S3Location, object_path, parse_storage_url};
 use crate::errors::{DataResult, invalid_argument};
 

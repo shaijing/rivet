@@ -6,6 +6,7 @@ use std::time::Duration;
 use arrow_buffer::Buffer;
 use criterion::{BatchSize, BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use image::{DynamicImage, ImageBuffer, ImageFormat, Rgb};
+
 use rivet_core::{Device, Tensor};
 use rivet_data::dataset::MemoryDataset;
 use rivet_vision::batch::BatchMixConfig;

@@ -1,11 +1,13 @@
-use super::{
-    Affine3DConfig, VolumeBorder, VolumeInterpolation, VolumeSample, resample::IntoVolumeFloat,
-};
-use crate::errors::{VisionResult, invalid_argument};
-use crate::transforms::degradation::frequency::Fft3;
+use rustfft::num_complex::Complex64;
+
 use rivet_core::Generator;
 use rivet_core::{DType, Tensor};
-use rustfft::num_complex::Complex64;
+
+use crate::errors::{VisionResult, invalid_argument};
+use crate::transforms::degradation::frequency::Fft3;
+use crate::volume::{
+    Affine3DConfig, VolumeBorder, VolumeInterpolation, VolumeSample, resample::IntoVolumeFloat,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MotionArtifactConfig {

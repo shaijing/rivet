@@ -1,8 +1,9 @@
 //! Read-only access to the verified child programs and their operand mappings.
-use super::*;
+
+use crate::tensor::ir::*;
 
 #[pyclass(module = "rivet", frozen)]
-pub(super) struct RegionSignature(core::RegionSignature);
+pub(super) struct RegionSignature(rivet_core::RegionSignature);
 
 #[pymethods]
 impl RegionSignature {
@@ -17,7 +18,7 @@ impl RegionSignature {
 }
 
 #[pyclass(module = "rivet", frozen)]
-pub(super) struct RegionCapture(core::RegionCapture);
+pub(super) struct RegionCapture(rivet_core::RegionCapture);
 
 #[pymethods]
 impl RegionCapture {
@@ -32,7 +33,7 @@ impl RegionCapture {
 }
 
 #[pyclass(module = "rivet", frozen)]
-pub(super) struct NestedRegion(pub(super) core::NestedRegion);
+pub(super) struct NestedRegion(pub(super) rivet_core::NestedRegion);
 
 #[pymethods]
 impl NestedRegion {
@@ -43,31 +44,31 @@ impl NestedRegion {
     #[getter]
     fn primitive(&self) -> &'static str {
         match self.0.primitive {
-            core::RegionPrimitive::Cond => "cond",
-            core::RegionPrimitive::While { .. } => "while_loop",
-            core::RegionPrimitive::Scan { .. } => "scan",
+            rivet_core::RegionPrimitive::Cond => "cond",
+            rivet_core::RegionPrimitive::While { .. } => "while_loop",
+            rivet_core::RegionPrimitive::Scan { .. } => "scan",
         }
     }
     #[getter]
     fn role(&self) -> &'static str {
         match self.0.role {
-            core::RegionRole::TrueBranch => "true_branch",
-            core::RegionRole::FalseBranch => "false_branch",
-            core::RegionRole::Condition => "condition",
-            core::RegionRole::Body => "body",
+            rivet_core::RegionRole::TrueBranch => "true_branch",
+            rivet_core::RegionRole::FalseBranch => "false_branch",
+            rivet_core::RegionRole::Condition => "condition",
+            rivet_core::RegionRole::Body => "body",
         }
     }
     #[getter]
     fn length(&self) -> Option<usize> {
         match self.0.primitive {
-            core::RegionPrimitive::Scan { length } => Some(length),
+            rivet_core::RegionPrimitive::Scan { length } => Some(length),
             _ => None,
         }
     }
     #[getter]
     fn max_steps(&self) -> Option<usize> {
         match self.0.primitive {
-            core::RegionPrimitive::While { max_steps } => max_steps,
+            rivet_core::RegionPrimitive::While { max_steps } => max_steps,
             _ => None,
         }
     }

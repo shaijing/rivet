@@ -1,10 +1,12 @@
+use std::hint::black_box;
+
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
+
 use rivet_kernels::{
     arithmetic, mask,
     ordering::{self, Selection},
     stats,
 };
-use std::hint::black_box;
 
 fn dense(c: &mut Criterion) {
     let mut group = c.benchmark_group("dense");

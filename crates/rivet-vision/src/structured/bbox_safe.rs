@@ -1,6 +1,9 @@
-use super::{BBoxSubsetSafeRandomCropConfig, StructuredSample, bbox_subset::sample_aspect_crop};
-use crate::errors::{VisionResult, invalid_argument};
 use rivet_core::Generator;
+
+use crate::errors::{VisionResult, invalid_argument};
+use crate::structured::{
+    BBoxSubsetSafeRandomCropConfig, StructuredSample, bbox_subset::sample_aspect_crop,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BBoxSafeRandomCropConfig {

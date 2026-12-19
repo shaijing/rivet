@@ -1,13 +1,5 @@
 //! Download remote datasets into the Rivet cache.
 
-mod archive;
-pub(super) mod cache;
-mod memory;
-mod remote;
-mod storage;
-mod tabular;
-mod transfer;
-
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
@@ -16,24 +8,31 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-pub use memory::load_remote_arrow_into_memory;
-// Keep the existing download namespace as a compatibility path.
-pub use super::DataFiles;
-pub use super::publish::{
-    HubPublishOptions, HubSharding, prepare_hub_dataset, prepare_hub_dataset_with_sharding,
-    push_to_hub, upload_dataset,
-};
-
-use cache::{
+use crate::dataset::download::cache::{
     RawEntry, RawMetadata, detach_entry, inventory, is_corrupt, lock_entry, prepared_manifest,
     relative_file, write_prepared_inventory,
 };
-use tabular::PreparationSource;
-
-use super::remote::parse_url;
-use super::selection::{relative_path, select_files};
-use super::{DatasetManifest, PreparedFormat, manifest_path};
+use crate::dataset::download::tabular::PreparationSource;
+use crate::dataset::remote::parse_url;
+use crate::dataset::selection::{relative_path, select_files};
+use crate::dataset::{DatasetManifest, PreparedFormat, manifest_path};
 use crate::errors::{DataResult, invalid_argument};
+
+mod archive;
+pub(super) mod cache;
+mod memory;
+mod remote;
+mod storage;
+mod tabular;
+mod transfer;
+
+pub use crate::dataset::download::memory::load_remote_arrow_into_memory;
+// Keep the existing download namespace as a compatibility path.
+pub use crate::dataset::DataFiles;
+pub use crate::dataset::publish::{
+    HubPublishOptions, HubSharding, prepare_hub_dataset, prepare_hub_dataset_with_sharding,
+    push_to_hub, upload_dataset,
+};
 
 #[derive(Debug, Clone, Default)]
 pub struct DownloadOptions {
@@ -754,7 +753,7 @@ fn update_reference(parent: &Path, key: &str, target: &Path) -> DataResult<()> {
     let refs = parent.join(".refs");
     fs::create_dir_all(&refs)?;
     let mut temp = tempfile::NamedTempFile::new_in(&refs)?;
-    use io::Write;
+    use std::io::Write;
     let name = target.file_name().ok_or_else(|| {
         invalid_argument(format!(
             "cache reference target has no filename: {}",
@@ -1280,9 +1279,10 @@ fn cache_key(value: &Value) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use std::sync::Barrier;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use crate::dataset::download::*;
 
     #[test]
     fn memory_dataset_uses_the_directory_snapshot_cache() {

@@ -1,6 +1,9 @@
 //! Videos are decoded rank-4 THWC/TCHW sequences; timestamps follow frames.
-use crate::errors::{VisionResult, invalid_argument, invalid_shape};
+
 use rivet_core::{DType, Tensor};
+
+use crate::errors::{VisionResult, invalid_argument, invalid_shape};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VideoLayout {
     Thwc,
@@ -96,8 +99,9 @@ pub fn uniform_temporal_subsample(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use rivet_core::Device;
+
+    use crate::video::*;
     #[test]
     fn temporal_linspace_rounding_and_strided_axis() {
         let tensor = Tensor::from_vec(vec![0u8, 1, 2], [3, 1, 1, 1], &Device::Cpu).unwrap();

@@ -1,4 +1,4 @@
 mod sequential;
 
-pub use sequential::permute;
-pub use sequential::{IndexSampler, SamplerPlan};
+pub use crate::sampler::sequential::permute;
+pub use crate::sampler::sequential::{IndexSampler, SamplerPlan};

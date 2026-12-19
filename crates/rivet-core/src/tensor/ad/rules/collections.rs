@@ -1,6 +1,7 @@
-use super::*;
-use crate::{Device, GridIndexing, PaddingSide};
 use std::borrow::Borrow;
+
+use crate::tensor::ad::rules::*;
+use crate::{Device, GridIndexing, PaddingSide};
 
 impl<T: Borrow<Tensor>> JvpRule<p::CopyManyTo, &[T], &Device> for Custom {
     fn apply(

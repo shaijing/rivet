@@ -1,5 +1,7 @@
 //! Dense contractions. Strides are precomputed once per subscript.
+
 use crate::Number;
+
 pub fn einsum<T: Number>(inputs: &[&[T]], sizes: &[usize], strides: &[Vec<usize>], out: &mut [T]) {
     if out.is_empty() {
         return;

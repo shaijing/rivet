@@ -1,9 +1,12 @@
 //! libjpeg-v6-compatible baseline JPEG, with RGB 4:2:0 chroma sampling.
+
+use mozjpeg::{ColorSpace, Compress, Decompress};
+
+use rivet_core::{DType, Tensor};
+
 use crate::errors::{VisionResult, invalid_argument};
 use crate::sample::image::ImageAxisOrder;
 use crate::transforms::contiguous_values;
-use mozjpeg::{ColorSpace, Compress, Decompress};
-use rivet_core::{DType, Tensor};
 
 pub(in crate::transforms) fn jpeg(
     input: &Tensor,
@@ -148,8 +151,9 @@ fn jpeg_inner(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use rivet_core::Device;
+
+    use crate::transforms::codecs::jpeg::*;
     #[test]
     fn jpeg_preserves_gray_and_chw_strided_contract() {
         let base = Tensor::from_vec(

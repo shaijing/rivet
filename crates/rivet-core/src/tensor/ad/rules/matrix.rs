@@ -1,4 +1,8 @@
-use super::*;
+use crate::tensor::ad::jet::{
+    Polynomial,
+    recurrences::{accumulate, reachable},
+};
+use crate::tensor::ad::rules::*;
 use crate::{MatrixSide, TriangularOptions};
 
 macro_rules! bilinear {
@@ -468,11 +472,6 @@ impl JvpRule<p::Svd, [&Tensor; 1], ()> for Custom {
         })
     }
 }
-
-use jet::{
-    Polynomial,
-    recurrences::{accumulate, reachable},
-};
 
 // The interval excludes whichever endpoints are unknown at this step.
 // A missing term never triggers a matrix kernel.

@@ -1,5 +1,7 @@
-use crate::{Device, LayoutRef, Result, Storage};
 use std::sync::Arc;
+
+use crate::{Device, LayoutRef, Result, Storage};
+
 impl Storage {
     pub(crate) fn to_device(&self, layout: LayoutRef<'_>, device: &Device) -> Result<Self> {
         layout.validate_for_storage(self.len())?;

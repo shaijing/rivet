@@ -1,10 +1,12 @@
-mod transfer;
-use crate::backend::xla::{cpu_client, pjrt_dtype, tensor_dtype};
-use crate::{DType, Device, Error, LayoutRef, Result, TensorElement};
-use rivet_host::{BufferView, HostBuffer};
-use rivet_pjrt::{BufferSpec, PjrtBuffer, PjrtView, WeakPjrtView};
 use std::sync::{Arc, Weak};
 
+use rivet_host::{BufferView, HostBuffer};
+use rivet_pjrt::{BufferSpec, PjrtBuffer, PjrtView, WeakPjrtView};
+
+use crate::backend::xla::{cpu_client, pjrt_dtype, tensor_dtype};
+use crate::{DType, Device, Error, LayoutRef, Result, TensorElement};
+
+mod transfer;
 /// A concrete allocation has exactly one owner model, independent of tensor views.
 #[derive(Clone)]
 pub enum Storage {
@@ -292,7 +294,7 @@ impl Storage {
 }
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::tensor::storage::*;
     use crate::{Device, Shape};
 
     #[test]

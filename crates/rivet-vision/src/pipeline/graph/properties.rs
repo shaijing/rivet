@@ -1,5 +1,7 @@
-use super::*;
 use std::collections::HashMap;
+
+use crate::pipeline::graph::*;
+
 /// Domain supplied property inference hook. `inputs` follow the node's ordered
 /// input edges; source nodes receive an empty slice.
 pub trait PropertyInference: Send + Sync {
@@ -77,7 +79,7 @@ pub enum InferenceError {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::pipeline::graph::properties::*;
 
     struct PassThrough;
 

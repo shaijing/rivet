@@ -1,7 +1,9 @@
+use std::sync::Arc;
+
+use rivet_core::{Generator, Tensor, TensorElement};
+
 use crate::errors::{VisionResult, invalid_argument};
 use crate::transforms::contiguous_values;
-use rivet_core::{Generator, Tensor, TensorElement};
-use std::sync::Arc;
 
 #[derive(Clone, Debug)]
 pub struct ReferenceImages(Arc<Vec<Tensor>>);

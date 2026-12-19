@@ -1,20 +1,24 @@
 //! Asynchronous, single-device execution of static Rivet programs on OpenXLA CPU or CUDA 13.
+
+use std::sync::Arc;
+
+use sha2::{Digest, Sha256};
+
+use rivet_core::backend::xla::cache::CacheInfo;
 use rivet_core::backend::xla::{InputViews, cache};
 use rivet_core::{DType, Device, FrozenProgram, Program, Tensor, TensorSpec};
 use rivet_pjrt::{PjrtClient, PjrtExecutable};
-use sha2::{Digest, Sha256};
-use std::sync::Arc;
 
 mod buffer;
 mod donation;
 mod jit;
 
-pub use buffer::XlaBuffer;
-pub use jit::{
+pub use rivet_pjrt::{CpuPoolInfo, ffi};
+
+pub use crate::buffer::XlaBuffer;
+pub use crate::jit::{
     Jit, JitArg, JitCache, JitOptions, ParameterizedJit, StaticValue, jit, jit_with_options,
 };
-use rivet_core::backend::xla::cache::CacheInfo;
-pub use rivet_pjrt::{CpuPoolInfo, ffi};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

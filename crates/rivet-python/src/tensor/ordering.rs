@@ -1,4 +1,4 @@
-use super::*;
+use crate::tensor::*;
 
 fn pair((values, indices): (Tensor, Tensor)) -> (PyTensor, PyTensor) {
     (values.into(), indices.into())

@@ -1,10 +1,12 @@
-use crate::{error::to_py_err, numpy::tensor_to_numpy, structured::tensor_from_numpy};
 use pyo3::{exceptions::PyValueError, prelude::*, types::PyDict};
+
 use rivet_vision::volume::{
     Affine3DConfig, Anisotropy3DConfig, CoarseDropout3DConfig, Crop3DConfig,
     ElasticTransform3DConfig, Pad3DConfig, PadIfNeeded3DConfig, RandomResizedCrop3DConfig,
     Resize3DConfig, VolumeBorder, VolumeInterpolation, VolumeSample, volume_axis_mask,
 };
+
+use crate::{error::to_py_err, numpy::tensor_to_numpy, structured::tensor_from_numpy};
 
 #[pyclass(name = "_VolumeSample")]
 pub(crate) struct PyVolumeSample {

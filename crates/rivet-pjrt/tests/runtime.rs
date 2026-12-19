@@ -89,8 +89,9 @@ fn typed_cpu_custom_call() -> Result<()> {
 #[test]
 #[ignore = "requires CUDA PJRT"]
 fn typed_cuda_custom_call() -> Result<()> {
-    use rivet_pjrt::ffi::*;
     use std::sync::atomic::{AtomicBool, Ordering};
+
+    use rivet_pjrt::ffi::*;
     static RAN: AtomicBool = AtomicBool::new(false);
     struct Probe;
     impl CudaHandler for Probe {

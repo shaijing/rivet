@@ -1,8 +1,11 @@
 //! Cauchy products and differential identities over ordinary coefficients.
 //! Degree zero is always present. Positive degrees are stored only when active.
-use super::{JetTerms, lift, scale, split};
-use crate::{Result, Tensor, TransformFrame};
+
 use std::collections::BTreeSet;
+
+use crate::tensor::ad::jet::{JetTerms, lift, scale, split};
+use crate::{Result, Tensor, TransformFrame};
+
 type Coeff = Option<Tensor>;
 
 // An analytic function of inputs with positive degrees S can only produce

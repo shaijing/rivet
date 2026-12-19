@@ -14,13 +14,17 @@ mod sample;
 mod spectral;
 mod warp;
 
-pub use bias::BiasFieldConfig;
-pub use crop_pad::{Crop3DConfig, Pad3DConfig, PadIfNeeded3DConfig, RandomResizedCrop3DConfig};
-pub use dropout::CoarseDropout3DConfig;
-pub use elastic::ElasticTransform3DConfig;
-pub use motion::MotionArtifactConfig;
-pub use reorient::volume_axis_mask;
-pub use resample::{Anisotropy3DConfig, Resize3DConfig, VolumeInterpolation};
-pub use sample::VolumeSample;
-pub use spectral::{GhostingArtifactConfig, GibbsRingingConfig, KSpaceSpikeNoiseConfig};
-pub use warp::{Affine3DConfig, VolumeBorder};
+pub use crate::volume::bias::BiasFieldConfig;
+pub use crate::volume::crop_pad::{
+    Crop3DConfig, Pad3DConfig, PadIfNeeded3DConfig, RandomResizedCrop3DConfig,
+};
+pub use crate::volume::dropout::CoarseDropout3DConfig;
+pub use crate::volume::elastic::ElasticTransform3DConfig;
+pub use crate::volume::motion::MotionArtifactConfig;
+pub use crate::volume::reorient::volume_axis_mask;
+pub use crate::volume::resample::{Anisotropy3DConfig, Resize3DConfig, VolumeInterpolation};
+pub use crate::volume::sample::VolumeSample;
+pub use crate::volume::spectral::{
+    GhostingArtifactConfig, GibbsRingingConfig, KSpaceSpikeNoiseConfig,
+};
+pub use crate::volume::warp::{Affine3DConfig, VolumeBorder};

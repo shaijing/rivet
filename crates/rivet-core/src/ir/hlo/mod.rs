@@ -1,6 +1,5 @@
 //! Lower verified tensor SSA into a fresh native StableHLO module.
-use super::{FrozenProgram, Program, Step, dialect::scalar_bits, invalid};
-use crate::{DType, Error, LoweringPlan, OpId, OpParams, OpScalar, Result, Tensor, TensorSpec};
+
 use half::{bf16, f16};
 use pliron::{
     basic_block::BasicBlock,
@@ -16,6 +15,9 @@ use stablehlo::{
     types::{ElementType, TensorType, function_type, tensor},
     verification::verify_module_fast,
 };
+
+use crate::ir::{FrozenProgram, Program, Step, dialect::scalar_bits, invalid};
+use crate::{DType, Error, LoweringPlan, OpId, OpParams, OpScalar, Result, Tensor, TensorSpec};
 
 fn element(d: DType) -> ElementType {
     match d {
@@ -107,7 +109,7 @@ impl FrozenProgram {
                 .iter()
                 .map(|&i| read(values[i]))
                 .collect::<Result<Vec<_>>>()?;
-            use super::control::Instruction;
+            use crate::ir::control::Instruction;
             let step = match step {
                 Instruction::Primitive(step) => step,
                 Instruction::Region {
@@ -549,7 +551,7 @@ impl Lower<'_> {
         ty: TypeHandle,
         specs: &[TensorSpec],
     ) -> Result<Value> {
-        use OpId::*;
+        use crate::OpId::*;
         let spec = &specs[s.inputs[0]];
         let d = spec.dtype;
         let shape = |n: usize| shapes[s.inputs[n]].as_slice();
@@ -1340,7 +1342,7 @@ impl Lower<'_> {
 }
 
 mod view;
-pub(crate) use view::view_module;
+pub(crate) use crate::ir::hlo::view::view_module;
 
 mod control;
 pub(crate) mod index_order;

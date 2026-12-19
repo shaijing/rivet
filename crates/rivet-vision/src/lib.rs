@@ -21,18 +21,18 @@ pub mod transforms;
 pub mod video;
 pub mod volume;
 
-pub use batch::{ImageBatchBuilder, PaddedImageBatch, pad_image_batch};
-pub use cache::{
+pub use crate::batch::{ImageBatchBuilder, PaddedImageBatch, pad_image_batch};
+pub use crate::cache::{
     DecodedImageMemoryDataset, DenseImageMemoryDataset, PackedImageMemoryDataset,
     VariableImageMemoryDataset,
 };
-pub use errors::{VisionError, VisionResult};
-pub use pipeline::{ImagePipeline, TransformSequence};
-pub use runtime::{ImageDataLoader, PrefetchedImageLoader};
-pub use sample::image::{
+pub use crate::errors::{VisionError, VisionResult};
+pub use crate::pipeline::{ImagePipeline, TransformSequence};
+pub use crate::runtime::{ImageDataLoader, PrefetchedImageLoader};
+pub use crate::sample::image::{
     DecodedSample, EncodedImageSample, ImageAxisOrder, ImageBatch, ImageSample,
 };
-pub use source::ImageSource;
+pub use crate::source::ImageSource;
 
 /// Stable planning domain identity used by vision payloads and value
 /// properties. Other domain crates must use distinct IDs.

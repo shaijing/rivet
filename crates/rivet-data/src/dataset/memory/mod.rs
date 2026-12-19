@@ -1,3 +1,3 @@
 mod dataset;
 
-pub use dataset::MemoryDataset;
+pub use crate::dataset::memory::dataset::MemoryDataset;

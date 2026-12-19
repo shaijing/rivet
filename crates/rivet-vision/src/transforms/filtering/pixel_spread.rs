@@ -1,6 +1,7 @@
+use rivet_core::Generator;
+
 use crate::errors::VisionResult;
 use crate::transforms::spatial::remap::SpatialRemap;
-use rivet_core::Generator;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PixelSpreadConfig {

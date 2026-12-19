@@ -1,4 +1,4 @@
-use super::*;
+use crate::tensor::batch::rules::*;
 
 fn target(x: &Tensor, shape: Shape) -> Result<Vec<usize>> {
     let actual = shape.checked_elem_count()?;

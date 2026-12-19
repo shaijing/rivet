@@ -1,18 +1,21 @@
 //! Write staged torchvision pixel arrays as losslessly encoded images.
 
-use super::image_bundle::{native_schema, validate_split_name, write_image_manifest};
-use crate::errors::{VisionResult, invalid_argument};
-use arrow::array::{BinaryBuilder, Int32Builder};
-use arrow::error::ArrowError;
-use arrow::record_batch::RecordBatch;
-use image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
-use rivet_data::dataset::{PreparedFormat, PreparedWriter};
-use rivet_data::errors::DataError;
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+use arrow::array::{BinaryBuilder, Int32Builder};
+use arrow::error::ArrowError;
+use arrow::record_batch::RecordBatch;
+use image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
+
+use rivet_data::dataset::{PreparedFormat, PreparedWriter};
+use rivet_data::errors::DataError;
+
+use crate::datasets::image_bundle::{native_schema, validate_split_name, write_image_manifest};
+use crate::errors::{VisionResult, invalid_argument};
 
 pub type TorchImageSplit = (PathBuf, PathBuf, usize, u32, u32, u8);
 

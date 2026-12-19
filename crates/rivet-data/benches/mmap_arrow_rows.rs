@@ -1,13 +1,15 @@
+use std::fs::File;
+use std::hint::black_box;
+use std::path::PathBuf;
+use std::sync::Arc;
+
 use arrow::array::{Array, BinaryArray, Int64Array};
 use arrow::datatypes::{DataType, Field, Schema};
 use arrow::record_batch::RecordBatch;
 use arrow_ipc::writer::StreamWriter;
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
+
 use rivet_data::dataset::arrow::MmapArrowTable;
-use std::fs::File;
-use std::hint::black_box;
-use std::path::PathBuf;
-use std::sync::Arc;
 
 const BATCH_ROWS: usize = 512;
 const BATCH_COUNT: usize = 128;

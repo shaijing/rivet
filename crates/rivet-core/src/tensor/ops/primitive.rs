@@ -1,6 +1,7 @@
 //! Logical calls bind typed operands before device selection.
-use super::{OpFamily, OpId, OpKind, OpSchema};
+
 use crate::Result;
+use crate::tensor::ops::{OpFamily, OpId, OpKind, OpSchema};
 
 /// How an eager primitive treats its non-tensor parameter payload.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

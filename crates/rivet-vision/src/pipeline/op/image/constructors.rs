@@ -1,4 +1,6 @@
-use super::ImageOp;
+use rivet_core::DType;
+
+use crate::pipeline::op::image::ImageOp;
 use crate::sample::image::ImageAxisOrder;
 use crate::transforms::{
     ArbitraryRotateConfig, AutocontrastConfig, BrightnessConfig, CenterCropConfig,
@@ -10,7 +12,6 @@ use crate::transforms::{
     RandomPerspectiveConfig, RandomResizedCropConfig, ResizeConfig, RotateConfig, RotationAngle,
     SharpnessConfig, SolarizeConfig, TenCropConfig,
 };
-use rivet_core::DType;
 
 impl ImageOp {
     pub fn decode() -> Self {

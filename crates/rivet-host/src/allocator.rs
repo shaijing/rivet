@@ -1,8 +1,8 @@
-#[cfg(feature = "mimalloc")]
-use std::alloc::GlobalAlloc;
 use std::alloc::{AllocError, Allocator, Global, Layout};
 use std::ptr::NonNull;
 
+#[cfg(feature = "mimalloc")]
+use std::alloc::GlobalAlloc;
 /// Allocator for Rivet-owned CPU tensor buffers. By default it delegates to the
 /// application's Rust global allocator. The `mimalloc` feature selects
 /// mimalloc for these allocations.
@@ -51,7 +51,7 @@ unsafe impl Allocator for TensorAllocator {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::allocator::*;
 
     #[test]
     fn supports_std_collections_and_aligned_empty_blocks() {

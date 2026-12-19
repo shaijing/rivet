@@ -1,11 +1,13 @@
-use super::{PyTensor, input_error, tree::Tree};
 use pyo3::{
     IntoPyObjectExt,
     exceptions::{PyTypeError, PyValueError},
     prelude::*,
     types::{PyDict, PyList, PyTuple},
 };
-use rivet_core::{self as core, Tensor};
+
+use rivet_core::Tensor;
+
+use crate::tensor::{PyTensor, input_error, tree::Tree};
 
 #[derive(Clone, PartialEq)]
 pub(super) enum Structure {
@@ -91,13 +93,13 @@ impl<'a, 'py> Callback<'a, 'py> {
             error: None,
         }
     }
-    pub(super) fn call(&mut self, xs: &[Tensor]) -> core::Result<Vec<Tensor>> {
+    pub(super) fn call(&mut self, xs: &[Tensor]) -> rivet_core::Result<Vec<Tensor>> {
         let result = PyTuple::new(self.f.py(), xs.iter().cloned().map(PyTensor::from))
             .and_then(|args| self.f.call1(args))
             .and_then(|y| unpack_output(&y));
         let (kind, values) = result.map_err(|err| {
             self.error = Some(err);
-            core::Error::InvalidArgument {
+            rivet_core::Error::InvalidArgument {
                 op: "autodiff",
                 reason: "callback failed",
             }
@@ -108,14 +110,14 @@ impl<'a, 'py> Callback<'a, 'py> {
     pub(super) fn take_error(&mut self) -> Option<PyErr> {
         self.error.take()
     }
-    pub(super) fn finish<T>(&mut self, result: core::Result<T>) -> PyResult<T> {
+    pub(super) fn finish<T>(&mut self, result: rivet_core::Result<T>) -> PyResult<T> {
         result.map_err(|e| self.error.take().unwrap_or_else(|| input_error(e)))
     }
 }
 type Values = Vec<Tensor>;
 #[pyclass(name = "LinearMap", module = "rivet", frozen)]
 struct LinearMap {
-    inner: core::LinearMap<Values, Values>,
+    inner: rivet_core::LinearMap<Values, Values>,
     input: Structure,
     output: Structure,
 }
@@ -139,7 +141,7 @@ impl LinearMap {
 }
 #[pyclass(name = "Pullback", module = "rivet", frozen)]
 struct Pullback {
-    inner: core::Pullback<Values, Values>,
+    inner: rivet_core::Pullback<Values, Values>,
     input: Structure,
     output: Structure,
 }
@@ -164,7 +166,7 @@ fn jvp(
     let (kind, xs) = unpack(primals)?;
     let dx = kind.read(tangents)?;
     let mut cb = Callback::new(f);
-    let result = core::jvp(|x| cb.call(x), &xs, &dx);
+    let result = rivet_core::jvp(|x| cb.call(x), &xs, &dx);
     let (y, dy) = cb.finish(result)?;
     Ok((cb.output.pack(f.py(), y)?, cb.output.pack(f.py(), dy)?))
 }
@@ -172,7 +174,7 @@ fn jvp(
 fn linearize(f: &Bound<'_, PyAny>, primals: &Bound<'_, PyAny>) -> PyResult<(Py<PyAny>, LinearMap)> {
     let (input, xs) = unpack(primals)?;
     let mut cb = Callback::new(f);
-    let result = core::linearize(|x| cb.call(x), &xs);
+    let result = rivet_core::linearize(|x| cb.call(x), &xs);
     let (y, inner) = cb.finish(result)?;
     Ok((
         cb.output.pack(f.py(), y)?,
@@ -187,7 +189,7 @@ fn linearize(f: &Bound<'_, PyAny>, primals: &Bound<'_, PyAny>) -> PyResult<(Py<P
 fn vjp(f: &Bound<'_, PyAny>, primals: &Bound<'_, PyAny>) -> PyResult<(Py<PyAny>, Pullback)> {
     let (input, xs) = unpack(primals)?;
     let mut cb = Callback::new(f);
-    let result = core::vjp(|x| cb.call(x), &xs);
+    let result = rivet_core::vjp(|x| cb.call(x), &xs);
     let (y, inner) = cb.finish(result)?;
     Ok((
         cb.output.pack(f.py(), y)?,
@@ -205,13 +207,13 @@ fn value_and_grad(
 ) -> PyResult<(PyTensor, Py<PyAny>)> {
     let (input, xs) = unpack(primals)?;
     let mut cb = Callback::new(f);
-    let result = core::value_and_grad(
+    let result = rivet_core::value_and_grad(
         |x| {
             let mut values = cb.call(x)?;
             if let (Structure::Single, Some(y)) = (&cb.output, values.pop()) {
                 return Ok(y);
             }
-            Err(core::Error::InvalidArgument {
+            Err(rivet_core::Error::InvalidArgument {
                 op: "grad",
                 reason: "expected one scalar tensor",
             })
@@ -244,7 +246,7 @@ macro_rules! jacobian {
         fn $name(f: &Bound<'_, PyAny>, primals: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
             let (input, xs) = unpack(primals)?;
             let mut cb = Callback::new(f);
-            let result = core::$name(|x| cb.call(x), &xs);
+            let result = rivet_core::$name(|x| cb.call(x), &xs);
             let rows = cb.finish(result)?;
             let items = rows
                 .into_iter()
@@ -261,7 +263,7 @@ jacobian!(jacrev);
 fn hessian(f: &Bound<'_, PyAny>, primals: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
     let (input, xs) = unpack(primals)?;
     let mut cb = Callback::new(f);
-    let result = core::hessian(|x| cb.call(x), &xs);
+    let result = rivet_core::hessian(|x| cb.call(x), &xs);
     let blocks = cb.finish(result)?;
     let items = blocks
         .into_iter()
@@ -328,7 +330,7 @@ fn jet(
         }
     }
     let mut cb = Callback::new(f);
-    let result = core::jet_sparse(|x| cb.call(x), &xs, &rows, factorial_scaled);
+    let result = rivet_core::jet_sparse(|x| cb.call(x), &xs, &rows, factorial_scaled);
     let (y, terms) = cb.finish(result)?;
     let mut columns = vec![Vec::new(); y.len()];
     for row in terms {
@@ -345,7 +347,7 @@ fn jet(
 
 #[pyclass(module = "rivet", frozen, eq, hash)]
 #[derive(PartialEq, Eq, Hash)]
-struct JetSpec(core::JetSpec);
+struct JetSpec(rivet_core::JetSpec);
 #[pymethods]
 impl JetSpec {
     #[getter]
@@ -372,7 +374,7 @@ impl PyTensor {
     }
 }
 
-fn indexed_terms(v: &Bound<'_, PyAny>) -> PyResult<core::JetTerms> {
+fn indexed_terms(v: &Bound<'_, PyAny>) -> PyResult<rivet_core::JetTerms> {
     v.cast::<PyDict>()?
         .iter()
         .map(|(n, t)| {
@@ -404,7 +406,7 @@ fn jet_indexed(
             .collect::<PyResult<_>>()?
     };
     let mut cb = Callback::new(f);
-    let result = core::jet_indexed(|x| cb.call(x), &xs, order, &columns, factorial_scaled);
+    let result = rivet_core::jet_indexed(|x| cb.call(x), &xs, order, &columns, factorial_scaled);
     let (y, terms) = cb.finish(result)?;
     let items = terms
         .into_iter()

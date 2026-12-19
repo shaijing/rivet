@@ -66,7 +66,7 @@ fn pack_host(id: crate::OpId, inputs: &[&Tensor], dim: usize) -> Result<Tensor> 
                             data.get(start..end).ok_or(Error::StorageOutOfBounds)?,
                         )?;
                     } else {
-                        crate::host::StridedBufferRef::new(data, layout)?
+                        rivet_host::StridedBufferRef::new(data, layout)?
                             .append_to(&mut out.builder)?;
                     }
                 }
@@ -74,7 +74,7 @@ fn pack_host(id: crate::OpId, inputs: &[&Tensor], dim: usize) -> Result<Tensor> 
             })
         });
     }
-    let outer = crate::host::checked_element_count(&shape.dims()[..axis])?;
+    let outer = rivet_host::checked_element_count(&shape.dims()[..axis])?;
     numeric_type!(first.dtype(), |T| {
         let mut slabs = inputs
             .iter()
@@ -82,10 +82,10 @@ fn pack_host(id: crate::OpId, inputs: &[&Tensor], dim: usize) -> Result<Tensor> 
                 let l = t.layout()?;
                 let data = t.storage()?.as_slice::<T>()?;
                 let suffix =
-                    crate::host::StridedLayoutRef::new(&l.dims()[axis..], &l.stride()[axis..], 0)?;
+                    rivet_host::StridedLayoutRef::new(&l.dims()[axis..], &l.stride()[axis..], 0)?;
                 Ok((
                     data,
-                    crate::host::StridedIndex::new(
+                    rivet_host::StridedIndex::new(
                         &l.dims()[..axis],
                         &l.stride()[..axis],
                         l.start_offset(),
@@ -107,12 +107,12 @@ fn pack_host(id: crate::OpId, inputs: &[&Tensor], dim: usize) -> Result<Tensor> 
                             continue;
                         }
                         let start = offsets.next().ok_or(Error::StorageOutOfBounds)?;
-                        let layout = crate::host::StridedLayoutRef::new(
+                        let layout = rivet_host::StridedLayoutRef::new(
                             layout.dims(),
                             layout.stride(),
                             start,
                         )?;
-                        let view = crate::host::StridedBufferRef::new(data, layout)?;
+                        let view = rivet_host::StridedBufferRef::new(data, layout)?;
                         view.append_to(&mut out.builder)?;
                     }
                 }

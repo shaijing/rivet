@@ -1,10 +1,11 @@
-use crate::errors::{DataError, DataResult, invalid_argument};
-use arrow::datatypes::SchemaRef;
-use arrow::record_batch::RecordBatch;
 use std::path::{Path, PathBuf};
 
-use super::mmap::{ArrowOpenOptions, decode_mmap_arrow};
-use super::row::ArrowRow;
+use arrow::datatypes::SchemaRef;
+use arrow::record_batch::RecordBatch;
+
+use crate::dataset::arrow::mmap::{ArrowOpenOptions, decode_mmap_arrow};
+use crate::dataset::arrow::row::ArrowRow;
+use crate::errors::{DataError, DataResult, invalid_argument};
 
 /// One requested row's position within an [`ArrowRowGroup`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -212,11 +213,13 @@ impl MmapArrowTable {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use arrow::array::Int64Array;
-    use arrow::ipc::writer::FileWriter;
     use std::fs::File;
     use std::sync::Arc;
+
+    use arrow::array::Int64Array;
+    use arrow::ipc::writer::FileWriter;
+
+    use crate::dataset::arrow::table::*;
 
     #[test]
     fn multiple_files_preserve_shard_order_and_row_count() {

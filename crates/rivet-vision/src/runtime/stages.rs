@@ -2,12 +2,11 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 
-use super::schedule::StageId;
+use crate::runtime::pipeline::{PhysicalPipelineAdapter, PipelineError};
+use crate::runtime::schedule::StageId;
 use crate::runtime::schedule::{ExecutionLane, TransferKind};
-
-use super::pipeline::{PhysicalPipelineAdapter, PipelineError};
-use super::stage_queue::{BoundedStageQueue, StageMessage, StageQueueLimits};
-use super::{RuntimeResult, WorkItem, WorkerPool, runtime_error};
+use crate::runtime::stage_queue::{BoundedStageQueue, StageMessage, StageQueueLimits};
+use crate::runtime::{RuntimeResult, WorkItem, WorkerPool, runtime_error};
 
 enum SourcePayload<S, B> {
     Samples(Vec<(usize, S)>),

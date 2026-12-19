@@ -1,7 +1,8 @@
 //! Validation and typed writes for exclusive tensor mutations.
 
-use super::OpParams;
+use crate::tensor::ops::OpParams;
 use crate::{ExclusiveTensor, OpId, Result, Tensor};
+
 pub(crate) trait Mutation {
     const ID: OpId;
     fn apply<'a>(

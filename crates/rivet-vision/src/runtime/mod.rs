@@ -1,6 +1,9 @@
+use crate::runtime::pool::WorkerPool;
+use crate::runtime::work::WorkItem;
+
 mod loader;
 
-pub use loader::{ImageDataLoader, PrefetchedImageLoader};
+pub use crate::runtime::loader::{ImageDataLoader, PrefetchedImageLoader};
 
 /// Runtime-level execution configuration, separate from batch semantics.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,19 +43,18 @@ mod dag;
 pub mod memory;
 mod pipeline;
 pub mod schedule;
-pub use dag::{DagMemoryAdmission, DagPipelineExecutor};
+pub use crate::runtime::dag::{DagMemoryAdmission, DagPipelineExecutor};
 mod pool;
 mod reorder;
 mod stage_queue;
 mod stages;
 mod work;
 
-pub use pipeline::{PhysicalPipelineAdapter, PhysicalPipelineExecutor, PipelineError};
-use pool::WorkerPool;
-pub(crate) use pool::current_worker_count;
-pub use stage_queue::StageQueueLimits;
-use work::WorkItem;
-
+pub use crate::runtime::pipeline::{
+    PhysicalPipelineAdapter, PhysicalPipelineExecutor, PipelineError,
+};
+pub(crate) use crate::runtime::pool::current_worker_count;
+pub use crate::runtime::stage_queue::StageQueueLimits;
 #[derive(Debug, thiserror::Error)]
 pub enum RuntimeError {
     #[error("runtime error: {0}")]

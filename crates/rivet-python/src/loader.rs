@@ -1,16 +1,19 @@
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use pyo3::prelude::*;
+use pyo3::types::PyDict;
+
+use rivet_vision::api::{
+    ArrowImageDataset, ImageBatch, ImageDataLoader, ImagePipeline, empty_image_batch,
+    invalid_argument,
+};
+
 use crate::dataset::PyArrowDataset;
 use crate::dlpack::PyDLPackTensor;
 use crate::dtype;
 use crate::error::to_py_err;
 use crate::numpy::tensor_to_numpy;
-use pyo3::prelude::*;
-use pyo3::types::PyDict;
-use rivet_vision::api::{
-    ArrowImageDataset, ImageBatch, ImageDataLoader, ImagePipeline, empty_image_batch,
-    invalid_argument,
-};
-use std::path::PathBuf;
-use std::sync::Arc;
 
 #[pyclass(name = "_DataLoader")]
 pub(crate) struct PyDataLoader {

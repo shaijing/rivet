@@ -1,4 +1,5 @@
 use rivet_core::{Device, Result, Tensor, make_ir};
+
 #[test]
 fn windows() -> Result<()> {
     let x = Tensor::arange(0i32, 24, &Device::Cpu)?.reshape((2, 3, 4))?;

@@ -1,6 +1,7 @@
 use std::{hint::black_box, time::Duration};
 
 use criterion::{Criterion, criterion_group, criterion_main};
+
 use rivet_core::{DType, Device, Tensor};
 use rivet_vision::sample::image::{DecodedSample, ImageAxisOrder, ImageSample};
 use rivet_vision::transforms::{

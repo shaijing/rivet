@@ -1,5 +1,8 @@
 //! Structured control flow. Callbacks build closed regions once, including
 //! for an empty range. Runtime values never decide the traced graph.
+
+use std::sync::Arc;
+
 use crate::{
     DType, Device, Result, Tensor, TensorSpec, TransformContext as Trace,
     ir::{
@@ -7,7 +10,6 @@ use crate::{
         invalid,
     },
 };
-use std::sync::Arc;
 
 /// A tensor tree whose structure is preserved across a control-flow edge.
 pub trait LoopValue: Sized {

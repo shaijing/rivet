@@ -1,9 +1,10 @@
-use crate::errors::{VisionResult, invalid_argument, invalid_shape};
-use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageBatch};
 use rivet_core::{DType, Device, Error, Shape, Tensor};
 use rivet_data::dataset::MemoryDataset;
 use rivet_data::dataset::source::{Dataset, validate_indices};
 use rivet_data::errors::{DataError, DataResult};
+
+use crate::errors::{VisionResult, invalid_argument, invalid_shape};
+use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageBatch};
 
 /// A fixed-shape decoded image dataset backed by one image Tensor and one
 /// label Tensor. Per-sample access only creates views into `images`.
@@ -548,7 +549,7 @@ impl Dataset for DecodedImageMemoryDataset {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::cache::decoded::*;
 
     fn sample(value: u8, label: i64, shape: [usize; 3]) -> DecodedSample {
         DecodedSample {

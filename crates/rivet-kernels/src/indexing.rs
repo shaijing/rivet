@@ -1,4 +1,5 @@
 //! Dense, row-major indexing. Metadata is validated by the caller.
+
 use crate::{Broadcast, Number};
 
 pub fn update<T: Number, E>(

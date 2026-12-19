@@ -9,11 +9,11 @@ use opendal::{Operator, blocking, services};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
-use super::cache_key;
+use crate::dataset::download::cache_key;
 use crate::dataset::storage::{S3Location, parse_storage_url};
-pub(super) use crate::dataset::storage::{blocking_operator, object_path, runtime};
 use crate::errors::{DataResult, invalid_argument};
 
+pub(super) use crate::dataset::storage::{blocking_operator, object_path, runtime};
 pub(super) enum DirectorySource {
     Local(PathBuf),
     Memory { name: String, operator: Operator },

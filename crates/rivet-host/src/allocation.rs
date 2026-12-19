@@ -1,6 +1,6 @@
-use crate::{AlignedBuffer, AlignedBufferBuilder, DType, HostBuffer, Result};
-
 use half::{bf16, f16};
+
+use crate::{AlignedBuffer, AlignedBufferBuilder, DType, HostBuffer, Result};
 
 fn filled<T: Copy>(value: T, count: usize) -> Result<AlignedBuffer<T>> {
     let mut builder = AlignedBufferBuilder::new(count)?;

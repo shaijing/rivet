@@ -1,11 +1,12 @@
-use super::op::ImageOp;
+use rivet_core::DType;
+
+use crate::pipeline::op::ImageOp;
 use crate::sample::image::ImageAxisOrder;
 use crate::transforms::{
     ArbitraryRotateConfig, ElasticTransformConfig, InterpolationMode, PerspectiveConfig, Point2,
     RandomAffineConfig, RandomErasingConfig, RandomPerspectiveConfig, RandomResizedCropConfig,
     RotationAngle,
 };
-use rivet_core::DType;
 
 /// A reusable, ordered sequence of image operations.
 ///

@@ -1,4 +1,5 @@
 use rivet_core::{DType, Device, Generator, PaddingSide, Result, Tensor};
+
 const CPU: Device = Device::Cpu;
 
 #[test]

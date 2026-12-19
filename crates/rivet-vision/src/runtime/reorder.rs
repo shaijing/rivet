@@ -1,6 +1,7 @@
-use super::pool::WorkerPool;
-use super::{RuntimeResult, runtime_error};
 use std::collections::BTreeMap;
+
+use crate::runtime::pool::WorkerPool;
+use crate::runtime::{RuntimeResult, runtime_error};
 
 /// One in-flight logical batch being filled by workers.
 pub struct PendingBatch<R> {
@@ -193,7 +194,7 @@ impl<R> PrefetchCoordinator<R> {
 
 #[cfg(test)]
 mod tests {
-    use super::{PendingBatch, PrefetchCoordinator};
+    use crate::runtime::reorder::{PendingBatch, PrefetchCoordinator};
 
     #[test]
     fn record_rejects_out_of_range_and_duplicate_positions() {

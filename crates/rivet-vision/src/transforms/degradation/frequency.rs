@@ -1,5 +1,6 @@
-use rustfft::{Fft, FftPlanner, num_complex::Complex64};
 use std::sync::Arc;
+
+use rustfft::{Fft, FftPlanner, num_complex::Complex64};
 
 /// Reusable 2D FFT plans and scratch storage for row-major planes.
 pub(crate) struct Fft2 {
@@ -67,7 +68,7 @@ impl Fft2 {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::transforms::degradation::frequency::*;
 
     #[test]
     fn forward_inverse_roundtrips_rectangular_odd_planes() {

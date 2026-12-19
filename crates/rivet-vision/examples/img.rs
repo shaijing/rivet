@@ -1,9 +1,10 @@
-use arrow::array::{Array, BinaryArray, Int64Array, StructArray};
-use arrow_ipc::reader::StreamReader;
 use std::env;
 use std::fs::File;
 use std::io;
 use std::path::PathBuf;
+
+use arrow::array::{Array, BinaryArray, Int64Array, StructArray};
+use arrow_ipc::reader::StreamReader;
 
 fn arrow_file_arg() -> Result<PathBuf, Box<dyn std::error::Error>> {
     if let Some(path) = env::args_os().nth(1) {

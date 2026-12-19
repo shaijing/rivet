@@ -1,7 +1,10 @@
 //! Partial pivoting over an augmented matrix. Keep the graph independent
 //! of the matrix order, then hand back substitution to triangular_solve.
-use super::*;
+
 use rivet_pjrt::RuntimeCheck;
+
+use crate::ir::hlo::linear_spatial::*;
+
 impl Lower<'_> {
     pub(super) fn eliminate(
         &mut self,

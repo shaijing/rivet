@@ -1,7 +1,8 @@
-use super::VolumeSample;
-use super::crop_pad::crop_offset;
-use crate::errors::{VisionResult, invalid_argument};
 use rivet_core::{DType, Tensor};
+
+use crate::errors::{VisionResult, invalid_argument};
+use crate::volume::VolumeSample;
+use crate::volume::crop_pad::crop_offset;
 
 #[derive(Clone, Debug)]
 pub struct CoarseDropout3DConfig {

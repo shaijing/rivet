@@ -1,13 +1,13 @@
 //! Typed JVP rules. Operations on primal values and coefficients run one
 //! frame down, so they remain visible to enclosing transformations.
-use super::{Bilinear, Custom, JvpRule, Linear, Tangent, linear::Op};
+
+use crate::tensor::ad::jet;
+use crate::tensor::ad::{Bilinear, Custom, JvpRule, Linear, Tangent, linear::Op};
+use crate::tensor::ad::{JetRule, Recurrence};
 use crate::{
     DType, Result, Shape, Tensor, TensorElement, TransformContext as Context, TransformFrame, bind,
     primitives as p,
 };
-
-use super::jet;
-use super::{JetRule, Recurrence};
 
 // Only the linear differential expression is shared with JVP. Nonlinear
 // Taylor rules are defined separately in jet, never inside JVP dispatch.

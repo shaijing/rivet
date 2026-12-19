@@ -1,4 +1,4 @@
-use super::*;
+use crate::tensor::*;
 
 /// A private contiguous copy for exclusive updates. into_tensor consumes it.
 #[pyclass(name = "ExclusiveTensor", module = "rivet")]

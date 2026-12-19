@@ -1,5 +1,5 @@
-use super::VolumeSample;
 use crate::errors::VisionResult;
+use crate::volume::VolumeSample;
 
 impl VolumeSample {
     pub fn apply_callback(

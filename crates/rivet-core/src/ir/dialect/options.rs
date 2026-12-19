@@ -1,13 +1,15 @@
 //! Named Pliron fields for structured primitive parameters. Bits preserve
 //! scalar dtypes, NaN payloads, signed zero and full-width integer values.
-use super::{Bits, decode_scalar, invalid, scalar_bits};
+
+use pliron::{
+    attribute::AttributeDict, builtin::attributes::StringAttr, ident, identifier::Identifier,
+};
+
+use crate::ir::dialect::{Bits, decode_scalar, invalid, scalar_bits};
 use crate::{
     ConvOptions, DType, Device, FftNorm, GridIndexing, GridPadding, GridSampleOptions, MatrixSide,
     OpParams, OpScalar, PadMode, PaddingSide, Pool2dOptions, ResizeMode, ResizeOptions, Result,
     SpatialLayout, StftOptions, TensorIndex,
-};
-use pliron::{
-    attribute::AttributeDict, builtin::attributes::StringAttr, ident, identifier::Identifier,
 };
 
 type Words<'a> = std::slice::Iter<'a, u64>;

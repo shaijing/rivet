@@ -1,7 +1,8 @@
+use rivet_core::{DType, Tensor};
+
 use crate::errors::{VisionResult, invalid_argument};
 use crate::sample::image::ImageAxisOrder;
 use crate::transforms::contiguous_values;
-use rivet_core::{DType, Tensor};
 
 pub(crate) fn webp(input: &Tensor, axis: ImageAxisOrder, quality: u8) -> VisionResult<Tensor> {
     if input.dtype() != DType::U8 || input.rank() != 3 || !(1..=100).contains(&quality) {

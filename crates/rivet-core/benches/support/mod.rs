@@ -1,6 +1,7 @@
-use rivet_core::Tensor;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+use rivet_core::Tensor;
 
 struct CountingAllocator;
 static COUNTING: AtomicBool = AtomicBool::new(false);

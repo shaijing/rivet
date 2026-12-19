@@ -1,20 +1,22 @@
 //! Shape and dtype rules. No storage access or tensor data allocation.
-use super::{InferOptions, OpId, OpOutput, OutputSpec, Primitive};
+
+use crate::OpId::*;
+use crate::tensor::axis::resolve_axes as axes;
+use crate::tensor::ops::{InferOptions, OpId, OpOutput, OutputSpec, Primitive};
 use crate::{
     DType, Device, Error, InferredTensor, Layout, Result, Shape, TensorSpec, tensor::axis::resolve,
 };
-use OpId::*;
 
 mod lapack;
 mod math;
 mod matrix;
 mod spatial;
 mod views;
-pub(crate) use lapack::*;
-pub(crate) use math::*;
-pub(crate) use matrix::*;
-pub(crate) use spatial::*;
-pub(crate) use views::*;
+pub(crate) use crate::tensor::ops::infer::lapack::*;
+pub(crate) use crate::tensor::ops::infer::math::*;
+pub(crate) use crate::tensor::ops::infer::matrix::*;
+pub(crate) use crate::tensor::ops::infer::spatial::*;
+pub(crate) use crate::tensor::ops::infer::views::*;
 
 pub(crate) type InferFn = fn(&Context<'_>) -> Result<Vec<InferredTensor>>;
 pub(crate) struct Context<'a> {
@@ -129,7 +131,6 @@ fn add(a: usize, b: usize) -> Result<usize> {
 fn mul(a: usize, b: usize) -> Result<usize> {
     a.checked_mul(b).ok_or(Error::ShapeElementCountOverflow)
 }
-use crate::tensor::axis::resolve_axes as axes;
 pub(super) fn same_dtype(a: DType, b: DType) -> Result<()> {
     if a != b {
         return Err(Error::DTypeMismatch { lhs: a, rhs: b });

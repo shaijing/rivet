@@ -1,9 +1,10 @@
-use super::StructuredSample;
+use rivet_core::Generator;
+
 use crate::errors::{VisionResult, invalid_argument};
+use crate::structured::StructuredSample;
 use crate::transforms::{
     V2Config, replace_spatial_pixels, sample_coarse_dropout, sample_grid_dropout,
 };
-use rivet_core::Generator;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SpatialDropout {

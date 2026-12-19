@@ -1,3 +1,10 @@
+use std::sync::Arc;
+
+use arrow_buffer::Buffer;
+
+use rivet_core::{DType, Device, Tensor};
+use rivet_data::dataset::Dataset;
+
 use crate::cache::DenseImageMemoryDataset;
 use crate::pipeline::graph::NodeKind;
 use crate::pipeline::op::{ExecutionKind, PipelineImageState, SampleKernel};
@@ -5,10 +12,6 @@ use crate::pipeline::{ImagePipeline, TransformSequence};
 use crate::sample::image::{DecodedSample, EncodedImageSample, ImageAxisOrder};
 use crate::source::ImageSource;
 use crate::transforms::Point2;
-use arrow_buffer::Buffer;
-use rivet_core::{DType, Device, Tensor};
-use rivet_data::dataset::Dataset;
-use std::sync::Arc;
 
 struct StubDataset {
     len: usize,
@@ -1424,9 +1427,10 @@ fn worker_normalize_keeps_sample_stage_property() {
 
 #[test]
 fn property_inference_covers_every_image_op_variant() {
+    use rivet_core::DType;
+
     use crate::pipeline::op::ImageOp;
     use crate::transforms::{Point2, RotationAngle};
-    use rivet_core::DType;
 
     let points = [
         Point2::new(0.0, 0.0),

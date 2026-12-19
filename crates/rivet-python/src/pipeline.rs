@@ -1,7 +1,6 @@
-use crate::error::to_py_err;
-use crate::loader::PyDataLoader;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
+
 use rivet_core::DType;
 use rivet_vision::api::{
     ElasticTransformConfig, ImagePipeline, InterpolationMode, LetterBoxConfig, PerspectiveConfig,
@@ -9,6 +8,9 @@ use rivet_vision::api::{
     V2Config,
 };
 use rivet_vision::pipeline::ImageOptimizationOptions;
+
+use crate::error::to_py_err;
+use crate::loader::PyDataLoader;
 
 pub(crate) fn lambda_config(
     callbacks: [(&'static str, Option<Py<PyAny>>); 5],

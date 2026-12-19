@@ -1,9 +1,11 @@
-use super::{VolumeSample, resample::IntoVolumeFloat};
-use crate::errors::{VisionResult, invalid_argument};
-use crate::transforms::degradation::frequency::Fft3;
+use rustfft::num_complex::Complex64;
+
 use rivet_core::Generator;
 use rivet_core::{DType, Tensor, TensorElement};
-use rustfft::num_complex::Complex64;
+
+use crate::errors::{VisionResult, invalid_argument};
+use crate::transforms::degradation::frequency::Fft3;
+use crate::volume::{VolumeSample, resample::IntoVolumeFloat};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GibbsRingingConfig {

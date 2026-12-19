@@ -1,11 +1,13 @@
 //! PJRT propagates CPU FFI failures as strings. Keep a machine-readable
 //! suffix for eager callers and a readable diagnostic for exported programs.
-use crate::{DType, Error, OpId};
+
 use rivet_pjrt::ffi::FfiError;
+
+use crate::{DType, Error, OpId};
 
 const MARK: &str = " [rivet:v1:";
 pub(super) fn report(e: Error) -> FfiError {
-    use Error::*;
+    use crate::Error::*;
     let tag = match &e {
         SingularPivot { index } => format!("pivot:{index}"),
         InvalidIndex { index, size, .. } => format!("index:{index}:{size}"),
@@ -21,7 +23,7 @@ pub(super) fn report(e: Error) -> FfiError {
 
 pub(super) fn restore(err: rivet_pjrt::Error, id: OpId, dtype: DType) -> Error {
     fn decode(message: &str, id: OpId, dtype: DType) -> Option<Error> {
-        use Error::*;
+        use crate::Error::*;
         let (text, tag) = message.rsplit_once(MARK)?;
         let mut parts = tag.split_once(']')?.0.split(':');
         let op = id.name();

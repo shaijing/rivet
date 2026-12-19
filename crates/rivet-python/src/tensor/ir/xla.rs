@@ -1,29 +1,32 @@
-use super::{Callback, FrozenProgram, Program, PyTensor, Structure, args, input_error, spec_dict};
 use pyo3::{
     exceptions::{PyRuntimeError, PyValueError},
     prelude::*,
     types::{PyBytes, PyDict, PyList, PyTuple},
 };
-use rivet_xla as xla;
+
+use crate::tensor::ir::{
+    Callback, FrozenProgram, Program, PyTensor, Structure, args, input_error, spec_dict,
+};
+
 mod arguments;
 
-fn error(err: xla::Error) -> PyErr {
+fn error(err: rivet_xla::Error) -> PyErr {
     match err {
-        xla::Error::Tensor(e) => input_error(e),
-        xla::Error::Signature(_)
-        | xla::Error::Donation(..)
-        | xla::Error::BufferInput(_)
-        | xla::Error::Input(_)
-        | xla::Error::ByteLength { .. }
-        | xla::Error::Arity { .. }
-        | xla::Error::DeviceMismatch
-        | xla::Error::InvalidDevice(_) => PyValueError::new_err(err.to_string()),
+        rivet_xla::Error::Tensor(e) => input_error(e),
+        rivet_xla::Error::Signature(_)
+        | rivet_xla::Error::Donation(..)
+        | rivet_xla::Error::BufferInput(_)
+        | rivet_xla::Error::Input(_)
+        | rivet_xla::Error::ByteLength { .. }
+        | rivet_xla::Error::Arity { .. }
+        | rivet_xla::Error::DeviceMismatch
+        | rivet_xla::Error::InvalidDevice(_) => PyValueError::new_err(err.to_string()),
         _ => PyRuntimeError::new_err(err.to_string()),
     }
 }
 
 #[pyclass(module = "rivet")]
-struct XlaBuffer(xla::XlaBuffer);
+struct XlaBuffer(rivet_xla::XlaBuffer);
 
 fn wait_tensor(py: Python<'_>, tensor: &rivet_core::Tensor) -> PyResult<()> {
     if tensor.is_ready().map_err(input_error)? {
@@ -142,7 +145,7 @@ impl XlaBuffer {
 fn with_buffers<T>(
     inputs: &Bound<'_, PyTuple>,
     indices: &[usize],
-    run: impl FnOnce(&mut [xla::XlaBuffer]) -> PyResult<T>,
+    run: impl FnOnce(&mut [rivet_xla::XlaBuffer]) -> PyResult<T>,
 ) -> PyResult<T> {
     let mut values = inputs.clone().into_any();
     if inputs.len() == 1 {
@@ -167,7 +170,7 @@ fn with_buffers<T>(
         }
         let donor = h.try_borrow_mut()?;
         if donor.0.is_donated() {
-            return Err(error(xla::Error::Donated));
+            return Err(error(rivet_xla::Error::Donated));
         }
         donors.push((i, donor));
     }
@@ -193,11 +196,11 @@ fn with_buffers<T>(
 }
 
 #[pyclass(module = "rivet", frozen)]
-struct XlaClient(xla::XlaClient);
+struct XlaClient(rivet_xla::XlaClient);
 
 #[pyclass(module = "rivet", frozen)]
 struct XlaExecutable {
-    inner: xla::XlaExecutable,
+    inner: rivet_xla::XlaExecutable,
     output: Structure,
 }
 
@@ -206,13 +209,13 @@ impl XlaClient {
     /// Successful PJRT Execute submissions on this thread across all clients and devices.
     #[staticmethod]
     fn thread_execute_count() -> u64 {
-        xla::XlaClient::thread_execute_count()
+        rivet_xla::XlaClient::thread_execute_count()
     }
 
     /// Process-wide CPU pool statistics and counts of submitted donations.
     #[staticmethod]
     fn cpu_pool_info() -> std::collections::HashMap<&'static str, usize> {
-        let info = xla::XlaClient::cpu_pool_info();
+        let info = rivet_xla::XlaClient::cpu_pool_info();
         std::collections::HashMap::from([
             ("capacity_bytes", info.capacity_bytes),
             ("cached_bytes", info.cached_bytes),
@@ -225,13 +228,13 @@ impl XlaClient {
     /// Limit idle CPU buffer bytes. Zero flushes and disables retention.
     #[staticmethod]
     fn set_cpu_pool_capacity(bytes: usize) {
-        xla::XlaClient::set_cpu_pool_capacity(bytes)
+        rivet_xla::XlaClient::set_cpu_pool_capacity(bytes)
     }
 
     /// Set process-wide CPU dispatch before first XLA CPU use. Defaults to async.
     #[staticmethod]
     fn set_cpu_async_dispatch(enabled: bool) -> PyResult<()> {
-        xla::XlaClient::set_cpu_async_dispatch(enabled).map_err(error)
+        rivet_xla::XlaClient::set_cpu_async_dispatch(enabled).map_err(error)
     }
 
     fn synchronize(&self, py: Python<'_>) -> PyResult<()> {
@@ -240,18 +243,21 @@ impl XlaClient {
 
     #[staticmethod]
     fn cpu(py: Python<'_>) -> PyResult<Self> {
-        py.detach(xla::XlaClient::cpu).map(Self).map_err(error)
+        py.detach(rivet_xla::XlaClient::cpu)
+            .map(Self)
+            .map_err(error)
     }
 
     #[staticmethod]
     fn cuda_device_count(py: Python<'_>) -> PyResult<usize> {
-        py.detach(xla::XlaClient::cuda_device_count).map_err(error)
+        py.detach(rivet_xla::XlaClient::cuda_device_count)
+            .map_err(error)
     }
 
     #[staticmethod]
     #[pyo3(signature=(index=0))]
     fn cuda(py: Python<'_>, index: usize) -> PyResult<Self> {
-        py.detach(|| xla::XlaClient::cuda(index))
+        py.detach(|| rivet_xla::XlaClient::cuda(index))
             .map(Self)
             .map_err(error)
     }
@@ -322,13 +328,13 @@ impl XlaClient {
     /// Process-wide single-primitive executable cache, independent of client JIT caches.
     #[staticmethod]
     fn primitive_cache_info() -> CacheInfo {
-        CacheInfo(xla::XlaClient::primitive_cache_info())
+        CacheInfo(rivet_xla::XlaClient::primitive_cache_info())
     }
 
     /// Release cached single-primitive executables and reset their counters.
     #[staticmethod]
     fn clear_primitive_cache(py: Python<'_>) {
-        py.detach(xla::XlaClient::clear_primitive_cache)
+        py.detach(rivet_xla::XlaClient::clear_primitive_cache)
     }
 
     fn cache_info(&self) -> CacheInfo {
@@ -484,7 +490,7 @@ struct Jit {
     f: Py<PyAny>,
     selectors: arguments::Selectors,
     signature: std::sync::OnceLock<Py<PyAny>>,
-    cache: xla::JitCache<Structure>,
+    cache: rivet_xla::JitCache<Structure>,
 }
 
 #[pymethods]
@@ -549,7 +555,7 @@ impl Jit {
 impl Jit {
     fn new(
         f: &Bound<'_, PyAny>,
-        cache: xla::JitCache<Structure>,
+        cache: rivet_xla::JitCache<Structure>,
         selectors: arguments::Selectors,
     ) -> PyResult<Self> {
         if !f.is_callable() {
@@ -631,7 +637,8 @@ impl XlaClient {
             if ptr.is_null() {
                 return Err(PyErr::fetch(handler.py()));
             }
-            let callback = std::mem::transmute::<*mut std::ffi::c_void, xla::ffi::CpuCallback>(ptr);
+            let callback =
+                std::mem::transmute::<*mut std::ffi::c_void, rivet_xla::ffi::CpuCallback>(ptr);
             if cuda {
                 self.0.register_cuda_callback(name, callback)
             } else {

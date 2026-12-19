@@ -1,10 +1,12 @@
-use crate::error::to_py_err;
-use crate::loader::image_batch_to_py;
-use crate::pipeline::PyImagePipeline;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+
 use arrow_buffer::Buffer;
 use pyo3::exceptions::{PyKeyError, PyTypeError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyList, PyMapping, PyString};
+
 use rivet_data::dataset::Dataset;
 use rivet_data::dataset::{DataFiles, DatasetBundle, DatasetLoadResult};
 use rivet_vision::api::{
@@ -14,9 +16,10 @@ use rivet_vision::api::{
     CacheConfig, CacheLevel, DEFAULT_ENCODED_CHUNK_SIZE, DatasetLocation, ImageSource,
     LoadDatasetOptions, load_dataset_with_torch,
 };
-use std::collections::BTreeMap;
-use std::path::PathBuf;
-use std::sync::Arc;
+
+use crate::error::to_py_err;
+use crate::loader::image_batch_to_py;
+use crate::pipeline::PyImagePipeline;
 
 pub(crate) fn extract_data_files(value: &Bound<'_, PyAny>) -> PyResult<DataFiles> {
     if value.is_instance_of::<PyString>() {
@@ -212,9 +215,11 @@ pub(crate) fn load_dataset<'py>(
     storage: &str,
     memory_limit_bytes: Option<usize>,
 ) -> PyResult<Bound<'py, PyAny>> {
-    use crate::download::{expand_cache_dir, with_torchvision};
     use pyo3::types::{PyString, PyStringMethods};
+
     use rivet_data::dataset::is_remote_dataset;
+
+    use crate::download::{expand_cache_dir, with_torchvision};
 
     let remote = if let Ok(source) = path.cast::<PyString>() {
         source

@@ -1,7 +1,8 @@
+use rivet_core::{DType, Tensor};
+
 use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageSample};
 use crate::transforms::{contiguous_values, logical_offset};
-use rivet_core::{DType, Tensor};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct InvertConfig;
@@ -523,12 +524,13 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::{
+    use rivet_core::{DType, Device, Tensor};
+
+    use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageSample};
+    use crate::transforms::photometric::u8_color::{
         AutocontrastConfig, EqualizeConfig, InvertConfig, PosterizeConfig, SharpnessConfig,
         SolarizeConfig,
     };
-    use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageSample};
-    use rivet_core::{DType, Device, Tensor};
 
     fn sample() -> ImageSample {
         ImageSample::Decoded(DecodedSample {

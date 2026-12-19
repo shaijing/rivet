@@ -1,8 +1,10 @@
 //! Rivet stores real/imaginary pairs. StableHLO transforms the innermost
 //! dimension of a real or complex tensor.
-use super::*;
-use crate::FftNorm;
+
 use stablehlo::attributes::FftKind;
+
+use crate::FftNorm;
+use crate::ir::hlo::*;
 
 impl Lower<'_> {
     pub(super) fn spectral(

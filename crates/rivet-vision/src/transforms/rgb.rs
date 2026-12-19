@@ -1,7 +1,9 @@
+use image::RgbImage;
+
+use rivet_core::{DType, Device, LayoutRef, Tensor};
+
 use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use crate::sample::image::DecodedSample;
-use image::RgbImage;
-use rivet_core::{DType, Device, LayoutRef, Tensor};
 
 pub(crate) fn logical_offset(layout: LayoutRef<'_>, coords: &[usize]) -> rivet_core::Result<usize> {
     if coords.len() != layout.dims().len() {
@@ -176,9 +178,10 @@ pub(crate) fn from_rgb_image(image: RgbImage, label: i64) -> VisionResult<Decode
 
 #[cfg(test)]
 mod tests {
-    use super::into_rgb_image;
-    use crate::sample::image::DecodedSample;
     use rivet_core::{Device, Tensor};
+
+    use crate::sample::image::DecodedSample;
+    use crate::transforms::rgb::into_rgb_image;
 
     #[test]
     fn backend_bridge_reads_non_contiguous_input_in_logical_order() {

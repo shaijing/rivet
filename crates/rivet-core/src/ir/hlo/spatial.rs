@@ -1,7 +1,9 @@
 //! Spatial operations use canonical OI... kernels for both activation layouts.
-use super::*;
-use crate::{ConvOptions, PadMode, SpatialLayout};
+
 use stablehlo::attributes::{ConvDimensionNumbersAttr, Precision};
+
+use crate::ir::hlo::*;
+use crate::{ConvOptions, PadMode, SpatialLayout};
 
 impl Lower<'_> {
     pub(super) fn convolution<const N: usize>(

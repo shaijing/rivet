@@ -1,6 +1,7 @@
-use super::linear as linear_update;
+use crate::tensor::ops::linalg::mutation::linear as linear_update;
 use crate::tensor::ops::{RankOptions, RankUpdate, special::Mutation};
 use crate::{ExclusiveTensor, OpParams, Result, Tensor};
+
 macro_rules! write {
     ($op:ident, $other_ty:ty, |$dst:ident,$other:pat_param,$params:pat_param,$id:ident| $body:expr) => {
         impl Mutation for crate::primitives::$op {

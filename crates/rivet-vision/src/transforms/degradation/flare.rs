@@ -1,5 +1,6 @@
-use crate::errors::{VisionResult, invalid_argument};
 use rivet_core::{DType, Generator, Tensor};
+
+use crate::errors::{VisionResult, invalid_argument};
 
 type FlareRoi = (f64, f64, f64, f64);
 

@@ -3,8 +3,8 @@
 mod compile;
 mod physical;
 
-pub(super) use compile::{
+pub(super) use crate::pipeline::execution::compile::{
     fuse_terminal_tensor_conversion, register_execution_kernels, select_terminal_normalize_layout,
 };
-pub(crate) use physical::ImageExecutionGraph;
-pub use physical::ImageGraphInfo;
+pub(crate) use crate::pipeline::execution::physical::ImageExecutionGraph;
+pub use crate::pipeline::execution::physical::ImageGraphInfo;

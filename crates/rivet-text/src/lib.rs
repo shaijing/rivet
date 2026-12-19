@@ -5,30 +5,28 @@
 //! ordered encoding, truncation, padding and CPU tensor collation.
 
 mod batch;
+mod dataset;
 pub mod errors;
 mod noise;
+mod packing;
+mod pipeline;
 mod records;
 mod sample;
 mod text_file;
 mod tokenizer;
 
-pub use batch::{LabelMode, TextBatch, TextBatchDTypes};
-pub use errors::{TextError, TextResult};
-pub use noise::{TextNoise, TextNoiseKind};
-pub use records::{TextRecordsDataset, TextRecordsOptions};
-pub use sample::{TextEncoding, TextSample};
-pub use text_file::{
+pub use crate::batch::{LabelMode, TextBatch, TextBatchDTypes};
+pub use crate::dataset::{ArrowTextDataset, TextColumns};
+pub use crate::errors::{TextError, TextResult};
+pub use crate::noise::{TextNoise, TextNoiseKind};
+pub use crate::packing::{PackingOptions, pack_encodings};
+pub use crate::pipeline::{TextDataLoader, TextPipeline};
+pub use crate::records::{TextRecordsDataset, TextRecordsOptions};
+pub use crate::sample::{TextEncoding, TextSample};
+pub use crate::text_file::{
     TextEncodingErrors, TextFileDataset, TextFileEncoding, TextFileOptions, TextSampleBy,
 };
-pub use tokenizer::{
+pub use crate::tokenizer::{
     EncodeOptions, Override, PaddingDirection, PaddingParams, PaddingStrategy, TextTokenizer,
     TruncationDirection, TruncationParams, TruncationStrategy,
 };
-
-mod dataset;
-mod packing;
-mod pipeline;
-
-pub use dataset::{ArrowTextDataset, TextColumns};
-pub use packing::{PackingOptions, pack_encodings};
-pub use pipeline::{TextDataLoader, TextPipeline};

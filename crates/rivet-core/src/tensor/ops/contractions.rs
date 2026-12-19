@@ -1,11 +1,12 @@
 //! Label-based contractions lower to existing tensor views, reductions and GEMM.
+
+use std::collections::{BTreeMap, BTreeSet};
+
 use crate::tensor::Tensor;
 use crate::tensor::checked_element_count;
 use crate::tensor::ops::Eager;
-
 use crate::{Error, Result};
 use crate::{bind, primitives};
-use std::collections::{BTreeMap, BTreeSet};
 
 crate::tensor::ops::define_ops! { Contractions;
     189: Tensordot => Tensor::tensordot, Kernel, Fixed(2) -> Tensor [left, right] => contraction jvp(Bilinear) ir(Tensordot "rivet.tensordot") lowering(StableHlo, cpu_float);

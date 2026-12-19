@@ -1,7 +1,8 @@
+use rivet_core::{DType, Generator, Tensor};
+
 use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use crate::sample::image::{ImageAxisOrder, ImageSample};
 use crate::transforms::logical_offset;
-use rivet_core::{DType, Generator, Tensor};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EraseRegion {
@@ -479,11 +480,12 @@ fn interpolate(unit: f64, min: f64, max: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::RandomErasingConfig;
-    use crate::pipeline::op::SampleContext;
-    use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageSample};
     use rivet_core::{DType, Device, Tensor};
     use rivet_data::random::{OpKey, RandomContext};
+
+    use crate::pipeline::op::SampleContext;
+    use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageSample};
+    use crate::transforms::occlusion::erase::RandomErasingConfig;
 
     fn sample() -> ImageSample {
         ImageSample::Decoded(DecodedSample {

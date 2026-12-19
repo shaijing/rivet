@@ -1,5 +1,6 @@
-use super::*;
 use rivet_core::{OpParams, OpScalar};
+
+use crate::tensor::*;
 
 pub(super) fn parameters(
     op: OpId,
@@ -523,11 +524,12 @@ pub(super) fn side(name: &str) -> PyResult<rivet_core::MatrixSide> {
 }
 
 fn structured(op: OpId, kwargs: &Bound<'_, PyDict>) -> PyResult<OpParams> {
+    use crate::tensor::spatial::{Pair, parse_layout, parse_mode};
+
     use rivet_core::{
         ConvOptions, GridPadding, GridSampleOptions, Pool2dOptions, ResizeOptions, StftOptions,
         TriangularOptions,
     };
-    use spatial::{Pair, parse_layout, parse_mode};
     let options = match kwargs.get_item("options")? {
         Some(o) => o.cast_into::<PyDict>()?,
         None => PyDict::new(kwargs.py()),

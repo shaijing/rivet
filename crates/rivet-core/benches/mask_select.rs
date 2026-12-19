@@ -1,9 +1,13 @@
 //! Compare direct exact-size compaction with one pass into a growable Vec.
 //! Inputs are shared across candidates and excluded from the timed loop.
-use criterion::{Criterion, criterion_group, criterion_main};
-use rivet_core::{Device, Result, Tensor};
+
 use std::hint::black_box;
 use std::time::Duration;
+
+use criterion::{Criterion, criterion_group, criterion_main};
+
+use rivet_core::{Device, Result, Tensor};
+
 mod support;
 
 fn growing(input: &Tensor, mask: &Tensor) -> Result<Tensor> {

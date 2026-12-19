@@ -1,6 +1,7 @@
+use rivet_core::{DType, Device, Tensor};
+
 use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use crate::sample::image::{DecodedSample, ImageAxisOrder, ImageBatch};
-use rivet_core::{DType, Device, Tensor};
 
 /// Builds a batch without forcing individual samples contiguous. `Tensor::stack`
 /// reads each sample in logical order and allocates the final batch once.
@@ -94,9 +95,10 @@ impl ImageBatchBuilder {
 
 #[cfg(test)]
 mod tests {
-    use super::ImageBatchBuilder;
-    use crate::sample::image::DecodedSample;
     use rivet_core::{DType, Device, Tensor};
+
+    use crate::batch::image::ImageBatchBuilder;
+    use crate::sample::image::DecodedSample;
 
     fn sample(values: Vec<f32>) -> DecodedSample {
         DecodedSample {

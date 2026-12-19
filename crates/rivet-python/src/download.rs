@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use pyo3::exceptions::{PyFileNotFoundError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyString;
+
 use rivet_data::dataset::{
     self, DownloadFormat, DownloadOptions, PreparedFormat, TorchDatasetProvider,
 };

@@ -1,5 +1,6 @@
 //! Shared public Tensor contract. Add a device fixture at the bottom to run
 //! the same value, layout and error checks on a new backend.
+
 use rivet_core::tensor::ops::{OpId, PadMode};
 use rivet_core::{DType, Device, Error, Layout, Result, Tensor};
 
@@ -199,7 +200,7 @@ fn selection_and_sampling(device: &Device) -> Result<()> {
 macro_rules! tensor_contract {
     ($module:ident, $device:expr) => {
         mod $module {
-            use super::*;
+            use crate::*;
             #[test]
             fn views_and_copies() -> Result<()> {
                 super::views_and_copies(&$device)

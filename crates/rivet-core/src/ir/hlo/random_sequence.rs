@@ -1,7 +1,10 @@
 //! Padded joins and elementwise quantization. All random draws are explicit SSA values.
-use super::*;
-use DType::{F64, I64};
+
 use rivet_pjrt::RuntimeCheck;
+
+use crate::DType::{F64, I64};
+use crate::ir::hlo::*;
+
 mod sampling;
 
 impl LoweringCall<'_, '_> {

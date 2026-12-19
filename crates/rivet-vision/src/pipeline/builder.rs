@@ -1,6 +1,11 @@
-use super::op::{BatchConfig, ImageOp, IndexOp, SourceOp};
-use super::transform::TransformSequence;
+use std::sync::Arc;
+
+use rivet_core::DType;
+use rivet_data::dataset::Dataset;
+
 use crate::pipeline::graph::DeviceTarget;
+use crate::pipeline::op::{BatchConfig, ImageOp, IndexOp, SourceOp};
+use crate::pipeline::transform::TransformSequence;
 use crate::runtime::RuntimeConfig;
 use crate::sample::image::EncodedImageSample;
 use crate::source::ImageSource;
@@ -8,9 +13,6 @@ use crate::transforms::{
     ArbitraryRotateConfig, ElasticTransformConfig, InterpolationMode, PerspectiveConfig, Point2,
     RandomAffineConfig, RandomErasingConfig, RandomPerspectiveConfig, RandomResizedCropConfig,
 };
-use rivet_core::DType;
-use rivet_data::dataset::Dataset;
-use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct DeviceCutPlacement {

@@ -1,10 +1,11 @@
-use super::context::SampleContext;
-use super::image::{ImageOp, PipelineImageState};
-use crate::errors::{VisionResult, invalid_pipeline};
-use crate::sample::image::{ImageAxisOrder, ImageSample};
-use crate::transforms::{ConvertImageDtypeConfig, LayoutConfig, NormalizeConfig};
 use rivet_core::DType;
 use rivet_data::random::OpKey;
+
+use crate::errors::{VisionResult, invalid_pipeline};
+use crate::pipeline::op::context::SampleContext;
+use crate::pipeline::op::image::{ImageOp, PipelineImageState};
+use crate::sample::image::{ImageAxisOrder, ImageSample};
+use crate::transforms::{ConvertImageDtypeConfig, LayoutConfig, NormalizeConfig};
 
 #[derive(Clone, Copy)]
 pub struct BatchConfig {
@@ -453,9 +454,10 @@ impl BatchKernel {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::sample::image::DecodedSample;
     use rivet_core::{Device, Tensor};
+
+    use crate::pipeline::op::plan::*;
+    use crate::sample::image::DecodedSample;
 
     #[test]
     fn to_tensor_normalize_preserves_rounding_on_strided_images() {

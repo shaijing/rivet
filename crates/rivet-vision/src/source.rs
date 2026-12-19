@@ -1,5 +1,12 @@
 //! State-aware image sources used by the image pipeline.
 
+use std::path::Path;
+use std::sync::Arc;
+
+use rivet_core::DType;
+use rivet_data::dataset::cache::materialize_to_memory;
+use rivet_data::dataset::{Dataset, Source, SourceCapabilities};
+
 use crate::cache::{
     CachePolicy, DecodedImageMemoryDataset, DenseImageMemoryDataset, PackedImageMemoryDataset,
     materialize_decoded_to_memory,
@@ -8,11 +15,6 @@ use crate::errors::{VisionResult, invalid_argument};
 use crate::pipeline::op::PipelineImageState;
 use crate::sample::image::ImageAxisOrder;
 use crate::sample::image::{DecodedSample, EncodedImageSample, ImageBatch, ImageSample};
-use rivet_core::DType;
-use rivet_data::dataset::cache::materialize_to_memory;
-use rivet_data::dataset::{Dataset, Source, SourceCapabilities};
-use std::path::Path;
-use std::sync::Arc;
 
 /// A typed image source that keeps the pipeline's initial representation
 /// alongside its backend. Persistent and encoded-memory sources stay encoded;
@@ -256,11 +258,14 @@ impl ImageSource {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::sample::image::{EncodedImageSample, ImageSample};
-    use arrow_buffer::Buffer;
-    use rivet_core::DType;
     use std::sync::Arc;
+
+    use arrow_buffer::Buffer;
+
+    use rivet_core::DType;
+
+    use crate::sample::image::{EncodedImageSample, ImageSample};
+    use crate::source::*;
 
     const PNG_1X1: &[u8] = b"\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44\x52\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90\x77\x53\xde\x00\x00\x00\x0c\x49\x44\x41\x54\x78\x9c\x63\xf8\xcf\xc0\x00\x00\x03\x01\x01\x00\xc9\xfe\x92\xef\x00\x00\x00\x00\x49\x45\x4e\x44\xae\x42\x60\x82";
 

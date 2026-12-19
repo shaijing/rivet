@@ -1,5 +1,6 @@
 //! Separate hashable static controls from runtime scalar operands at the call boundary.
-use super::*;
+
+use crate::jit::*;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StaticValue {

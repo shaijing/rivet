@@ -1,6 +1,7 @@
+use rivet_core::{DType, Device, Generator, Tensor};
+
 use crate::errors::{VisionResult, invalid_argument, invalid_shape};
 use crate::sample::image::ImageAxisOrder;
-use rivet_core::{DType, Device, Generator, Tensor};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BoxFormat {
@@ -577,9 +578,9 @@ impl RandomIoUCropConfig {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::pipeline::TransformSequence;
     use crate::structured::StructuredPipeline;
+    use crate::structured::annotations::*;
     fn sample() -> StructuredSample {
         let s = StructuredSample {
             image: Tensor::from_vec(vec![0u8; 4 * 5 * 3], [4, 5, 3], &Device::Cpu).unwrap(),

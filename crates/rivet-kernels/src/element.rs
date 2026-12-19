@@ -1,4 +1,5 @@
 //! Scalar reduction semantics for each supported dtype.
+
 use crate::ReduceElement;
 
 macro_rules! impl_reduce_int {

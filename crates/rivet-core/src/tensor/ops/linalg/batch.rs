@@ -1,6 +1,6 @@
 //! Explicit vector/matrix RHS APIs over the existing typed batch boundaries.
 
-use super::*;
+use crate::tensor::ops::linalg::*;
 
 impl Tensor {
     /// Computes op(A)*x for op(A)=[...,M,K] and x=[...,K], broadcasting leading

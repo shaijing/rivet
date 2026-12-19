@@ -1,15 +1,21 @@
 //! Per-function specialization and composition with outer transforms.
-use crate::{CacheInfo, Error, Result, XlaBuffer, XlaClient, XlaExecutable, cache::Cache};
+
+use std::{cell::RefCell, sync::Arc};
+
 use once_cell::sync::OnceCell;
+
 use rivet_core::{
     Device, DiffValue, FrozenProgram, Tensor, TensorSpec, TransformContext, TransformKind,
     ir::trace_jit,
 };
-use std::{cell::RefCell, sync::Arc};
+
+use crate::jit::arguments::JitSignature;
+use crate::{CacheInfo, Error, Result, XlaBuffer, XlaClient, XlaExecutable, cache::Cache};
 
 mod arguments;
-use arguments::JitSignature;
-pub use arguments::{JitArg, JitOptions, ParameterizedJit, StaticValue, jit_with_options};
+pub use crate::jit::arguments::{
+    JitArg, JitOptions, ParameterizedJit, StaticValue, jit_with_options,
+};
 
 #[derive(Clone, PartialEq, Eq)]
 struct Signature {

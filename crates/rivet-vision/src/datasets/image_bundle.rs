@@ -1,6 +1,8 @@
-use crate::errors::{VisionResult, invalid_argument};
-use arrow::datatypes::{DataType, Field, Schema, SchemaRef};
 use std::{collections::BTreeMap, path::Path, sync::Arc};
+
+use arrow::datatypes::{DataType, Field, Schema, SchemaRef};
+
+use crate::errors::{VisionResult, invalid_argument};
 
 pub(super) fn native_schema() -> SchemaRef {
     let fields = vec![

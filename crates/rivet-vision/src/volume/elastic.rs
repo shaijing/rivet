@@ -1,6 +1,7 @@
-use super::{VolumeBorder, VolumeInterpolation, VolumeSample, warp};
-use crate::errors::{VisionResult, invalid_argument};
 use rivet_core::{Generator, Tensor};
+
+use crate::errors::{VisionResult, invalid_argument};
+use crate::volume::{VolumeBorder, VolumeInterpolation, VolumeSample, warp};
 
 #[derive(Clone, Debug)]
 pub struct ElasticTransform3DConfig {

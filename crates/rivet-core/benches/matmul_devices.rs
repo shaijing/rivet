@@ -2,13 +2,16 @@
 //! From the workspace root:
 //! source crates/rivet-xla/cuda-env.sh
 //! cargo bench -j 12 -p rivet-core --bench matmul_devices --features cuda-13
-use criterion::{
-    BenchmarkId, Criterion, SamplingMode, Throughput, criterion_group, criterion_main,
-};
-use rivet_core::{Device, Tensor};
+
 use std::cell::LazyCell;
 use std::hint::black_box;
 use std::time::{Duration, Instant};
+
+use criterion::{
+    BenchmarkId, Criterion, SamplingMode, Throughput, criterion_group, criterion_main,
+};
+
+use rivet_core::{Device, Tensor};
 
 const SHAPES: [(usize, usize, usize); 5] = [
     (64, 64, 64),

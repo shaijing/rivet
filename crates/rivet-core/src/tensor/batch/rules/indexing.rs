@@ -1,4 +1,4 @@
-use super::*;
+use crate::tensor::batch::rules::*;
 
 fn slice(indices: &[TensorIndex]) -> Vec<TensorIndex> {
     let mut out = vec![TensorIndex::Slice {

@@ -1,5 +1,6 @@
 //! Gram, symmetric and triangular matrix operations.
-use super::*;
+
+use crate::linalg::*;
 
 pub(crate) fn gram_into<T: LinearFloat>(
     output: &mut [T],

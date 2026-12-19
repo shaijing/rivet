@@ -1,8 +1,11 @@
 //! CPU call-frame boundary. A descriptor checks representation and extent,
 //! but grants no Rust borrow until the handler has checked aliasing.
-use crate::{BufferElement, BufferMut, BufferRef, DType};
-use rivet_pjrt::ffi::{FfiBuffer, FfiBufferType, FfiError};
+
 use std::{marker::PhantomData, ptr::NonNull, slice};
+
+use rivet_pjrt::ffi::{FfiBuffer, FfiBufferType, FfiError};
+
+use crate::{BufferElement, BufferMut, BufferRef, DType};
 
 fn invalid(e: impl std::fmt::Display) -> FfiError {
     FfiError::invalid_argument(e.to_string())
@@ -163,8 +166,9 @@ slots!(U8:u8,U32:u32,I16:i16,I32:i32,I64:i64,F16:f16,BF16:bf16,F32:f32,F64:f64);
 
 #[cfg(test)]
 mod tests {
-    use super::CpuBuffer;
     use std::{mem::MaybeUninit, ptr};
+
+    use crate::backend::xla::buffer::CpuBuffer;
 
     #[test]
     fn validates_ranges_before_borrowing() {

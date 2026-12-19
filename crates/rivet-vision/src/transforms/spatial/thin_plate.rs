@@ -1,5 +1,6 @@
-use crate::transforms::{InterpolationMode, spatial::remap::SpatialRemap};
 use rivet_core::Generator;
+
+use crate::transforms::{InterpolationMode, spatial::remap::SpatialRemap};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ThinPlateSplineConfig {
@@ -188,7 +189,7 @@ impl SpatialRemap for SplineMap {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::transforms::spatial::thin_plate::*;
 
     #[test]
     fn spline_interpolates_controls_and_rejects_duplicates() {
