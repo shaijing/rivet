@@ -1,7 +1,7 @@
 //! Asynchronous CPU and CUDA execution of static StableHLO modules.
 //! No dependency on Rivet tensors, tracing, or kernel backends.
 use ryft_pjrt::{
-    Client, ClientOptions, ExecutionDeviceInputs, ExecutionFence, ExecutionInput, LoadedExecutable,
+    Client, ClientOptions, ExecutionDeviceInputs, ExecutionInput, LoadedExecutable,
     Program as PjrtProgram, load_cpu_plugin,
     protos::{
         CompilationOptions, ComputationDeviceAssignment, DeviceAssignment,
@@ -10,9 +10,10 @@ use ryft_pjrt::{
 };
 use std::{
     collections::HashMap,
-    sync::{LazyLock, Mutex, OnceLock},
+    sync::{LazyLock, OnceLock},
 };
 mod buffer;
+mod pending;
 mod pool;
 pub use pool::{CpuPoolInfo, MIN_REUSE_BYTES};
 pub mod ffi;
@@ -83,57 +84,6 @@ static CUDA: LazyLock<std::result::Result<Client<'static>, ryft_pjrt::Error>> =
             ..Default::default()
         }))
     });
-
-// Device barriers include work from other clients and dropped outputs.
-// Keep only completion events, never input/output buffers or executables.
-#[derive(Default)]
-struct Pending {
-    sequence: u64,
-    work: Vec<(u64, ExecutionFence)>,
-}
-static PENDING: LazyLock<Mutex<HashMap<PjrtDevice, Pending>>> = LazyLock::new(Default::default);
-
-impl PjrtDevice {
-    fn track(self, fence: &ExecutionFence) {
-        if matches!(fence.is_ready(), Ok(true)) {
-            return;
-        }
-        let mut devices = PENDING.lock().unwrap();
-        let pending = devices.entry(self).or_default();
-        pending.sequence += 1;
-        if pending.sequence.is_multiple_of(32) {
-            pending
-                .work
-                .retain(|(_, f)| !matches!(f.is_ready(), Ok(true)));
-        }
-        pending.work.push((pending.sequence, fence.clone()));
-    }
-
-    /// Wait for previously submitted operations, including dropped results.
-    pub fn synchronize(self) -> Result<()> {
-        // Concurrent barriers must see each other's unfinished work. Snapshot
-        // under the lock, then retire only this generation, even on failure.
-        let (sequence, fences) = {
-            let devices = PENDING.lock().unwrap();
-            let Some(pending) = devices.get(&self) else {
-                return Ok(());
-            };
-            (
-                pending.sequence,
-                pending
-                    .work
-                    .iter()
-                    .map(|(_, f)| f.clone())
-                    .collect::<Vec<_>>(),
-            )
-        };
-        let result = ExecutionFence::join(fences).block_until_ready();
-        if let Some(queue) = PENDING.lock().unwrap().get_mut(&self) {
-            queue.work.retain(|(id, _)| *id > sequence);
-        }
-        result.map_err(Error::Runtime)
-    }
-}
 
 /// A single-device target on a shared PJRT client.
 #[derive(Clone)]
@@ -373,6 +323,7 @@ impl PjrtExecutable {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ryft_pjrt::ExecutionFence;
 
     #[test]
     fn cpu_client_uses_one_logical_device() -> Result<()> {

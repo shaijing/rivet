@@ -12,7 +12,7 @@ use super::native::CpuElement;
 use once_cell::sync::OnceCell;
 pub(crate) use primitive::{CompileRule, compiles, supported_dtypes};
 pub use primitive::{clear_primitive_cache, primitive_cache_info};
-use std::sync::LazyLock;
+use std::{borrow::Cow, sync::LazyLock};
 
 use crate::{
     CpuStorage, CpuStorageRef, DType, Device, DeviceLocation, Error, LayoutRef, Result, Storage,
@@ -269,12 +269,18 @@ impl Tensor {
 
     /// Share a complete buffer or materialize the logical view on its device.
     pub fn to_pjrt_buffer(&self) -> Result<PjrtBuffer> {
+        Ok(self.pjrt_input()?.into_owned())
+    }
+
+    // Keep packed views alive through submission. Exact inputs need no
+    // additional buffer handle, shape allocation or completion fence.
+    fn pjrt_input(&self) -> Result<Cow<'_, PjrtBuffer>> {
         let x = self.xla_storage()?;
         let layout = self.layout()?;
         if x.matches(layout) {
-            Ok(x.buffer.clone())
+            Ok(Cow::Borrowed(&x.buffer))
         } else {
-            x.materialize(layout, x.dtype())
+            Ok(Cow::Owned(x.materialize(layout, x.dtype())?))
         }
     }
 
@@ -284,5 +290,28 @@ impl Tensor {
             return Err(Error::DeviceMismatch);
         };
         Ok(x)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn eager_inputs_borrow_exact_storage_and_pack_views() -> Result<()> {
+        let x = Tensor::from_slice(&[1f32, 2., 3., 4.], (2, 2), &Device::xla_cpu())?;
+        let Cow::Borrowed(exact) = x.pjrt_input()? else {
+            panic!("unexpected copy of an exact input")
+        };
+        assert!(std::ptr::eq(exact, x.pjrt_buffer()?));
+        let view = x.t()?;
+        let Cow::Owned(packed) = view.pjrt_input()? else {
+            panic!("a transpose needs its own packed buffer")
+        };
+        assert!(!packed.same_allocation(exact));
+        let result = x.add(&view)?;
+        drop((packed, view, x));
+        assert_eq!(result.cpu()?.to_vec::<f32>()?, [2., 5., 5., 8.]);
+        Ok(())
     }
 }

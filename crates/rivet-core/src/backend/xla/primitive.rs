@@ -269,12 +269,18 @@ fn execute(
             )
             .map_err(Error::Pjrt)
     })?;
-    let buffers = xs
-        .iter()
-        .map(|x| x.to_pjrt_buffer())
-        .collect::<Result<Vec<_>>>()?;
+    // Keep common arities on the stack, including mixed exact/view inputs.
+    let buffers: &[_] = match xs {
+        [a] => &[a.pjrt_input()?],
+        [a, b] => &[a.pjrt_input()?, b.pjrt_input()?],
+        [a, b, c] => &[a.pjrt_input()?, b.pjrt_input()?, c.pjrt_input()?],
+        _ => &xs
+            .iter()
+            .map(|x| x.pjrt_input())
+            .collect::<Result<Vec<_>>>()?,
+    };
     program
-        .run_buffers(&buffers)
+        .run_refs(buffers.iter().map(|b| b.as_ref()))
         .map_err(Error::Pjrt)?
         .into_iter()
         .map(Tensor::from_pjrt_buffer)
