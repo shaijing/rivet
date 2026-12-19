@@ -12,7 +12,7 @@ mod jit;
 pub use buffer::XlaBuffer;
 pub use cache::CacheInfo;
 pub use jit::{Jit, JitCache, jit};
-pub use rivet_pjrt::ffi;
+pub use rivet_pjrt::{CpuPoolInfo, ffi};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -83,6 +83,16 @@ impl XlaClient {
     /// Defaults to asynchronous dispatch. Conflicting selections return an error.
     pub fn set_cpu_async_dispatch(enabled: bool) -> Result<()> {
         Ok(PjrtClient::set_cpu_async_dispatch(enabled)?)
+    }
+
+    /// Shared CPU destination pool statistics.
+    pub fn cpu_pool_info() -> CpuPoolInfo {
+        PjrtClient::cpu_pool_info()
+    }
+
+    /// Limit idle CPU destination storage. Zero releases all cached buffers.
+    pub fn set_cpu_pool_capacity(bytes: usize) {
+        PjrtClient::set_cpu_pool_capacity(bytes)
     }
 
     pub fn cpu() -> Result<Self> {
@@ -215,11 +225,12 @@ impl XlaClient {
         let text = program.stablehlo_ir_with(rivet_core::LoweringContext::for_location(
             self.device().location(),
         ))?;
-        let (module_key, executable) = self.compile_module(&text)?;
+        let (module_key, executable) = self.compile_module(&text, Some(program))?;
         Ok(XlaExecutable {
             client: self.clone(),
             executable,
             module_key,
+            generated: true,
             module: text,
             inputs: program.inputs().to_vec(),
             outputs: program.outputs().cloned().collect(),
@@ -230,12 +241,13 @@ impl XlaClient {
     /// Unlike a Rivet program, MLIR text has no Rivet device or container
     /// metadata. Its input and output tensors use CPU storage on either target.
     pub fn compile_stablehlo(&self, text: &str) -> Result<XlaExecutable> {
-        let (module_key, executable) = self.compile_module(text)?;
+        let (module_key, executable) = self.compile_module(text, None)?;
         let inputs = executable.inputs().iter().map(buffer::host_spec).collect();
         let outputs = executable.outputs().iter().map(buffer::host_spec).collect();
         Ok(XlaExecutable {
             client: self.clone(),
             module_key,
+            generated: false,
             module: text.into(),
             executable,
             inputs,
@@ -243,11 +255,22 @@ impl XlaClient {
         })
     }
 
-    fn compile_module(&self, text: &str) -> Result<([u8; 32], Arc<PjrtExecutable>)> {
+    fn compile_module(
+        &self,
+        text: &str,
+        plan: Option<&FrozenProgram>,
+    ) -> Result<([u8; 32], Arc<PjrtExecutable>)> {
+        // Destinations are private to PJRT. Identical exported text and
+        // generated plans still share one executable and public signature.
         let key = Sha256::digest(text.as_bytes()).into();
-        let executable = self
-            .cache
-            .get(&key, || self.target.client.compile_stablehlo(text))?;
+        let executable = self.cache.get(&key, || match plan {
+            Some(plan) => self.target.client.compile_generated(
+                text,
+                plan.outputs()
+                    .map(|s| s.shape.elem_count().saturating_mul(s.dtype.size_in_bytes())),
+            ),
+            None => self.target.client.compile_stablehlo(text),
+        })?;
         Ok((key, executable))
     }
 }
@@ -256,6 +279,7 @@ impl XlaClient {
 pub struct XlaExecutable {
     client: XlaClient,
     module_key: [u8; 32],
+    generated: bool,
     module: String,
     executable: Arc<PjrtExecutable>,
     inputs: Vec<TensorSpec>,
@@ -288,8 +312,7 @@ impl XlaExecutable {
             .iter()
             .map(|x| self.client.target.input(x))
             .collect::<Result<Vec<_>>>()?;
-        self.executable
-            .run_refs(buffers.iter().map(|b| b.as_ref()))?
+        self.run_temporaries(buffers)?
             .into_iter()
             .zip(&self.outputs)
             .map(|(b, s)| {

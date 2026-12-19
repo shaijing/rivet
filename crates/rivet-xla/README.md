@@ -522,6 +522,42 @@ These methods can be combined with `compile_stablehlo` and `run_buffers`
 without constructing a Rivet Tensor. The client device is available as
 `client.device` in Python and `client.device()` in Rust.
 
+### CPU output reuse
+
+Rivet-generated CPU executables can write results of 64 KiB through 64 MiB
+into PJRT allocations recycled from earlier calls. A private destination
+argument carries the output alias. It is never read by the computation.
+Only the final owner of a successfully completed result can return it to
+the pool. Dropping an unfinished result does not wait for it. The pool
+matches shape and dtype, evicts the oldest idle buffers first, and is
+shared across CPU clients, threads, eager calls and JIT specializations.
+
+The default idle storage budget is 64 MiB. It excludes live arrays, compiler
+temporaries and memory retained by the system allocator. Changing the budget
+does not invalidate existing tensors. Zero releases the pool and disables
+retention. CUDA and the process allocator are unaffected.
+
+```python
+import rivet as rv
+
+rv.XlaClient.set_cpu_pool_capacity(32 * 1024 * 1024)
+print(rv.XlaClient.cpu_pool_info())
+```
+
+Rust exposes `XlaClient::set_cpu_pool_capacity(bytes)` and
+`XlaClient::cpu_pool_info()`. The snapshot reports `capacity_bytes`,
+`cached_bytes`, cumulative destination `hits` and `misses`, and `donations`
+for submitted input donors. A donation permits reuse without guaranteeing
+the compiler will choose it. Use `bench/profile_pjrt_buffers.py` on Linux
+to compare elapsed time, page faults and pool activity.
+
+For a compiled CPU tensor call, Rivet may donate a private host upload or
+packed view of at least 64 KiB at its last use. Each unique temporary must
+match a separate output by shape and dtype. A borrowed device tensor
+remains valid even if the caller currently holds its only reference.
+Inside a compiled function XLA handles intermediate lifetimes and fusion.
+Across calls, use explicit donation for state that your code owns.
+
 ### Readiness and donation
 
 `is_ready()` polls an XLA tensor or buffer. `block_until_ready()` waits for

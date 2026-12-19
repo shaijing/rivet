@@ -200,7 +200,10 @@ impl XlaStorage {
         let program = VIEWS.get(&key, || -> Result<_> {
             let text = crate::ir::view_module(&key.source.dims, self.dtype(), layout, dtype)?;
             client(self.device().location())?
-                .compile_stablehlo(&text)
+                .compile_generated(
+                    &text,
+                    std::iter::once(layout.elem_count().saturating_mul(dtype.size_in_bytes())),
+                )
                 .map_err(Error::Pjrt)
         })?;
         let mut outputs = program

@@ -13,6 +13,8 @@ use std::{
     sync::{LazyLock, Mutex, OnceLock},
 };
 mod buffer;
+mod pool;
+pub use pool::{CpuPoolInfo, MIN_REUSE_BYTES};
 pub mod ffi;
 mod signature;
 pub use buffer::{BufferSpec, PjrtBuffer, PjrtDType};
@@ -241,6 +243,7 @@ impl PjrtClient {
         Ok(PjrtExecutable {
             target: self.clone(),
             executable,
+            destinations: vec![],
             inputs,
             outputs,
         })
@@ -253,6 +256,7 @@ pub struct PjrtExecutable {
     executable: LoadedExecutable<'static>,
     inputs: Vec<BufferSpec>,
     outputs: Vec<BufferSpec>,
+    destinations: Vec<usize>,
 }
 impl PjrtExecutable {
     pub fn device(&self) -> PjrtDevice {
@@ -280,12 +284,12 @@ impl PjrtExecutable {
                 actual: inputs.len(),
             });
         }
-        let mut args = Vec::with_capacity(inputs.len());
+        let mut args = Vec::with_capacity(inputs.len() + self.destinations.len());
         for (i, (x, s)) in inputs.zip(&self.inputs).enumerate() {
             if !x.belongs_to(&self.target) || x.spec() != s {
                 return Err(Error::BufferInput(i));
             }
-            args.push(ExecutionInput::from(x.inner.clone()));
+            args.push(ExecutionInput::from(x.inner().clone()));
         }
         self.dispatch(args)
     }
@@ -310,20 +314,27 @@ impl PjrtExecutable {
             }
             flags[i] = true;
         }
-        let mut args = Vec::with_capacity(inputs.len());
+        let mut args = Vec::with_capacity(inputs.len() + self.destinations.len());
         for (i, (x, donatable)) in inputs.into_iter().zip(flags).enumerate() {
             if !x.belongs_to(&self.target) || x.spec() != &self.inputs[i] {
                 return Err(Error::BufferInput(i));
             }
             args.push(ExecutionInput {
-                buffer: x.inner,
+                buffer: x.into_inner(),
                 donatable,
             });
         }
-        self.dispatch(args)
+        let outputs = self.dispatch(args)?;
+        if self.device() == PjrtDevice::Cpu {
+            pool::record_donations(donate_argnums.len());
+        }
+        Ok(outputs)
     }
 
-    fn dispatch(&self, args: Vec<ExecutionInput<'static>>) -> Result<Vec<PjrtBuffer>> {
+    fn dispatch(&self, mut args: Vec<ExecutionInput<'static>>) -> Result<Vec<PjrtBuffer>> {
+        for &i in &self.destinations {
+            args.push(self.target.destination(&self.outputs[i])?);
+        }
         let execution = self.executable.execute(
             vec![ExecutionDeviceInputs::from(args.as_slice())],
             vec![],
@@ -349,7 +360,12 @@ impl PjrtExecutable {
             .outputs
             .into_iter()
             .zip(&self.outputs)
-            .map(|(b, s)| self.target.wrap(b, s.clone(), fence.clone()))
+            .enumerate()
+            .map(|(i, (b, s))| {
+                let mut output = self.target.wrap(b, s.clone(), fence.clone())?;
+                output.recyclable = self.destinations.binary_search(&i).is_ok();
+                Ok(output)
+            })
             .collect()
     }
 }
@@ -382,7 +398,7 @@ mod tests {
         )?;
         let spec = exe.inputs()[0].clone();
         let x = client.put_bytes(&1i32.to_ne_bytes().repeat(65536), spec.clone())?;
-        let (buffer, release) = Arc::try_unwrap(x.inner)
+        let (buffer, release) = Arc::try_unwrap(x.into_inner())
             .ok()
             .unwrap()
             .donate_with_control_dependency()?;
@@ -391,15 +407,24 @@ mod tests {
         assert!(!x.is_ready()?);
         let (tx, rx) = mpsc::channel();
         let worker = std::thread::spawn(move || {
-            tx.send(exe.run_buffers(&[x])).unwrap();
+            // Drop an unfinished output and release the input handle. The
+            // device queue should keep only fences while PJRT owns the work.
+            let input = Arc::downgrade(x.inner());
+            let discarded = exe.run_buffers(std::slice::from_ref(&x)).unwrap();
+            let output = Arc::downgrade(discarded[0].inner());
+            drop(discarded);
+            let kept = exe.run_buffers(&[x]);
+            tx.send((kept, input, output)).unwrap();
         });
         let result = rx.recv_timeout(Duration::from_secs(5));
-        let pending = result
-            .as_ref()
-            .is_ok_and(|r| r.as_ref().is_ok_and(|ys| !ys[0].is_ready().unwrap()));
+        let pending = result.as_ref().is_ok_and(|(kept, input, output)| {
+            input.upgrade().is_none()
+                && output.upgrade().is_none()
+                && kept.as_ref().is_ok_and(|ys| !ys[0].is_ready().unwrap())
+        });
         release(None);
         worker.join().unwrap();
-        let ys = result.expect("launch blocked on its input")?;
+        let ys = result.expect("launch blocked on its input").0?;
         assert!(pending);
         client.device().synchronize()?;
         assert!(ys[0].is_ready()?);
@@ -407,7 +432,7 @@ mod tests {
 
         // A failed pending buffer must report the same error to every
         // observer. A device barrier retires that failure exactly once.
-        let raw = Arc::try_unwrap(ys.into_iter().next().unwrap().inner)
+        let raw = Arc::try_unwrap(ys.into_iter().next().unwrap().into_inner())
             .ok()
             .unwrap();
         let (failed, release) = raw.donate_with_control_dependency()?;
@@ -442,11 +467,11 @@ mod tests {
             ));
             x.block_until_ready()?;
             // SAFETY: compare synchronized device addresses only, never dereference.
-            let address = unsafe { x.inner.unsafe_pointer()? };
+            let address = unsafe { x.inner().unsafe_pointer()? };
             let ys = exe.run_buffers_donating(vec![x], &[0])?;
             ys[0].block_until_ready()?;
             // SAFETY: the output is ready and remains alive during the query.
-            assert_eq!(unsafe { ys[0].inner.unsafe_pointer()? }, address);
+            assert_eq!(unsafe { ys[0].inner().unsafe_pointer()? }, address);
             assert_eq!(ys[0].to_bytes()?, 6i32.to_ne_bytes().repeat(1024));
         }
         Ok(())

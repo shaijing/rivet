@@ -259,9 +259,14 @@ fn execute(
         params: Params::key(&params)?,
     };
     let program = PROGRAMS.get(&key, || -> Result<_> {
-        let text = crate::ir::primitive_hlo(id, &key.inputs, params)?;
+        let plan = crate::ir::primitive_program(id, &key.inputs, params)?;
+        let text = plan.stablehlo_ir_with(crate::LoweringContext::for_location(location))?;
         client(location)?
-            .compile_stablehlo(&text)
+            .compile_generated(
+                &text,
+                plan.outputs()
+                    .map(|s| s.shape.elem_count().saturating_mul(s.dtype.size_in_bytes())),
+            )
             .map_err(Error::Pjrt)
     })?;
     let buffers = xs

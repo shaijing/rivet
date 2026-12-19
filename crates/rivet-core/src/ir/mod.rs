@@ -136,7 +136,11 @@ pub(crate) use dialect::scalar_bits;
 /// A single typed call already has all its operands and parameters. Build
 /// the one-step plan directly, without a nested transform or tracer replay.
 #[cfg(feature = "xla")]
-pub(crate) fn primitive_hlo(id: OpId, inputs: &[TensorSpec], params: OpParams) -> Result<String> {
+pub(crate) fn primitive_program(
+    id: OpId,
+    inputs: &[TensorSpec],
+    params: OpParams,
+) -> Result<FrozenProgram> {
     if inputs.is_empty() || id.primitive().ir.is_none() {
         return Err(invalid("expected a registered tensor primitive"));
     }
@@ -146,7 +150,7 @@ pub(crate) fn primitive_hlo(id: OpId, inputs: &[TensorSpec], params: OpParams) -
     let n = inputs.len();
     let mut specs = inputs.to_vec();
     specs.extend(outputs);
-    FrozenProgram {
+    Ok(FrozenProgram {
         inputs: n,
         specs,
         constants: vec![],
@@ -158,8 +162,7 @@ pub(crate) fn primitive_hlo(id: OpId, inputs: &[TensorSpec], params: OpParams) -
             release: vec![],
         }],
         outputs: (n..n + count).collect(),
-    }
-    .stablehlo_ir_with(LoweringContext::for_location(inputs[0].device.location()))
+    })
 }
 
 /// Internal JIT entry. The boolean marks an invocation-specific plan which

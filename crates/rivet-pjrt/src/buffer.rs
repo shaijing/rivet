@@ -12,7 +12,7 @@ macro_rules! types {
                 match self { $(Self::$variant => $width,)+ }
             }
 
-            fn element(self) -> BufferType {
+            pub(super) fn element(self) -> BufferType {
                 match self { $(Self::$variant => BufferType::$variant,)+ }
             }
         }
@@ -50,7 +50,7 @@ impl BufferSpec {
                     .ok_or(Error::Signature("tensor size overflow"))
             })
     }
-    fn dimensions(&self) -> Vec<u64> {
+    pub(super) fn dimensions(&self) -> Vec<u64> {
         self.dims.iter().map(|&n| n as u64).collect()
     }
 }
@@ -58,13 +58,32 @@ impl BufferSpec {
 /// Clones share the same immutable PJRT allocation.
 #[derive(Clone)]
 pub struct PjrtBuffer {
-    pub(super) inner: Arc<Buffer<'static>>,
+    inner: Option<Arc<Buffer<'static>>>,
+    pub(super) recyclable: bool,
     fence: ExecutionFence,
     target: PjrtClient,
     spec: BufferSpec,
 }
 
+impl Drop for PjrtBuffer {
+    fn drop(&mut self) {
+        if self.recyclable
+            && let Some(buffer) = self.inner.take().and_then(Arc::into_inner)
+            && matches!(self.is_ready(), Ok(true))
+        {
+            crate::pool::recycle(&self.spec, buffer);
+        }
+    }
+}
+
 impl PjrtBuffer {
+    pub(super) fn inner(&self) -> &Arc<Buffer<'static>> {
+        self.inner.as_ref().expect("live PJRT handle")
+    }
+    pub(super) fn into_inner(mut self) -> Arc<Buffer<'static>> {
+        self.inner.take().expect("live PJRT handle")
+    }
+
     pub fn spec(&self) -> &BufferSpec {
         &self.spec
     }
@@ -72,10 +91,10 @@ impl PjrtBuffer {
         self.target.device()
     }
     pub fn is_unique(&self) -> bool {
-        Arc::strong_count(&self.inner) == 1
+        Arc::strong_count(self.inner()) == 1
     }
     pub fn same_allocation(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.inner, &other.inner)
+        Arc::ptr_eq(self.inner(), other.inner())
     }
     pub fn belongs_to(&self, target: &PjrtClient) -> bool {
         std::ptr::eq(self.target.client, target.client) && self.target.id == target.id
@@ -94,7 +113,7 @@ impl PjrtBuffer {
         self.block_until_ready()?;
         let order = (0..self.spec.dims.len() as u64).rev().collect();
         let layout = Layout::Tiled(TiledLayout::new(order, vec![]));
-        let bytes = self.inner.copy_to_host(Some(layout))?.r#await()?;
+        let bytes = self.inner().copy_to_host(Some(layout))?.r#await()?;
         if bytes.len() != self.spec.byte_len()? {
             return Err(Error::Output("wrong host payload size"));
         }
@@ -141,7 +160,8 @@ impl PjrtClient {
             return Err(Error::Output("shape or dtype mismatch"));
         }
         Ok(PjrtBuffer {
-            inner: Arc::new(buffer),
+            inner: Some(Arc::new(buffer)),
+            recyclable: false,
             fence,
             target: self.clone(),
             spec,

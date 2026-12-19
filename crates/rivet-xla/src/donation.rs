@@ -1,8 +1,48 @@
 //! Compile a distinct, explicitly aliased entry point for each donation set.
 use crate::{Error, Result, XlaBuffer, XlaExecutable};
+use rivet_pjrt::{PjrtBuffer, PjrtDevice, PjrtExecutable};
 use sha2::{Digest, Sha256};
+use std::borrow::Cow;
+use std::sync::Arc;
 
 impl XlaExecutable {
+    // Uploads and packed views end their lifetime at this launch. Exact
+    // device inputs remain borrowed regardless of their reference counts.
+    pub(super) fn run_temporaries(
+        &self,
+        buffers: Vec<Cow<'_, PjrtBuffer>>,
+    ) -> Result<Vec<PjrtBuffer>> {
+        if self.generated
+            && self.executable.device() == PjrtDevice::Cpu
+            && buffers.iter().any(|b| matches!(b, Cow::Owned(_)))
+        {
+            let mut aliases = vec![None; buffers.len()];
+            let mut used = vec![false; self.outputs.len()];
+            let mut donors = Vec::new();
+            for (i, b) in buffers.iter().enumerate() {
+                if let Cow::Owned(b) = b
+                    && b.is_unique()
+                    && b.spec().byte_len()? >= rivet_pjrt::MIN_REUSE_BYTES
+                    && let Some(j) = self.match_output(b, &mut used)
+                {
+                    aliases[i] = Some(j);
+                    donors.push(i);
+                }
+            }
+            // An optional alias may fail to compile. Fall back before any
+            // handle is consumed. Never retry after a submitted execution.
+            if !donors.is_empty()
+                && let Ok(exe) = self.aliased(&aliases)
+            {
+                let inputs = buffers.into_iter().map(Cow::into_owned).collect();
+                return Ok(exe.run_buffers_donating(inputs, &donors)?);
+            }
+        }
+        Ok(self
+            .executable
+            .run_refs(buffers.iter().map(|b| b.as_ref()))?)
+    }
+
     /// Consume only selected handles. Validation and compilation failures leave
     /// all inputs usable. Once submitted, donors stay consumed even on error.
     pub fn run_buffers_donating(
@@ -39,30 +79,12 @@ impl XlaExecutable {
             if !b.is_unique() {
                 return Err(Error::Donation(i, "shared buffer"));
             }
-            let j = self
-                .executable
-                .outputs()
-                .iter()
-                .enumerate()
-                .position(|(j, s)| !used[j] && s == b.spec())
-                .ok_or(Error::Donation(i, "no matching output"))?;
-            used[j] = true;
-            aliases[i] = Some(j);
+            aliases[i] = Some(
+                self.match_output(b, &mut used)
+                    .ok_or(Error::Donation(i, "no matching output"))?,
+            );
         }
-
-        let mut key = Sha256::new();
-        key.update(b"rivet:donate\0");
-        key.update(self.module_key);
-        for &flag in &donors {
-            key.update([flag as u8]);
-        }
-        let executable = self
-            .client
-            .cache
-            .get(&key.finalize().into(), || -> Result<_> {
-                let module = alias_module(&self.module, &aliases)?;
-                Ok(self.client.target.client.compile_stablehlo(&module)?)
-            })?;
+        let executable = self.aliased(&aliases)?;
         let buffers = inputs
             .iter_mut()
             .zip(donors)
@@ -79,6 +101,43 @@ impl XlaExecutable {
             .into_iter()
             .map(Into::into)
             .collect())
+    }
+
+    // Like JAX, assign each matching result at most once, in signature
+    // order. Device and row-major input layout are validated separately.
+    fn match_output(&self, b: &PjrtBuffer, used: &mut [bool]) -> Option<usize> {
+        let j = self
+            .executable
+            .outputs()
+            .iter()
+            .enumerate()
+            .position(|(j, s)| !used[j] && s == b.spec())?;
+        used[j] = true;
+        Some(j)
+    }
+
+    fn aliased(&self, aliases: &[Option<usize>]) -> Result<Arc<PjrtExecutable>> {
+        let mut key = Sha256::new();
+        key.update(b"rivet:donate\0");
+        key.update(self.module_key);
+        for alias in aliases {
+            key.update([alias.is_some() as u8]);
+        }
+        self.client.cache.get(&key.finalize().into(), || {
+            let module = alias_module(&self.module, aliases)?;
+            let client = &self.client.target.client;
+            if !self.generated {
+                return Ok(client.compile_stablehlo(&module)?);
+            }
+            let sizes = self.outputs.iter().enumerate().map(|(i, s)| {
+                if aliases.contains(&Some(i)) {
+                    0
+                } else {
+                    s.shape.elem_count().saturating_mul(s.dtype.size_in_bytes())
+                }
+            });
+            Ok(client.compile_generated(&module, sizes)?)
+        })
     }
 }
 

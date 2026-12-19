@@ -893,3 +893,76 @@ def test_cuda_ffi_native_capsule():
     lower, info = exe(rv.Tensor([[4.0, 2.0], [2.0, 5.0]], dtype="float32"))
     assert info.item() == 0
     np.testing.assert_allclose(np.tril(lower.numpy()), [[2.0, 0.0], [1.0, 2.0]])
+
+
+def test_cpu_pool_reuses_only_released_outputs():
+    client = rv.XlaClient.cpu()
+    original = client.cpu_pool_info()["capacity_bytes"]
+    data = np.arange(128 * 128, dtype=np.float32).reshape(128, 128)
+    x = rv.Tensor.from_numpy(data).to_device("xla:cpu")
+    try:
+        client.set_cpu_pool_capacity(0)
+        client.set_cpu_pool_capacity(data.nbytes)
+        square = client.jit(lambda t: t.square())
+        before = client.cpu_pool_info()
+        a = square(x).block_until_ready()
+        alias = a.to_pjrt_buffer()
+        del a
+        assert client.cpu_pool_info()["cached_bytes"] == 0
+        b = square(x).block_until_ready()
+        assert client.cpu_pool_info()["misses"] == before["misses"] + 2
+        del b
+        assert client.cpu_pool_info()["cached_bytes"] == data.nbytes
+        c = x.tanh().block_until_ready()
+        assert client.cpu_pool_info()["hits"] == before["hits"] + 1
+        np.testing.assert_array_equal(alias.to_tensor().numpy(), data**2)
+        np.testing.assert_allclose(c.cpu().numpy(), np.tanh(data), atol=1e-6)
+        del alias, c
+        assert client.cpu_pool_info()["cached_bytes"] == data.nbytes
+        client.set_cpu_pool_capacity(0)
+        assert client.cpu_pool_info()["cached_bytes"] == 0
+    finally:
+        client.set_cpu_pool_capacity(original)
+
+
+def test_cpu_jit_donates_private_temporaries_only():
+    client = rv.XlaClient.cpu()
+    data = np.arange(128 * 128, dtype=np.float32).reshape(128, 128)
+    host = rv.Tensor.from_numpy(data)
+    resident = host.to_device("xla:cpu")
+    step = client.jit(lambda a, b: (a + b, a.square(), b.mean(-1)))
+    before = client.cpu_pool_info()["donations"]
+    for a, b, expected in [
+        (host, host, data),
+        (resident.t(), resident, data.T),
+        (resident, resident, data),
+    ]:
+        added, squared, mean = step(a, b)
+        np.testing.assert_array_equal(added.cpu().numpy(), expected + data)
+        np.testing.assert_array_equal(squared.cpu().numpy(), expected**2)
+        np.testing.assert_allclose(mean.cpu().numpy(), data.mean(-1))
+    assert client.cpu_pool_info()["donations"] == before + 3
+    np.testing.assert_array_equal(host.numpy(), data)
+    np.testing.assert_array_equal(resident.cpu().numpy(), data)
+
+
+def test_cpu_pool_concurrent_chains_keep_independent_results():
+    client = rv.XlaClient.cpu()
+    step = client.jit(lambda x: (x.square(), x + x))
+
+    def chain(i):
+        data = np.full((128, 128), i, dtype=np.float32)
+        x = rv.Tensor.from_numpy(data).to_device("xla:cpu")
+        y, z = step(x)
+        saved = y.to_pjrt_buffer()
+        del y
+        for _ in range(12):
+            a, b = step(z)
+            # Release the inputs after submitting dependent operations.
+            z = (a - z.square()) + (b - z)
+            del a, b
+        np.testing.assert_array_equal(saved.to_tensor().numpy(), data**2)
+        np.testing.assert_array_equal(z.cpu().numpy(), data * 2)
+
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        list(executor.map(chain, range(1, 9)))

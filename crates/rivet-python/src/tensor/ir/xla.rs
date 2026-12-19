@@ -163,6 +163,25 @@ struct XlaExecutable {
 
 #[pymethods]
 impl XlaClient {
+    /// Process-wide CPU pool statistics and counts of submitted donations.
+    #[staticmethod]
+    fn cpu_pool_info() -> std::collections::HashMap<&'static str, usize> {
+        let info = xla::XlaClient::cpu_pool_info();
+        std::collections::HashMap::from([
+            ("capacity_bytes", info.capacity_bytes),
+            ("cached_bytes", info.cached_bytes),
+            ("hits", info.hits),
+            ("misses", info.misses),
+            ("donations", info.donations),
+        ])
+    }
+
+    /// Limit idle CPU buffer bytes. Zero flushes and disables retention.
+    #[staticmethod]
+    fn set_cpu_pool_capacity(bytes: usize) {
+        xla::XlaClient::set_cpu_pool_capacity(bytes)
+    }
+
     /// Set process-wide CPU dispatch before first XLA CPU use. Defaults to async.
     #[staticmethod]
     fn set_cpu_async_dispatch(enabled: bool) -> PyResult<()> {
