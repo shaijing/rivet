@@ -20,6 +20,7 @@ rivet-core.workspace = true
 rivet-data.workspace = true
 rivet-exec = { path = "../rivet-exec" }
 rivet-plan.workspace = true
+rivet-xla = { path = "../rivet-xla" }
 serde_json.workspace = true
 tempfile = "3.27.0"
 thiserror.workspace = true

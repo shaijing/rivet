@@ -140,6 +140,65 @@ outer transform. This allows `grad`, `jvp`, `vjp`, `jet`, `make_ir` and
 other JIT functions to see the computation. Native compilation is deferred
 until concrete execution. Recursive calls while tracing are unsupported.
 
+### Dynamic scalars and static controls
+
+Python `int`, `float` and `bool` arguments passed to `jit` become rank-zero
+I64, F64 and U8 operands. During tracing these numbers have weak types.
+Broadcast arithmetic with an explicitly typed tensor uses the tensor dtype,
+except that a floating argument combined with an integer stays floating.
+For example, the same integer can update an I32 counter and scale F32 data.
+Pass an explicit rank-zero Tensor to require its declared dtype.
+
+```python
+import rivet as rv
+
+@rv.jit(static_argnames="axis")
+def weighted_sum(x, weight, *, axis):
+    return (x * weight).sum(axis)
+
+x = rv.Tensor.ones((2, 3))
+weighted_sum(x, 0.5, axis=0)
+weighted_sum(x, 0.25, axis=0)
+assert weighted_sum.cache_info().compilations == 1
+weighted_sum(x, 0.25, axis=1)
+assert weighted_sum.cache_info().last_miss == "static_argument"
+```
+
+Use `static_argnums` for positional controls, including negative Python
+indices, or `static_argnames` for named controls. A static argument is a
+boolean, signed 64-bit integer, float, string, None or tuple of these values.
+It participates in the trace key and stays available for host decisions.
+Literal constants inside the function stay in the traced program.
+The `run_buffers` API accepts only device buffers.
+
+```rust
+use rivet_core::{Device, Tensor};
+use rivet_xla::{jit_with_options, JitOptions};
+
+fn example() -> rivet_core::Result<()> {
+    let f = jit_with_options(
+        JitOptions { static_argnums: vec![2], ..Default::default() },
+        |args| {
+            let mut x = args[0].tensor()?.clone();
+            for _ in 0..args[2].static_int()? {
+                x = x.broadcast_mul(args[1].tensor()?)?;
+            }
+            Ok(x)
+        },
+    );
+    let x = Tensor::from_slice(&[2f32], (1,), &Device::Cpu)?;
+    let y = f.call(&[x.into(), 0.5.into(), 2.into()])?;
+    assert_eq!(y.to_vec::<f32>()?, [0.5]);
+    Ok(())
+}
+```
+
+`cache_info().compilations` counts successful cache builds since the last
+clear. The function cache counts stored specializations, while the client
+cache counts PJRT executable builds. `last_miss` compares against the most
+recent key and can report changes in shape, dtype, device, static arguments,
+weak type or input structure. Cache hits leave it unchanged.
+
 ### Combining stages in one PJRT execution
 
 Executables from `compile` and `compile_frozen` retain the Rivet plan and

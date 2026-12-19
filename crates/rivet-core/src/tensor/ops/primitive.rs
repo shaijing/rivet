@@ -2,6 +2,60 @@
 use super::{OpFamily, OpId, OpKind, OpSchema};
 use crate::Result;
 
+/// How an eager primitive treats its non-tensor parameter payload.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ParamKind {
+    Static,
+    Dynamic,
+    Mixed,
+}
+
+impl ParamKind {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Static => "static",
+            Self::Dynamic => "dynamic",
+            Self::Mixed => "mixed",
+        }
+    }
+}
+
+/// Operand normalization before PJRT specialization. Literal parameters
+/// already inside a traced function stay constants for XLA folding.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ParamRule {
+    Static,
+    Dynamic,
+    Mixed,
+    Right(OpId),
+    Left(OpId),
+}
+
+impl ParamRule {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Left(_) => "left",
+            Self::Right(_) => "right",
+            _ => self.kind().name(),
+        }
+    }
+
+    pub const fn kind(self) -> ParamKind {
+        match self {
+            Self::Static => ParamKind::Static,
+            Self::Mixed => ParamKind::Mixed,
+            _ => ParamKind::Dynamic,
+        }
+    }
+
+    pub const fn tensor_op(self) -> Option<OpId> {
+        match self {
+            Self::Left(op) | Self::Right(op) => Some(op),
+            _ => None,
+        }
+    }
+}
+
 /// Static differentiation strategy declared by a built-in primitive.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum JvpKind {
@@ -88,6 +142,7 @@ pub struct Primitive {
     pub aliases: &'static [&'static str],
     pub family: OpFamily,
     pub kind: OpKind,
+    pub param_rule: ParamRule,
     pub batch_kind: crate::BatchKind,
     pub jet_kind: JetKind,
     pub ir_kind: crate::IrKind,

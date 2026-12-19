@@ -43,6 +43,12 @@ pub(super) fn tensor_type(ctx: &Context, spec: &TensorSpec) -> TypeHandle {
 pub(super) struct Return;
 #[pliron_op(name="rivet.capture",format,interfaces=[NOpdsInterface<0>,NResultsInterface<1>],verifier="succ")]
 pub(super) struct Capture;
+#[pliron_op(name = "rivet.while_loop", format, verifier = "succ")]
+pub(super) struct While;
+#[pliron_op(name = "rivet.scan", format, verifier = "succ")]
+pub(super) struct Scan;
+#[pliron_op(name = "rivet.cond", format, verifier = "succ")]
+pub(super) struct Cond;
 #[pliron_attr(name = "rivet.slot", format = "$0", verifier = "succ")]
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) struct Slot(pub usize);

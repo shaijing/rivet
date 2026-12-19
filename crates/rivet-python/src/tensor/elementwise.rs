@@ -51,6 +51,12 @@ macro_rules! extremum {
             }
 
             fn $scalar(&self, py: Python<'_>, value: &Bound<'_, PyAny>) -> PyResult<Self> {
+                if let Some(rhs) = Self::scalar_tensor(value)? {
+                    return py
+                        .detach(|| self.inner.$broadcast(rhs))
+                        .map(Self::from)
+                        .map_err(input_error);
+                }
                 with_scalar!(self.inner.dtype(), value, |v| py
                     .detach(|| self.inner.$scalar(v)))
                 .map(Self::from)

@@ -4,7 +4,7 @@ use crate::{Result, TensorElement};
 use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Sequence;
-    115: PadSequence => Tensor::pad_sequence, Kernel, Variadic(1) -> Pair [fill, side] => join jvp(Custom) jet(Recurrence) ir(PadSequence "rivet.pad_sequence") lowering(Decomposition shared(all) => padded_join);
+    115: PadSequence => Tensor::pad_sequence, Kernel, Variadic(1) -> Pair [fill, side] => join jvp(Custom) jet(Recurrence) param(Mixed) ir(PadSequence "rivet.pad_sequence") lowering(Decomposition shared(all) => padded_join);
     116: MaskedSum => Tensor::masked_sum, Kernel, Fixed(2) -> Tensor [dims, keepdim] => reduce jvp(Custom) jet(Linear) batch(Reduction) ir(MaskedReduction "rivet.masked_sum") lowering(Decomposition, cpu_all);
     117: MaskedMean => Tensor::masked_mean, Kernel, Fixed(2) -> Tensor [dims, keepdim] => reduce jvp(Custom) jet(Linear) batch(Reduction) ir(MaskedReduction "rivet.masked_mean") lowering(Decomposition shared(all));
     128: LengthsToMask => Tensor::lengths_to_mask, Kernel, Fixed(1) -> Tensor [max_len, side] => special jvp(Zero) ir(LengthsToMask "rivet.lengths_to_mask") lowering(Decomposition shared(integer) => mask_counts);

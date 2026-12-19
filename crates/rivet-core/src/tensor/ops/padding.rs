@@ -4,10 +4,10 @@ use crate::{Error, Result, Shape, TensorElement};
 use crate::{bind, primitives};
 
 crate::tensor::ops::define_ops! { Padding;
-    29: MaskFill => Tensor::mask_fill, Kernel, Fixed(2) -> Tensor [value] => special jvp(Custom) jet(Linear) batch(Broadcasting, scalar) ir(Scalar "rivet.mask_fill") lowering(Decomposition, cpu_all);
+    29: MaskFill => Tensor::mask_fill, Kernel, Fixed(2) -> Tensor [value] => special jvp(Custom) jet(Linear) batch(Broadcasting, scalar) param(Dynamic) ir(Scalar "rivet.mask_fill") lowering(Decomposition, cpu_all);
     30: Pad => Tensor::pad, Kernel, Fixed(1) -> Tensor [padding, mode] => view jvp(Linear) batch(Pad) ir(Pad "rivet.pad") lowering(Decomposition shared(all));
-    278: StackPadded => Tensor::stack_padded, Kernel, Variadic(1) -> Tensor [sample_shape, fill] => join jvp(Custom) jet(Recurrence) ir(StackPadded "rivet.stack_padded") lowering(Decomposition shared(all) => padded_join);
-    307: PadConstant => Tensor::pad_constant, Kernel, Fixed(1) -> Tensor [padding, value] => view jvp(Linear) batch(Pad) ir(PadConstant "rivet.pad_constant") lowering(StableHlo shared(all));
+    278: StackPadded => Tensor::stack_padded, Kernel, Variadic(1) -> Tensor [sample_shape, fill] => join jvp(Custom) jet(Recurrence) param(Mixed) ir(StackPadded "rivet.stack_padded") lowering(Decomposition shared(all) => padded_join);
+    307: PadConstant => Tensor::pad_constant, Kernel, Fixed(1) -> Tensor [padding, value] => view jvp(Linear) batch(Pad) param(Mixed) ir(PadConstant "rivet.pad_constant") lowering(StableHlo shared(all));
     308: PadWithSame => Tensor::pad_with_same, Kernel, Fixed(1) -> Tensor [dim, left, right] => view jvp(Linear) batch(Pad) ir(PadAxis "rivet.pad_with_same") lowering(Decomposition shared(all));
     309: PadWithZeros => Tensor::pad_with_zeros, Kernel, Fixed(1) -> Tensor [dim, left, right] => view jvp(Linear) batch(Pad) ir(PadAxis "rivet.pad_with_zeros") lowering(StableHlo shared(all));
 }

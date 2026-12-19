@@ -5,6 +5,7 @@ use pyo3::{
     types::{PyBytes, PyDict, PyList, PyTuple},
 };
 use rivet_xla as xla;
+mod arguments;
 
 fn error(err: xla::Error) -> PyErr {
     match err {
@@ -307,8 +308,15 @@ impl XlaClient {
         py.detach(|| self.0.put(&x)).map(XlaBuffer).map_err(error)
     }
 
-    fn jit(&self, f: &Bound<'_, PyAny>) -> PyResult<Jit> {
-        Jit::new(f, xla::JitCache::new(self.0.clone()))
+    #[pyo3(signature=(f=None, *, static_argnums=None, static_argnames=None))]
+    fn jit(
+        &self,
+        py: Python<'_>,
+        f: Option<&Bound<'_, PyAny>>,
+        static_argnums: Option<&Bound<'_, PyAny>>,
+        static_argnames: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Py<PyAny>> {
+        arguments::decorate(py, Some(self.0.clone()), f, static_argnums, static_argnames)
     }
 
     /// Process-wide single-primitive executable cache, independent of client JIT caches.
@@ -382,7 +390,7 @@ impl XlaClient {
             .map_err(error)?;
         Ok(XlaExecutable {
             inner,
-            output: program.output,
+            output: program.output.clone(),
         })
     }
 }
@@ -443,6 +451,14 @@ struct CacheInfo(xla::CacheInfo);
 #[pymethods]
 impl CacheInfo {
     #[getter]
+    fn compilations(&self) -> usize {
+        self.0.compilations
+    }
+    #[getter]
+    fn last_miss(&self) -> Option<&'static str> {
+        self.0.last_miss
+    }
+    #[getter]
     fn hits(&self) -> usize {
         self.0.hits
     }
@@ -466,12 +482,17 @@ impl CacheInfo {
 #[pyclass(module = "rivet", frozen)]
 struct Jit {
     f: Py<PyAny>,
+    selectors: arguments::Selectors,
+    signature: std::sync::OnceLock<Py<PyAny>>,
     cache: xla::JitCache<Structure>,
 }
 
 #[pymethods]
 impl Jit {
     fn __traverse__(&self, visit: pyo3::PyVisit<'_>) -> Result<(), pyo3::PyTraverseError> {
+        if let Some(signature) = self.signature.get() {
+            visit.call(signature)?;
+        }
         visit.call(&self.f)
     }
 
@@ -482,9 +503,20 @@ impl Jit {
         self.cache.clear_cache()
     }
 
-    #[pyo3(signature=(*inputs))]
-    fn __call__(&self, inputs: &Bound<'_, PyTuple>) -> PyResult<Py<PyAny>> {
-        let xs = args(inputs)?;
+    #[pyo3(signature=(*inputs, **kwargs))]
+    fn __call__(
+        &self,
+        inputs: &Bound<'_, PyTuple>,
+        kwargs: Option<&Bound<'_, PyDict>>,
+    ) -> PyResult<Py<PyAny>> {
+        if !self.selectors.empty() || kwargs.is_some() {
+            return self.mixed_call(inputs, kwargs);
+        }
+        // Keep the common all-tensor path allocation-free apart from unpacking.
+        let xs = match args(inputs) {
+            Ok(values) => values,
+            Err(_) => return self.mixed_call(inputs, kwargs),
+        };
         let mut callback_error = None;
         let result = inputs.py().detach(|| {
             self.cache
@@ -515,13 +547,19 @@ impl Jit {
 }
 
 impl Jit {
-    fn new(f: &Bound<'_, PyAny>, cache: xla::JitCache<Structure>) -> PyResult<Self> {
+    fn new(
+        f: &Bound<'_, PyAny>,
+        cache: xla::JitCache<Structure>,
+        selectors: arguments::Selectors,
+    ) -> PyResult<Self> {
         if !f.is_callable() {
             return Err(pyo3::exceptions::PyTypeError::new_err(
                 "jit expects a callable",
             ));
         }
         Ok(Jit {
+            selectors,
+            signature: Default::default(),
             f: f.clone().unbind(),
             cache,
         })
@@ -548,8 +586,14 @@ impl Jit {
 }
 
 #[pyfunction]
-fn jit(f: &Bound<'_, PyAny>) -> PyResult<Jit> {
-    Jit::new(f, xla::JitCache::default())
+#[pyo3(signature=(f=None, *, static_argnums=None, static_argnames=None))]
+fn jit(
+    py: Python<'_>,
+    f: Option<&Bound<'_, PyAny>>,
+    static_argnums: Option<&Bound<'_, PyAny>>,
+    static_argnames: Option<&Bound<'_, PyAny>>,
+) -> PyResult<Py<PyAny>> {
+    arguments::decorate(py, None, f, static_argnums, static_argnames)
 }
 
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {

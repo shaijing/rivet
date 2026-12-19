@@ -1,5 +1,6 @@
 //! Forward differentiation and transposition of linearized tensor programs.
 mod api;
+pub(crate) mod control;
 mod dense;
 pub use dense::{DerivativeTree, hessian, jacfwd, jacrev};
 mod jet;
@@ -115,6 +116,7 @@ impl<Op: crate::backend::dispatch::Execute<(), P>, P> PrimalRule<Op, (), P> for 
 impl<'a, Op, P, const N: usize> PrimalRule<Op, [&'a Tensor; N], P> for Zero
 where
     Op: super::transform::Stage<[&'a Tensor; N], P>
+        + super::batch::BatchRule<[&'a Tensor; N], P>
         + crate::backend::dispatch::Execute<[&'a Tensor; N], P>,
 {
     fn primal(
@@ -130,7 +132,10 @@ where
         for x in &xs {
             local |= x.check_operand(Some(frame))?;
         }
-        if local && Context::has_builder() {
+        if local && frame.kind == crate::TransformKind::Vmap {
+            return op.apply_batch(xs, p);
+        }
+        if (local || Context::is_region()) && Context::has_builder() {
             return op.stage(xs, p, frame);
         }
         for x in &mut xs {

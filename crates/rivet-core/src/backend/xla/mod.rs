@@ -168,7 +168,7 @@ pub(crate) fn synchronize(location: Device) -> Result<()> {
         .map_err(Error::Pjrt)
 }
 
-fn client(location: Device) -> Result<PjrtClient> {
+pub(crate) fn client(location: Device) -> Result<PjrtClient> {
     Ok(match location {
         Device::Host => return Err(Error::UnsupportedBackendOperation { op: "PJRT client" }),
         Device::Cpu => cpu_client().map_err(Error::Pjrt)?,

@@ -44,6 +44,33 @@ fn range<T: ScalarArgument>(
 }
 
 impl PyTensor {
+    pub(super) fn scalar_tensor<'a>(value: &'a Bound<'_, PyAny>) -> PyResult<Option<&'a Tensor>> {
+        let Ok(tensor) = value.cast::<Self>() else {
+            return Ok(None);
+        };
+        let x = &tensor.get().inner;
+        if x.rank() != 0 {
+            return Err(PyValueError::new_err("expected a rank-zero tensor"));
+        }
+        Ok(Some(x))
+    }
+
+    fn compare_scalar(&self, rhs: &Bound<'_, PyAny>, op: CmpOp) -> PyResult<Self> {
+        if let Some(x) = Self::scalar_tensor(rhs)?
+            && !x.is_weak_scalar()
+        {
+            return rhs
+                .py()
+                .detach(|| {
+                    self.inner
+                        .cmp(&x.broadcast_as(self.inner.shape().clone())?, op)
+                })
+                .map(Self::from)
+                .map_err(basic_error);
+        }
+        self.compare(rhs, op)
+    }
+
     fn compare(&self, rhs: &Bound<'_, PyAny>, op: CmpOp) -> PyResult<Self> {
         let py = rhs.py();
         if let Ok(tensor) = rhs.cast::<Self>() {
@@ -59,13 +86,23 @@ impl PyTensor {
 }
 
 macro_rules! scalar_op {
-    ($lhs:expr, $rhs:expr, $method:ident) => {
-        with_scalar!($lhs.dtype(), $rhs, |value| $rhs
+    ($lhs:expr, $rhs:expr, $method:ident) => {{
+        let promoted;
+        let x = if $lhs.is_weak_scalar()
+            && !$lhs.dtype().is_float()
+            && $rhs.is_instance_of::<pyo3::types::PyFloat>()
+        {
+            promoted = $lhs.promote_weak_float().map_err(basic_error)?;
+            &promoted
+        } else {
+            &$lhs
+        };
+        with_scalar!(x.dtype(), $rhs, |value| $rhs
             .py()
-            .detach(|| $lhs.$method(value)))
+            .detach(|| x.$method(value)))
         .map(Self::from)
         .map_err(basic_error)
-    };
+    }};
 }
 
 macro_rules! binary_op {
@@ -305,43 +342,95 @@ impl PyTensor {
         self.rdiv_scalar(lhs)
     }
     fn add_scalar(&self, rhs: &Bound<'_, PyAny>) -> PyResult<Self> {
-        scalar_op!(self.inner, rhs, add_scalar)
+        Self::scalar_tensor(rhs)?;
+        binary_op!(self.inner, rhs, broadcast_add, add_scalar)
     }
     fn sub_scalar(&self, rhs: &Bound<'_, PyAny>) -> PyResult<Self> {
-        scalar_op!(self.inner, rhs, sub_scalar)
+        Self::scalar_tensor(rhs)?;
+        binary_op!(self.inner, rhs, broadcast_sub, sub_scalar)
     }
     fn mul_scalar(&self, rhs: &Bound<'_, PyAny>) -> PyResult<Self> {
-        scalar_op!(self.inner, rhs, mul_scalar)
+        Self::scalar_tensor(rhs)?;
+        binary_op!(self.inner, rhs, broadcast_mul, mul_scalar)
     }
     fn div_scalar(&self, rhs: &Bound<'_, PyAny>) -> PyResult<Self> {
-        scalar_op!(self.inner, rhs, div_scalar)
+        Self::scalar_tensor(rhs)?;
+        binary_op!(self.inner, rhs, broadcast_div, div_scalar)
     }
     fn rsub_scalar(&self, lhs: &Bound<'_, PyAny>) -> PyResult<Self> {
+        if let Some(x) = Self::scalar_tensor(lhs)? {
+            return lhs
+                .py()
+                .detach(|| x.broadcast_sub(&self.inner))
+                .map(Self::from)
+                .map_err(basic_error);
+        }
         scalar_op!(self.inner, lhs, rsub_scalar)
     }
     fn rdiv_scalar(&self, lhs: &Bound<'_, PyAny>) -> PyResult<Self> {
+        if let Some(x) = Self::scalar_tensor(lhs)? {
+            return lhs
+                .py()
+                .detach(|| x.broadcast_div(&self.inner))
+                .map(Self::from)
+                .map_err(basic_error);
+        }
         scalar_op!(self.inner, lhs, rdiv_scalar)
     }
 
-    fn affine(&self, py: Python<'_>, mul: f64, add: f64) -> PyResult<Self> {
-        py.detach(|| self.inner.affine(mul, add))
-            .map(Self::from)
-            .map_err(basic_error)
+    fn affine(
+        &self,
+        py: Python<'_>,
+        mul: &Bound<'_, PyAny>,
+        add: &Bound<'_, PyAny>,
+    ) -> PyResult<Self> {
+        let coeff = |v: &Bound<'_, PyAny>| -> PyResult<Tensor> {
+            match Self::scalar_tensor(v)? {
+                Some(t) => Ok(t.clone()),
+                None => {
+                    Tensor::full(v.extract::<f64>()?, (), self.inner.device()).map_err(basic_error)
+                }
+            }
+        };
+        if mul.is_instance_of::<Self>() || add.is_instance_of::<Self>() {
+            let (a, b) = (coeff(mul)?, coeff(add)?);
+            py.detach(|| self.inner.affine_tensor(&a, &b))
+        } else {
+            let (a, b) = (mul.extract()?, add.extract()?);
+            py.detach(|| self.inner.affine(a, b))
+        }
+        .map(Self::from)
+        .map_err(basic_error)
     }
-    fn elu(&self, py: Python<'_>, alpha: f64) -> PyResult<Self> {
-        py.detach(|| self.inner.elu(alpha))
-            .map(Self::from)
-            .map_err(basic_error)
+    fn elu(&self, py: Python<'_>, alpha: &Bound<'_, PyAny>) -> PyResult<Self> {
+        if let Some(value) = Self::scalar_tensor(alpha)? {
+            py.detach(|| self.inner.elu_tensor(value))
+        } else {
+            let value = alpha.extract()?;
+            py.detach(|| self.inner.elu(value))
+        }
+        .map(Self::from)
+        .map_err(basic_error)
     }
-    fn powf(&self, py: Python<'_>, exponent: f64) -> PyResult<Self> {
-        py.detach(|| self.inner.powf(exponent))
-            .map(Self::from)
-            .map_err(basic_error)
+    fn powf(&self, py: Python<'_>, exponent: &Bound<'_, PyAny>) -> PyResult<Self> {
+        if let Some(value) = Self::scalar_tensor(exponent)? {
+            py.detach(|| self.inner.broadcast_pow(value))
+        } else {
+            let value = exponent.extract()?;
+            py.detach(|| self.inner.powf(value))
+        }
+        .map(Self::from)
+        .map_err(basic_error)
     }
-    fn powi_scalar(&self, py: Python<'_>, exponent: u32) -> PyResult<Self> {
-        py.detach(|| self.inner.powi_scalar(exponent))
-            .map(Self::from)
-            .map_err(basic_error)
+    fn powi_scalar(&self, py: Python<'_>, exponent: &Bound<'_, PyAny>) -> PyResult<Self> {
+        if let Some(value) = Self::scalar_tensor(exponent)? {
+            py.detach(|| self.inner.powi(value))
+        } else {
+            let value = exponent.extract()?;
+            py.detach(|| self.inner.powi_scalar(value))
+        }
+        .map(Self::from)
+        .map_err(basic_error)
     }
     fn pow(&self, py: Python<'_>, rhs: &Self) -> PyResult<Self> {
         py.detach(|| self.inner.pow(&rhs.inner))
@@ -362,12 +451,31 @@ impl PyTensor {
         if let Ok(tensor) = rhs.cast::<Self>() {
             self.broadcast_pow(rhs.py(), tensor.get())
         } else if self.inner.dtype().is_int() {
-            self.powi_scalar(rhs.py(), rhs.extract()?)
+            self.powi_scalar(rhs.py(), rhs)
         } else {
-            self.powf(rhs.py(), rhs.extract()?)
+            self.powf(rhs.py(), rhs)
         }
     }
     fn clamp(&self, min: &Bound<'_, PyAny>, max: &Bound<'_, PyAny>) -> PyResult<Self> {
+        if min.is_instance_of::<Self>() || max.is_instance_of::<Self>() {
+            let bound = |v: &Bound<'_, PyAny>| -> PyResult<Tensor> {
+                match Self::scalar_tensor(v)? {
+                    Some(t) => Ok(t.clone()),
+                    None => with_scalar!(self.inner.dtype(), v, |x| Tensor::full(
+                        x,
+                        (),
+                        self.inner.device()
+                    ))
+                    .map_err(basic_error),
+                }
+            };
+            let (lo, hi) = (bound(min)?, bound(max)?);
+            return min
+                .py()
+                .detach(|| self.inner.clamp_tensor(&lo, &hi))
+                .map(Self::from)
+                .map_err(basic_error);
+        }
         with_scalar!(self.inner.dtype(), min, max, |lo, hi| min
             .py()
             .detach(|| self.inner.clamp(lo, hi)))
@@ -425,22 +533,22 @@ impl PyTensor {
         self.compare(rhs, CmpOp::Ge)
     }
     fn eq_scalar(&self, rhs: &Bound<'_, PyAny>) -> PyResult<Self> {
-        scalar_op!(self.inner, rhs, eq_scalar)
+        self.compare_scalar(rhs, CmpOp::Eq)
     }
     fn ne_scalar(&self, rhs: &Bound<'_, PyAny>) -> PyResult<Self> {
-        scalar_op!(self.inner, rhs, ne_scalar)
+        self.compare_scalar(rhs, CmpOp::Ne)
     }
     fn lt_scalar(&self, rhs: &Bound<'_, PyAny>) -> PyResult<Self> {
-        scalar_op!(self.inner, rhs, lt_scalar)
+        self.compare_scalar(rhs, CmpOp::Lt)
     }
     fn le_scalar(&self, rhs: &Bound<'_, PyAny>) -> PyResult<Self> {
-        scalar_op!(self.inner, rhs, le_scalar)
+        self.compare_scalar(rhs, CmpOp::Le)
     }
     fn gt_scalar(&self, rhs: &Bound<'_, PyAny>) -> PyResult<Self> {
-        scalar_op!(self.inner, rhs, gt_scalar)
+        self.compare_scalar(rhs, CmpOp::Gt)
     }
     fn ge_scalar(&self, rhs: &Bound<'_, PyAny>) -> PyResult<Self> {
-        scalar_op!(self.inner, rhs, ge_scalar)
+        self.compare_scalar(rhs, CmpOp::Ge)
     }
 
     fn where_cond(&self, py: Python<'_>, on_true: &Self, on_false: &Self) -> PyResult<Self> {

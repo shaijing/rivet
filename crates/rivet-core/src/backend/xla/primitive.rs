@@ -52,8 +52,7 @@ struct Key {
 enum Params {
     Structured(&'static str, Vec<u64>),
     None,
-    Scalar(DType, u64),
-    Affine(u64, u64),
+
     Axis(isize, bool),
     Axes(Vec<isize>, bool),
     Pad(isize, usize, usize),
@@ -72,8 +71,7 @@ impl Params {
     fn key(p: &OpParams) -> Result<Self> {
         Ok(match p {
             OpParams::None => Self::None,
-            OpParams::Scalar(s) => Self::Scalar(s.dtype(), crate::ir::scalar_bits(*s)),
-            OpParams::Affine { mul, add } => Self::Affine(mul.to_bits(), add.to_bits()),
+
             OpParams::Triangular { options } => Self::Triangular(*options),
             OpParams::Stats {
                 dims,
@@ -155,7 +153,6 @@ fn execute(location: Device, id: OpId, xs: &[&Tensor], params: OpParams) -> Resu
     {
         return Ok(values);
     }
-    let dynamic = crate::ir::dynamic_outputs(id, xs, &params)?;
     if let OpParams::Scalar(s) = params
         && !matches!(id, OpId::Powf | OpId::Elu | OpId::LeakyRelu)
         && s.dtype() != x.dtype()
@@ -165,6 +162,141 @@ fn execute(location: Device, id: OpId, xs: &[&Tensor], params: OpParams) -> Resu
             rhs: s.dtype(),
         });
     }
+    use crate::{OpScalar, ParamRule};
+    let rule = id.primitive().param_rule;
+    if rule == ParamRule::Static {
+        return submit(location, id, xs, params, 0);
+    }
+    let typed = |s: OpScalar| {
+        if s.dtype() != x.dtype() {
+            return Err(Error::DTypeMismatch {
+                lhs: x.dtype(),
+                rhs: s.dtype(),
+            });
+        }
+        s.to_tensor(&location)
+    };
+    let coeff = |v| OpScalar::coefficient(v, x.dtype()).to_tensor(&location);
+    if rule == ParamRule::Mixed {
+        // Keep only the structural fields and scalar dtypes in the key.
+        // The original typed descriptor still supplies output inference.
+        let mut options = params;
+        let lift = |s: &mut OpScalar| {
+            let slot = OpScalar::coefficient(0., s.dtype());
+            std::mem::replace(s, slot).to_tensor(&location)
+        };
+        let mut operands = xs.to_vec();
+        let fill;
+        let off;
+        let neg;
+        match &mut options {
+            OpParams::Close { rtol, atol, .. } => {
+                if !rtol.is_finite() || !atol.is_finite() || *rtol < 0. || *atol < 0. {
+                    return Err(Error::InvalidTolerance);
+                }
+                fill = OpScalar::F64(std::mem::take(rtol)).to_tensor(&location)?;
+                off = OpScalar::F64(std::mem::take(atol)).to_tensor(&location)?;
+                operands.extend([&fill, &off]);
+            }
+            OpParams::NanToNum {
+                nan,
+                posinf,
+                neginf,
+            } => {
+                fill = coeff(std::mem::take(nan))?;
+                operands.push(&fill);
+                if let Some(v) = posinf {
+                    off = coeff(std::mem::take(v))?;
+                    operands.push(&off);
+                }
+                if let Some(v) = neginf {
+                    neg = coeff(std::mem::take(v))?;
+                    operands.push(&neg);
+                }
+            }
+            OpParams::OneHotFill {
+                on_value,
+                off_value,
+                ..
+            } => {
+                fill = lift(on_value)?;
+                off = lift(off_value)?;
+                operands.extend([&fill, &off]);
+            }
+            OpParams::SliceFill { value, .. }
+            | OpParams::PadConstant { value, .. }
+            | OpParams::StackPadded { fill: value, .. }
+            | OpParams::PadSequence { fill: value, .. } => {
+                fill = lift(value)?;
+                operands.push(&fill);
+            }
+            _ => return Err(Error::Ir("invalid mixed parameter registration".into())),
+        }
+        return submit(location, id, &operands, options, operands.len() - xs.len());
+    }
+    match (params, xs) {
+        (OpParams::Power(n), [a]) => submit(
+            location,
+            id,
+            &[a, &OpScalar::U32(n).to_tensor(&location)?],
+            OpParams::None,
+            1,
+        ),
+        (OpParams::Scalar(s), [a]) => {
+            if !location.is_cpu()
+                && matches!(
+                    id,
+                    OpId::BitwiseLeftShiftScalar | OpId::BitwiseRightShiftScalar
+                )
+            {
+                super::preflight::check(id, xs, &OpParams::Scalar(s))?;
+            }
+            let scalar = match s {
+                OpScalar::F64(v) if id == OpId::Powf => coeff(v)?,
+                // Test for zero before narrowing an activation coefficient.
+                OpScalar::F64(_) if matches!(id, OpId::Elu | OpId::LeakyRelu) => {
+                    s.to_tensor(&location)?
+                }
+                _ => typed(s)?,
+            };
+            match rule {
+                ParamRule::Right(pair) => submit(location, pair, &[a, &scalar], OpParams::None, 0),
+                ParamRule::Left(pair) => submit(location, pair, &[&scalar, a], OpParams::None, 0),
+                _ => submit(location, id, &[a, &scalar], OpParams::None, 1),
+            }
+        }
+        (OpParams::Scalar(s), [a, b]) => {
+            submit(location, id, &[a, b, &typed(s)?], OpParams::None, 1)
+        }
+        (OpParams::Clamp { min, max }, [a]) => submit(
+            location,
+            id,
+            &[a, &typed(min)?, &typed(max)?],
+            OpParams::None,
+            2,
+        ),
+        (OpParams::Affine { mul, add }, [a]) => submit(
+            location,
+            id,
+            &[a, &coeff(mul)?, &coeff(add)?],
+            OpParams::None,
+            2,
+        ),
+        _ => Err(Error::Ir("invalid dynamic parameter registration".into())),
+    }
+}
+
+// Scalar operands are real PJRT inputs. Neither their value nor their
+// original scalar spelling participates in the specialization key.
+fn submit(
+    location: Device,
+    id: OpId,
+    xs: &[&Tensor],
+    params: OpParams,
+    lifted: usize,
+) -> Result<Vec<Tensor>> {
+    let x = xs[0];
+    let dynamic = crate::ir::dynamic_outputs(id, xs, &params)?;
     let physical = if location.is_cpu() {
         super::InputViews::collect(xs.iter().copied())?
     } else {
@@ -174,7 +306,7 @@ fn execute(location: Device, id: OpId, xs: &[&Tensor], params: OpParams) -> Resu
     let views = physical.as_ref().map_or(&exact, |(views, _)| views);
     let options = Params::key(&params)?;
     let specs = || xs.iter().map(|x| x.spec());
-    let program = PROGRAMS.get_by(
+    let program = PROGRAMS.get_by_reason(
         |key| {
             key.id == id
                 && &key.views == views
@@ -190,9 +322,23 @@ fn execute(location: Device, id: OpId, xs: &[&Tensor], params: OpParams) -> Resu
             params: options.clone(),
             dynamic: dynamic.clone(),
         },
+        |previous| match previous {
+            None => "empty primitive cache",
+            Some(k) if k.id != id => "new primitive",
+            Some(k) if k.params != options => "static primitive parameters changed",
+            Some(k) if k.dynamic != dynamic => "dynamic output signature changed",
+            Some(k) if k.views != *views => "physical input layout changed",
+            _ => "input shape, dtype or device changed",
+        },
         || -> Result<_> {
             let inputs = specs().cloned().collect::<Vec<_>>();
-            let plan = crate::ir::primitive_program(id, &inputs, params.clone(), dynamic.clone())?;
+            let plan = crate::ir::primitive_with_operands(
+                id,
+                &inputs,
+                params.clone(),
+                dynamic.clone(),
+                lifted,
+            )?;
             let text =
                 plan.stablehlo_with_views(crate::LoweringContext::for_location(location)?, views)?;
             client(location)?
@@ -240,6 +386,7 @@ fn execute(location: Device, id: OpId, xs: &[&Tensor], params: OpParams) -> Resu
                 | RuntimeCheck::ExcessLength
                 | RuntimeCheck::InvalidBins
                 | RuntimeCheck::InvalidEdges
+                | RuntimeCheck::LoopLimit
                 | RuntimeCheck::DynamicShape => Error::InvalidArgument {
                     op: id.name(),
                     reason: check.message(),

@@ -506,8 +506,13 @@ def test_single_primitive_cache(platform):
     negative = x * -0.0
     assert not np.signbit(positive.cpu().numpy()).any()
     assert np.signbit(negative.cpu().numpy()).all()
-    expected = 8 + layouts
-    assert (info().misses, info().hits, info().size) == (expected, 1 - layouts, expected)
+    # Signed zeros are distinct data values on the same scalar ABI.
+    expected = 7 + layouts
+    assert (info().misses, info().hits, info().size) == (
+        expected,
+        2 - layouts,
+        expected,
+    )
     client.clear_cache()
     assert info().size == expected
     rv.XlaClient.clear_primitive_cache()
@@ -1083,3 +1088,54 @@ def test_external_buffer_read_only_lifetime_and_donation():
     assert not buf.is_donated()
     assert step.run_buffers(buf).to_bytes() == bytes([14]) * 16
     assert buf.to_bytes() == bytes([7]) * 16
+
+
+@pytest.mark.parametrize("platform", ["cpu", "cuda"])
+def test_runtime_scalar_operands_reuse_typed_primitive(platform):
+    client = rv.XlaClient.cpu() if platform == "cpu" else cuda_client()
+    assert rv.Primitive("bitwise_xor_scalar").param_kind == "dynamic"
+    reverse = rv.Tensor.op_info("rsub_scalar")
+    assert reverse["param_rule"] == rv.Primitive("rsub_scalar").param_rule == "left"
+    assert reverse["tensor_op"] == "broadcast_sub"
+    assert rv.Primitive("bitwise_xor_scalar").tensor_op == "bitwise_xor"
+    assert rv.Primitive("pad_constant").param_kind == "mixed"
+    assert rv.Primitive("sum").param_kind == "static"
+    x = rv.Tensor([0, 1], dtype="int64", device=client.device)
+    rv.XlaClient.clear_primitive_cache()
+    for seed in [0, -(2**63), 2**63 - 1, 42]:
+        state = rv.Tensor(seed, dtype="int64", device=client.device)
+        for value in [seed, state]:
+            np.testing.assert_array_equal(
+                x.bitwise_xor(value).cpu().numpy(), [seed, seed ^ 1]
+            )
+    info = rv.XlaClient.primitive_cache_info()
+    assert (info.misses, info.hits) == (1, 7)
+
+
+def test_jit_explicit_scalar_methods():
+    @rv.jit
+    def transform(x, a, b):
+        y = x.affine(a, b)
+        return (
+            y.add_scalar(b).rsub_scalar(a),
+            y.clamp(-a, a),
+            y.leaky_relu(a),
+            y.gt_scalar(b),
+            y.hypot_scalar(b),
+            x.affine(a, 1.0),
+        )
+
+    x = rv.Tensor([-2.0, 0.0, 3.0], dtype="float32")
+    for a, b in [(0.5, 1.0), (2.0, 4.0)]:
+        y = x.numpy() * a + b
+        ref = (
+            a - (y + b),
+            np.clip(y, -a, a),
+            np.where(y < 0, a * y, y),
+            y > b,
+            np.hypot(y, b),
+            x.numpy() * a + 1.0,
+        )
+        for value, expected in zip(transform(x, a, b), ref, strict=True):
+            np.testing.assert_allclose(value.numpy(), expected, rtol=1e-6)
+    assert transform.cache_info().hits == 1

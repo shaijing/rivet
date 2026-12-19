@@ -153,7 +153,15 @@ impl TransformContext {
         })
     }
 
-    pub(super) fn has_builder() -> bool {
+    pub(crate) fn is_region() -> bool {
+        STACK.with_borrow(|s| {
+            s.last()
+                .and_then(|e| e.builder.as_deref())
+                .is_some_and(|b| b.region)
+        })
+    }
+
+    pub(crate) fn has_builder() -> bool {
         STACK.with_borrow(|s| s.last().is_some_and(|e| e.builder.is_some()))
     }
 
@@ -260,7 +268,7 @@ where
     I: PrimitiveInputs,
 {
     let frame = TransformContext::current().ok_or(Error::NoTransformScope)?;
-    if inputs.check(Some(frame))? {
+    if inputs.check(Some(frame))? || TransformContext::is_region() {
         use crate::TransformKind::*;
         match frame.kind {
             Jet => Op::Jet::apply_jet(op, inputs, params, frame, TransformContext::jet_order()),

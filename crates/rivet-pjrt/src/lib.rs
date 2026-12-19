@@ -74,6 +74,7 @@ runtime_checks! {
     ExcessLength = 16 => "max_len is shorter than a sequence",
     InvalidBins = 17 => "dense result exceeds max_bins; use unique_with_counts for sparse labels",
     InvalidEdges = 18 => "bin edges must be distinct at float64 precision",
+    LoopLimit = 20 => "loop exceeded max_steps",
     DynamicShape = 19 => "data-dependent output shape mismatch",
 }
 

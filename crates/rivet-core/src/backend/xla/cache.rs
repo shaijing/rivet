@@ -15,6 +15,10 @@ pub struct CacheInfo {
     pub misses: usize,
     pub size: usize,
     pub capacity: usize,
+    /// Successfully built entries. Counts traces for a plan cache.
+    pub compilations: usize,
+    /// Reason for the most recent miss, compared with the MRU entry.
+    pub last_miss: Option<&'static str>,
 }
 
 type Entry<V> = Arc<OnceCell<Arc<V>>>;
@@ -23,6 +27,8 @@ struct State<K, V> {
     entries: VecDeque<(K, Entry<V>)>,
     hits: usize,
     misses: usize,
+    compilations: usize,
+    last_miss: Option<&'static str>,
 }
 
 pub struct Cache<K, V>(Mutex<State<K, V>>);
@@ -38,6 +44,8 @@ impl<K: Eq + Clone, V> Cache<K, V> {
             entries: VecDeque::new(),
             hits: 0,
             misses: 0,
+            compilations: 0,
+            last_miss: None,
         }))
     }
 
@@ -52,6 +60,8 @@ impl<K: Eq + Clone, V> Cache<K, V> {
                 .filter(|(_, v)| v.get().is_some())
                 .count(),
             capacity: CAPACITY,
+            compilations: state.compilations,
+            last_miss: state.last_miss,
         }
     }
 
@@ -60,6 +70,8 @@ impl<K: Eq + Clone, V> Cache<K, V> {
             let mut state = self.0.lock().expect("poisoned XLA cache");
             state.hits = 0;
             state.misses = 0;
+            state.compilations = 0;
+            state.last_miss = None;
             std::mem::take(&mut state.entries)
         };
         drop(old);
@@ -69,11 +81,32 @@ impl<K: Eq + Clone, V> Cache<K, V> {
         self.get_by(|k| k == key, || key.clone(), build)
     }
 
+    pub fn get_with_reason<E>(
+        &self,
+        key: &K,
+        reason: &'static str,
+        build: impl FnOnce() -> Result<V, E>,
+    ) -> Result<Arc<V>, E> {
+        self.get_by_reason(|k| k == key, || key.clone(), |_| reason, build)
+    }
+
     // Compare borrowed keys in place and only allocate an owned key on a miss.
     pub(super) fn get_by<E>(
         &self,
         matches: impl Fn(&K) -> bool,
         own: impl FnOnce() -> K,
+        build: impl FnOnce() -> Result<V, E>,
+    ) -> Result<Arc<V>, E> {
+        self.get_by_reason(matches, own, |_| "key", build)
+    }
+
+    /// The key functions run under the cache lock. They must be pure and
+    /// must never invoke user callbacks. The builder runs outside the lock.
+    pub fn get_by_reason<E>(
+        &self,
+        matches: impl Fn(&K) -> bool,
+        own: impl FnOnce() -> K,
+        reason: impl FnOnce(Option<&K>) -> &'static str,
         build: impl FnOnce() -> Result<V, E>,
     ) -> Result<Arc<V>, E> {
         let cell = {
@@ -92,6 +125,11 @@ impl<K: Eq + Clone, V> Cache<K, V> {
                 state.entries.remove(i).expect("matched cache entry")
             } else {
                 state.misses += 1;
+                state.last_miss = Some(if state.entries.is_empty() {
+                    "cold"
+                } else {
+                    reason(state.entries.front().map(|entry| &entry.0))
+                });
                 (own(), Arc::new(OnceCell::new()))
             };
             let cell = entry.1.clone();
@@ -105,6 +143,9 @@ impl<K: Eq + Clone, V> Cache<K, V> {
         });
         if built {
             let mut state = self.0.lock().expect("poisoned XLA cache");
+            if value.is_ok() && state.entries.iter().any(|(_, v)| Arc::ptr_eq(v, &cell)) {
+                state.compilations += 1;
+            }
             // Waiters can retry an error immediately. Never remove a retry
             // that has already succeeded or a replacement after clear().
             if value.is_err() && Arc::strong_count(&cell) == 2 && cell.get().is_none() {

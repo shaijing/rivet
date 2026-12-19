@@ -39,6 +39,7 @@ fn checked_dispatch_hides_only_the_last_scalar() -> Result<()> {
         (17, RuntimeCheck::InvalidBins),
         (18, RuntimeCheck::InvalidEdges),
         (19, RuntimeCheck::DynamicShape),
+        (20, RuntimeCheck::LoopLimit),
     ] {
         assert_eq!(expected as i32, code);
         assert!(matches!(run(code), Err(Error::Check(err)) if err == expected));

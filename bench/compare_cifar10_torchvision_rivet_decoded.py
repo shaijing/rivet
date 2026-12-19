@@ -415,9 +415,7 @@ def _run_tensor_ir(args: argparse.Namespace) -> None:
             )
 
 
-def _bench_tensor_ir(
-    cached: rivet.Dataset, args: argparse.Namespace, to_tensor_first: bool
-) -> dict[str, float]:
+def _compile_tensor_ir(args: argparse.Namespace, to_tensor_first: bool):
     size = (args.crop_size, args.crop_size)
 
     def preprocess(image, crop_state, flip_state):
@@ -438,6 +436,13 @@ def _bench_tensor_ir(
             images, crops.dynamic_slice(offset, size), flips.dynamic_slice(offset, size)
         )
 
+    return compiled
+
+
+def _bench_tensor_ir(
+    cached: rivet.Dataset, args: argparse.Namespace, to_tensor_first: bool
+) -> dict[str, float]:
+    compiled = _compile_tensor_ir(args, to_tensor_first)
     epoch_seconds = []
     epoch_rows = []
     for epoch in range(args.epochs):
@@ -456,8 +461,9 @@ def _bench_tensor_ir(
             count = min(count, args.batches * args.batch)
         ids = rivet.Tensor.arange(0, count, dtype="int64", device=args.device)
         context = rivet.RandomContext(42, epoch)
-        crops = context.batch_states(ids, "RandomCrop")
-        flips = context.batch_states(ids, "RandomHorizontalFlip")
+        crops, flips = context.batch_states_many(
+            ids, ["RandomCrop", "RandomHorizontalFlip"]
+        )
         pending = deque()
         loader = pipeline.execute(device=args.device, device_prefetch=args.ir_prefetch)
         for output in islice(loader, args.batches or None):

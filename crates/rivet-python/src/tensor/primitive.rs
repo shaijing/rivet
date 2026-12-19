@@ -65,6 +65,25 @@ impl PyPrimitive {
     }
 
     #[getter]
+    fn param_kind(&self) -> &'static str {
+        self.0.primitive().param_rule.kind().name()
+    }
+
+    #[getter]
+    fn param_rule(&self) -> &'static str {
+        self.0.primitive().param_rule.name()
+    }
+
+    #[getter]
+    fn tensor_op(&self) -> Option<&'static str> {
+        self.0
+            .primitive()
+            .param_rule
+            .tensor_op()
+            .map(|op| op.name())
+    }
+
+    #[getter]
     fn batch_kind(&self) -> &'static str {
         self.0.primitive().batch_kind.name()
     }

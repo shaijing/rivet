@@ -1,6 +1,8 @@
 //! Trace typed primitive calls into Pliron and replay verified single-block functions.
 //! Context-bound handles never enter tensors or the frozen execution plan.
 mod captures;
+pub(crate) mod control;
+use control::{Control, Instruction};
 pub(crate) use dialect::options::pack;
 pub(crate) use dialect::options::{unpack, write_fields};
 mod lowering;
@@ -76,12 +78,14 @@ pub struct Program {
     inputs: Vec<TensorSpec>,
     outputs: Vec<TensorSpec>,
     constants: Vec<Tensor>,
+    regions: HashMap<Ptr<Operation>, std::sync::Arc<Control>>,
     // Concrete extents for a single value-specialized invocation.
     extents: HashMap<Ptr<Operation>, Vec<TensorSpec>>,
 }
 
 pub(crate) struct Builder {
     program: Program,
+    pub(crate) region: bool,
     runtime: Option<Vec<Tensor>>,
     values: HashMap<usize, Value>,
     captures: HashMap<TensorId, Value>,
@@ -144,8 +148,6 @@ pub fn trace_jit<O: DiffValue>(
     trace(TransformKind::Jit, f, inputs, None)?.freeze()
 }
 
-pub(crate) use dialect::scalar_bits;
-
 /// A value-dependent primitive can share its executable with other inputs
 /// yielding the same output signature. Static calls skip all device reads.
 pub(crate) fn dynamic_outputs(
@@ -172,14 +174,25 @@ pub(crate) fn primitive_program(
     params: OpParams,
     dynamic: Option<Vec<TensorSpec>>,
 ) -> Result<FrozenProgram> {
+    primitive_with_operands(id, inputs, params, dynamic, 0)
+}
+
+// Eager coefficients are appended to the physical ABI. The original
+// schema still infers the output from only the logical tensor operands.
+pub(crate) fn primitive_with_operands(
+    id: OpId,
+    inputs: &[TensorSpec],
+    params: OpParams,
+    dynamic: Option<Vec<TensorSpec>>,
+    lifted: usize,
+) -> Result<FrozenProgram> {
     if inputs.is_empty() || id.primitive().ir.is_none() {
         return Err(invalid("expected a registered tensor primitive"));
     }
     let outputs = match dynamic {
         Some(outputs) => outputs,
-        None => {
-            infer(id, inputs, &params, |_| None)?.ok_or_else(|| invalid("data-dependent shape"))?
-        }
+        None => infer(id, &inputs[..inputs.len() - lifted], &params, |_| None)?
+            .ok_or_else(|| invalid("data-dependent shape"))?,
     };
     let count = outputs.len();
     let n = inputs.len();
@@ -189,13 +202,13 @@ pub(crate) fn primitive_program(
         inputs: n,
         specs,
         constants: vec![],
-        steps: vec![Step {
+        steps: vec![Instruction::Primitive(Step {
             op: id,
             inputs: (0..n).collect(),
             params,
             results: n..n + count,
             release: vec![],
-        }],
+        })],
         outputs: (n..n + count).collect(),
     })
 }
@@ -226,7 +239,18 @@ fn trace<O: DiffValue>(
         }
         x.shape.checked_elem_count()?;
     }
+    trace_region(kind, f, inputs, runtime, false)
+}
+
+fn trace_region<O: DiffValue>(
+    kind: TransformKind,
+    f: impl FnOnce(&[Tensor]) -> Result<O>,
+    inputs: &[TensorSpec],
+    runtime: Option<&[Tensor]>,
+    region: bool,
+) -> Result<Program> {
     let mut builder = Builder::new(inputs);
+    builder.region = region;
     builder.runtime = runtime.map(<[_]>::to_vec);
     let ((frame, results), builder) = Trace::build_ir(kind, builder, |frame| {
         let args = inputs
@@ -266,15 +290,19 @@ impl Builder {
                 outputs: vec![],
                 constants: vec![],
                 extents: HashMap::new(),
+                regions: HashMap::new(),
             },
             runtime: None,
+            region: false,
             values: HashMap::new(),
             captures: HashMap::new(),
         }
     }
 
     fn resolve(&mut self, x: &Tensor, frame: TransformFrame) -> Result<Value> {
-        if let Some(owner) = x.trace_frame() {
+        if let Some(owner) = x.trace_frame()
+            && !(self.region && owner != frame)
+        {
             if owner != frame {
                 return Err(invalid("cannot capture a tracer from another frame"));
             }
@@ -334,7 +362,7 @@ impl Builder {
                     .clone()
                     .ok_or_else(|| Error::Ir(format!("{id}: data-dependent shape")))?;
                 let arg = b.resolve(xs[i], frame)?;
-                Ok((b.program.plan(Some(&[arg]))?, inputs))
+                Ok((b.program.plan(Some(&[arg]), false)?, inputs))
             })?;
             Trace::with_parent(|| {
                 let value = prefix.eval(&inputs)?[0].cpu()?;
@@ -346,6 +374,11 @@ impl Builder {
             .into_iter()
             .map(Tensor::abstract_tracer)
             .collect::<Result<Vec<_>>>()?;
+        if id != OpId::Cast
+            && let ([x], [y]) = (xs, results.as_slice())
+        {
+            y.inherit_weak(x);
+        }
         Trace::with_builder(frame, |b| {
             let args = xs
                 .iter()
@@ -419,7 +452,7 @@ pub struct FrozenProgram {
     inputs: usize,
     specs: Vec<TensorSpec>,
     constants: Vec<(usize, Tensor)>,
-    steps: Vec<Step>,
+    steps: Vec<Instruction>,
     outputs: Vec<usize>,
 }
 
@@ -452,10 +485,10 @@ impl Program {
     pub fn freeze(&self) -> Result<FrozenProgram> {
         let ctx = &self.ctx;
         verify_operation(self.root, ctx).map_err(|e| Error::Ir(e.disp(ctx).to_string()))?;
-        self.plan(None)
+        self.plan(None, false)
     }
 
-    fn plan(&self, prefix: Option<&[Value]>) -> Result<FrozenProgram> {
+    fn plan(&self, prefix: Option<&[Value]>, lift: bool) -> Result<FrozenProgram> {
         let ctx = &self.ctx;
         let block = self.entry().deref(ctx);
         let mut ids: HashMap<Value, usize> =
@@ -467,6 +500,11 @@ impl Program {
             steps: vec![],
             outputs: vec![],
         };
+        if lift {
+            plan.specs
+                .extend(self.constants.iter().map(|t| t.spec().clone()));
+            plan.inputs = plan.specs.len();
+        }
         for ptr in block.iter(ctx) {
             let op = ptr.deref(ctx);
             let args = op
@@ -487,9 +525,10 @@ impl Program {
                     live[i] = true;
                 }
                 for step in plan.steps.iter_mut().rev() {
-                    for i in step.results.clone().chain(step.inputs.iter().copied()) {
+                    let (inputs, results, release) = step.parts_mut();
+                    for i in results.chain(inputs.iter().copied()) {
                         if !std::mem::replace(&mut live[i], true) {
-                            step.release.push(i);
+                            release.push(i);
                         }
                     }
                 }
@@ -506,8 +545,26 @@ impl Program {
                     .constants
                     .get(slot.0)
                     .ok_or_else(|| invalid("missing capture"))?;
+                if lift {
+                    ids.insert(op.get_result(0), self.inputs.len() + slot.0);
+                    continue;
+                }
                 plan.constants.push((start, x.clone()));
                 vec![x.spec().clone()]
+            } else if let Some(control) = self.regions.get(&ptr) {
+                let results = control.verify(
+                    &args
+                        .iter()
+                        .map(|&i| plan.specs[i].clone())
+                        .collect::<Vec<_>>(),
+                )?;
+                plan.steps.push(Instruction::Region {
+                    control: control.clone(),
+                    inputs: args,
+                    results: start..start + results.len(),
+                    release: vec![],
+                });
+                results
             } else {
                 let name = Operation::get_opid(ptr, ctx);
                 let id = name.name.to_string().parse::<OpId>()?;
@@ -529,13 +586,13 @@ impl Program {
                 })?
                 .or_else(|| self.extents.get(&ptr).cloned())
                 .ok_or_else(|| invalid("missing dynamic extents"))?;
-                plan.steps.push(Step {
+                plan.steps.push(Instruction::Primitive(Step {
                     op: id,
                     inputs: args,
                     params,
                     results: start..start + results.len(),
                     release: vec![],
-                });
+                }));
                 results
             };
             if !op
@@ -562,14 +619,13 @@ impl Program {
                 needed[i] = true;
             }
             for step in plan.steps.iter().rev() {
-                if step.results.clone().any(|i| needed[i]) {
-                    for &i in &step.inputs {
+                if step.results().any(|i| needed[i]) {
+                    for &i in step.inputs() {
                         needed[i] = true;
                     }
                 }
             }
-            plan.steps
-                .retain(|step| step.results.clone().any(|i| needed[i]));
+            plan.steps.retain(|step| step.results().any(|i| needed[i]));
             return Ok(plan);
         }
         Err(invalid("missing return"))
@@ -603,27 +659,34 @@ impl FrozenProgram {
         }
         for step in &self.steps {
             let args = step
-                .inputs
+                .inputs()
                 .iter()
                 .map(|&i| read(&env[i]))
                 .collect::<Result<Vec<_>>>()?;
-            let def = step
-                .op
-                .primitive()
-                .ir
-                .ok_or_else(|| invalid("missing replay rule"))?;
-            let result = (def.replay)(&args, &step.params)?;
+            let result = match step {
+                Instruction::Primitive(step) => {
+                    let def = step
+                        .op
+                        .primitive()
+                        .ir
+                        .ok_or_else(|| invalid("missing replay rule"))?;
+                    (def.replay)(&args, &step.params)?
+                }
+                Instruction::Region { control, .. } => {
+                    control.bind(&args.into_iter().cloned().collect::<Vec<_>>())?
+                }
+            };
             if !result
                 .iter()
                 .map(Tensor::spec)
-                .eq(&self.specs[step.results.clone()])
+                .eq(&self.specs[step.results()])
             {
                 return Err(invalid("replay result mismatch"));
             }
-            for (i, t) in step.results.clone().zip(result) {
+            for (i, t) in step.results().zip(result) {
                 env[i] = Some(t);
             }
-            for &i in &step.release {
+            for &i in step.release() {
                 env[i] = None;
             }
         }

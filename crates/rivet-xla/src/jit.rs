@@ -7,9 +7,20 @@ use rivet_core::{
 };
 use std::{cell::RefCell, sync::Arc};
 
+mod arguments;
+use arguments::JitSignature;
+pub use arguments::{JitArg, JitOptions, ParameterizedJit, StaticValue, jit_with_options};
+
+#[derive(Clone, PartialEq, Eq)]
+struct Signature {
+    specs: Vec<TensorSpec>,
+    params: JitSignature,
+}
+
 struct Specialization<M> {
     plan: Arc<FrozenProgram>,
     output: M,
+    weak_outputs: Vec<usize>,
     executable: OnceCell<XlaExecutable>,
     batches: Cache<(usize, Vec<Option<usize>>), BatchExecutable>,
 }
@@ -60,7 +71,7 @@ impl Clients {
 /// metadata alongside each plan. Use a separate instance for each callback.
 pub struct JitCache<M> {
     clients: Clients,
-    plans: Cache<Vec<TensorSpec>, Specialization<M>>,
+    plans: Cache<Signature, Specialization<M>>,
 }
 impl<M> Default for JitCache<M> {
     /// Infer a target per specialization without initializing a PJRT runtime
@@ -92,6 +103,24 @@ impl<M: Clone> JitCache<M> {
         inputs: &[Tensor],
         trace: impl FnOnce(&[Tensor]) -> rivet_core::Result<(Vec<Tensor>, M)>,
     ) -> Result<(Vec<Tensor>, M)> {
+        let mut signature = JitSignature::default();
+        if TransformContext::depth() != 0 {
+            signature.weak.extend(
+                inputs
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, x)| x.is_weak_scalar().then_some(i)),
+            );
+        }
+        self.run_specialized(inputs, &signature, trace)
+    }
+
+    fn run_specialized(
+        &self,
+        inputs: &[Tensor],
+        params: &JitSignature,
+        trace: impl FnOnce(&[Tensor]) -> rivet_core::Result<(Vec<Tensor>, M)>,
+    ) -> Result<(Vec<Tensor>, M)> {
         // Native host operands can be uploaded. Never silently move an
         // existing device allocation to a different PJRT target.
         let mut target = match &self.clients {
@@ -108,7 +137,14 @@ impl<M: Clone> JitCache<M> {
             }
             nested |= x.is_tracer();
         }
-        let entry = self.specialize(inputs, Tensor::spec, nested, || Ok(inputs.to_vec()), trace)?;
+        let entry = self.specialize(
+            inputs,
+            Tensor::spec,
+            params,
+            nested,
+            || Ok(inputs.to_vec()),
+            trace,
+        )?;
         let values = if nested
             && TransformContext::depth() == 1
             && inputs.iter().any(|x| x.batch_dim().is_some())
@@ -124,6 +160,11 @@ impl<M: Clone> JitCache<M> {
                 .get_or_try_init(|| self.clients.compile(&entry.plan))?
                 .run_concrete(inputs)?
         };
+        if nested {
+            for &i in &entry.weak_outputs {
+                values[i].restore_weak_scalar();
+            }
+        }
         Ok((values, entry.output.clone()))
     }
 
@@ -227,6 +268,7 @@ impl<M: Clone> JitCache<M> {
         self.specialize(
             inputs,
             XlaBuffer::spec,
+            &JitSignature::default(),
             false,
             || inputs.iter().map(XlaBuffer::to_device_tensor).collect(),
             trace,
@@ -237,6 +279,7 @@ impl<M: Clone> JitCache<M> {
         &self,
         inputs: &[T],
         spec: fn(&T) -> &TensorSpec,
+        params: &JitSignature,
         nested: bool,
         runtime: impl FnOnce() -> Result<Vec<Tensor>>,
         trace: impl FnOnce(&[Tensor]) -> rivet_core::Result<(Vec<Tensor>, M)>,
@@ -252,10 +295,18 @@ impl<M: Clone> JitCache<M> {
             TRACING.with_borrow_mut(|s| s.push(id));
             let _guard = TraceGuard;
             let mut output = None;
+            let mut weak_outputs = Vec::new();
             let callback = |xs: &[Tensor]| {
-                let (ys, meta) = trace(xs)?;
-                output = Some(meta);
-                Ok(ys)
+                Tensor::with_weak_scalars(params.weak.iter().map(|&i| &xs[i]), || {
+                    let (ys, meta) = trace(xs)?;
+                    output = Some(meta);
+                    weak_outputs.extend(
+                        ys.iter()
+                            .enumerate()
+                            .filter_map(|(i, y)| y.is_weak_scalar().then_some(i)),
+                    );
+                    Ok(ys)
+                })
             };
             // Concrete PJRT buffers on either platform can specialize
             // data-dependent extents. Nested traces only have abstract values.
@@ -275,6 +326,7 @@ impl<M: Clone> JitCache<M> {
                 Specialization {
                     plan,
                     output: output.expect("successful trace"),
+                    weak_outputs,
                     executable,
                     batches: Cache::new(),
                 },
@@ -285,11 +337,43 @@ impl<M: Clone> JitCache<M> {
             Invocation(Arc<Specialization<M>>),
             Failure(Error),
         }
-        match self.plans.get_signature(inputs, spec, || match build() {
-            Ok((entry, false)) => Ok(entry),
-            Ok((entry, true)) => Err(Uncached::Invocation(Arc::new(entry))),
-            Err(e) => Err(Uncached::Failure(e)),
-        }) {
+        match self.plans.get_by_reason(
+            |key| {
+                key.params == *params
+                    && key.specs.len() == inputs.len()
+                    && inputs.iter().map(spec).eq(&key.specs)
+            },
+            || Signature {
+                specs: inputs.iter().map(spec).cloned().collect(),
+                params: params.clone(),
+            },
+            |last| {
+                let Some(last) = last else { return "cold" };
+                if &last.params != params {
+                    return last.params.difference(params);
+                }
+                if last.specs.len() != inputs.len() {
+                    return "arity";
+                }
+                for (a, b) in last.specs.iter().zip(inputs.iter().map(spec)) {
+                    if a.device != b.device {
+                        return "device";
+                    }
+                    if a.dtype != b.dtype {
+                        return "dtype";
+                    }
+                    if a.shape != b.shape {
+                        return "shape";
+                    }
+                }
+                "value_dependent"
+            },
+            || match build() {
+                Ok((entry, false)) => Ok(entry),
+                Ok((entry, true)) => Err(Uncached::Invocation(Arc::new(entry))),
+                Err(e) => Err(Uncached::Failure(e)),
+            },
+        ) {
             Ok(entry) | Err(Uncached::Invocation(entry)) => Ok(entry),
             Err(Uncached::Failure(e)) => Err(e),
         }

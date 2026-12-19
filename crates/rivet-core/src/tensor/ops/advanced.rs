@@ -13,7 +13,7 @@ crate::tensor::ops::define_ops! { Advanced;
     95: SqueezeDims => Tensor::squeeze_dims, View, Fixed(1) -> Tensor [dims] => view jvp(Linear) batch(Reshape) ir(SignedDims "rivet.squeeze_dims") lowering(StableHlo, cpu_all);
     96: UnsqueezeDims => Tensor::unsqueeze_dims, View, Fixed(1) -> Tensor [dims] => view jvp(Linear) batch(Reshape) ir(SignedDims "rivet.unsqueeze_dims") lowering(StableHlo, cpu_all);
     97: SliceAssign => Tensor::slice_assign, Kernel, Fixed(2) -> Tensor [indices] => preserve jvp(Custom) jet(Linear) batch(Scatter) ir(Slice "rivet.slice_assign") lowering(Decomposition shared(all) => index_order);
-    98: SliceFill => Tensor::slice_fill, Kernel, Fixed(1) -> Tensor [indices, value] => preserve jvp(Custom) jet(Linear) batch(Scatter) ir(SliceFill "rivet.slice_fill") lowering(Decomposition shared(all) => index_order);
+    98: SliceFill => Tensor::slice_fill, Kernel, Fixed(1) -> Tensor [indices, value] => preserve jvp(Custom) jet(Linear) batch(Scatter) param(Mixed) ir(SliceFill "rivet.slice_fill") lowering(Decomposition shared(all) => index_order);
     99: Take => Tensor::take, Composite, Fixed(2) -> Tensor [dim] => indexing jvp(Custom) jet(Linear) batch(Gather) ir(Axis "rivet.take") lowering(Decomposition shared(all) => index_order);
     100: GatherNd => Tensor::gather_nd, Kernel, Fixed(2) -> Tensor [] => indexing jvp(Custom) jet(Linear) batch(Gather) ir(Plain "rivet.gather_nd") lowering(Decomposition shared(all) => index_order);
     101: ScatterNd => Tensor::scatter_nd, Kernel, Fixed(3) -> Tensor [add] => indexing jvp(Custom) jet(Linear) batch(Scatter) ir(ScatterNd "rivet.scatter_nd") lowering(Decomposition shared(all) => index_order);

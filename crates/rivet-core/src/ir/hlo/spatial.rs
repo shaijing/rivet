@@ -133,11 +133,23 @@ impl Lower<'_> {
 
     pub(super) fn padding(
         &mut self,
+        x: Value,
+        input: &[i64],
+        d: DType,
+        ty: TypeHandle,
+        p: &OpParams,
+    ) -> Result<Value> {
+        self.padding_with_fill(x, input, d, ty, p, None)
+    }
+
+    pub(super) fn padding_with_fill(
+        &mut self,
         mut x: Value,
         input: &[i64],
         d: DType,
         ty: TypeHandle,
         p: &OpParams,
+        fill: Option<Value>,
     ) -> Result<Value> {
         let rank = input.len();
         let mut widths = vec![(0, 0); rank];
@@ -167,7 +179,7 @@ impl Lower<'_> {
                 .map(|(l, r)| (l as i64, r as i64))
                 .unzip();
             let scalar = tensor(self.ctx, &[], element(d));
-            let fill = self.splat(scalar, bits);
+            let fill = fill.unwrap_or_else(|| self.splat(scalar, bits));
             return Ok(emit!(self, PadOp, x, fill, ty, lo, hi, vec![0; rank]));
         }
         let mut shape = input.to_vec();

@@ -83,6 +83,73 @@ impl Program {
     }
 }
 impl FrozenProgram {
+    fn emit_steps(
+        &self,
+        b: &mut Lower<'_>,
+        lowering: LoweringContext,
+        shapes: &[Vec<i64>],
+        types: &[TypeHandle],
+        values: &mut [Option<Value>],
+    ) -> Result<Vec<Value>> {
+        for (i, x) in &self.constants {
+            let bits = capture(x)?;
+            let op = ConstantOp::new(b.ctx, types[*i], bits, false);
+            values[*i] = Some(b.push(op));
+        }
+        let read = |v: Option<Value>| v.ok_or_else(|| invalid("unbound StableHLO value"));
+        for step in &self.steps {
+            // A split of an empty axis can have no result slots.
+            if step.results().is_empty() {
+                continue;
+            }
+            let args = step
+                .inputs()
+                .iter()
+                .map(|&i| read(values[i]))
+                .collect::<Result<Vec<_>>>()?;
+            use super::control::Instruction;
+            let step = match step {
+                Instruction::Primitive(step) => step,
+                Instruction::Region {
+                    control, results, ..
+                } => {
+                    let out = b.control(control, &args, lowering)?;
+                    for (i, v) in results.clone().zip(out) {
+                        values[i] = Some(v);
+                    }
+                    continue;
+                }
+            };
+            let def = step.op.primitive();
+            let dtype = self.specs[step.inputs[0]].dtype;
+            let plan = def.lowering_plan(lowering, dtype, false).ok_or_else(|| {
+                Error::Ir(format!(
+                    "StableHLO lowering unsupported for rivet.{} ({dtype:?}) on {:?}",
+                    step.op, lowering.target
+                ))
+            })?;
+            let registration = def
+                .lowering
+                .ok_or_else(|| invalid("missing primitive lowering"))?;
+            let call = LoweringCall {
+                b,
+                step,
+                args,
+                shapes,
+                types,
+                specs: &self.specs,
+                values,
+                lowering,
+                plan,
+            };
+            (registration.lower)(call)?;
+        }
+        self.outputs
+            .iter()
+            .map(|&i| read(values[i]))
+            .collect::<Result<Vec<_>>>()
+    }
+
     /// Export the static function with captured values embedded as dense constants.
     pub fn stablehlo_ir(&self) -> Result<String> {
         self.stablehlo_ir_with(Default::default())
@@ -155,51 +222,7 @@ impl FrozenProgram {
                 offset.map(|index| args[index]),
             )?);
         }
-        for (i, x) in &self.constants {
-            let bits = capture(x)?;
-            let op = ConstantOp::new(b.ctx, types[*i], bits, false);
-            values[*i] = Some(b.push(op));
-        }
-        let read = |v: Option<Value>| v.ok_or_else(|| invalid("unbound StableHLO value"));
-        for step in &self.steps {
-            // A split of an empty axis can have no result slots.
-            if step.results.is_empty() {
-                continue;
-            }
-            let args = step
-                .inputs
-                .iter()
-                .map(|&i| read(values[i]))
-                .collect::<Result<Vec<_>>>()?;
-            let def = step.op.primitive();
-            let dtype = self.specs[step.inputs[0]].dtype;
-            let plan = def.lowering_plan(lowering, dtype, false).ok_or_else(|| {
-                Error::Ir(format!(
-                    "StableHLO lowering unsupported for rivet.{} ({dtype:?}) on {:?}",
-                    step.op, lowering.target
-                ))
-            })?;
-            let registration = def
-                .lowering
-                .ok_or_else(|| invalid("missing primitive lowering"))?;
-            let call = LoweringCall {
-                b: &mut b,
-                step,
-                args,
-                shapes: &shapes,
-                types: &types,
-                specs: &self.specs,
-                values: &mut values,
-                lowering,
-                plan,
-            };
-            (registration.lower)(call)?;
-        }
-        let mut outputs = self
-            .outputs
-            .iter()
-            .map(|&i| read(values[i]))
-            .collect::<Result<Vec<_>>>()?;
+        let mut outputs = self.emit_steps(&mut b, lowering, &shapes, &types, &mut values)?;
         // The emitters alone decide whether the module needs a status.
         // Finalize the signature once, after all checks have been combined.
         let checked = b.status.is_some();
@@ -554,12 +577,14 @@ impl Lower<'_> {
                 };
                 self.convolution(args, shape(1), out, d, options, s.op == ConvTranspose2d)?
             }
-            Pad | PadConstant | PadWithSame => self.padding(x, input, d, ty, &s.params)?,
+            Pad | PadConstant | PadWithSame => {
+                self.padding_with_fill(x, input, d, ty, &s.params, args.get(1).copied())?
+            }
             Fft | FftComplex | Ifft | Rfft | Irfft => {
                 self.spectral(s.op, &s.params, x, input, out, d)?
             }
             Stft => self.stft(s, args, shapes, d, ty)?,
-            NanToNum => self.nan_to_num(x, d, &s.params)?,
+            NanToNum => self.nan_to_num(x, d, &s.params, &args[1..])?,
             RoundTo if !float => {
                 let OpParams::Decimals(n) = s.params else {
                     return Err(unsupported());
@@ -768,6 +793,23 @@ impl Lower<'_> {
                 let b = emit!(self, BroadcastInDimOp, args[1], ty, vec![1]);
                 emit!(self, MultiplyOp, a, b, ty)
             }
+            PowiScalar if args.len() == 2 => {
+                // Preserve the scalar method's left-to-right multiplication
+                // order and full unsigned exponent range for floating bases.
+                let exponent = args[1];
+                let et = exponent.get_type(self.ctx);
+                let zero = self.splat(et, 0);
+                let mut value = self.number(ty, d, 1.);
+                for bit in (0..32).rev() {
+                    let mask = self.splat(et, 1u64 << bit);
+                    let set = emit!(self, AndOp, exponent, mask, et);
+                    let active = self.cmp(set, zero, DType::U32, Dir::Ne)?;
+                    let squared = emit!(self, MultiplyOp, value, value, ty);
+                    let product = emit!(self, MultiplyOp, squared, x, ty);
+                    value = emit!(self, SelectOp, active, product, squared, ty);
+                }
+                value
+            }
             PowiScalar => {
                 let OpParams::Power(n) = s.params else {
                     return Err(unsupported());
@@ -866,6 +908,12 @@ impl Lower<'_> {
                     }
                 };
                 match s.params {
+                    OpParams::None if s.op == Clamp && args.len() == 3 => {
+                        let lo = self.broadcast(args[1], &[], out, d)?;
+                        let hi = self.broadcast(args[2], &[], out, d)?;
+                        let v = self.extreme(x, lo, d, false)?;
+                        self.extreme(v, hi, d, true)?
+                    }
                     OpParams::Clamp { min, max } => {
                         let lo = scalar(self, min)?;
                         let hi = scalar(self, max)?;
@@ -921,6 +969,7 @@ impl Lower<'_> {
             }
             ZerosLike => self.splat(ty, 0),
             OnesLike => self.number(ty, d, 1.),
+            FullLike if args.len() == 2 => self.broadcast(args[1], &[], out, d)?,
             FullLike => {
                 let OpParams::Scalar(value) = s.params else {
                     return Err(unsupported());
@@ -994,11 +1043,17 @@ impl Lower<'_> {
                 emit!(self, SelectOp, at_limit, zero, result, ty)
             }
             Affine => {
-                let OpParams::Affine { mul, add } = s.params else {
-                    return Err(unsupported());
+                let (m, a) = match s.params {
+                    OpParams::Affine { mul, add } => (
+                        self.affine_constant(ty, d, mul),
+                        self.affine_constant(ty, d, add),
+                    ),
+                    OpParams::None if args.len() == 3 => (
+                        self.broadcast(args[1], &[], out, d)?,
+                        self.broadcast(args[2], &[], out, d)?,
+                    ),
+                    _ => return Err(unsupported()),
                 };
-                let m = self.affine_constant(ty, d, mul);
-                let a = self.affine_constant(ty, d, add);
                 let y = emit!(self, MultiplyOp, x, m, ty);
                 emit!(self, AddOp, y, a, ty)
             }
@@ -1076,9 +1131,9 @@ impl Lower<'_> {
                 let close = if float {
                     let a = self.wide(a, out);
                     let b = self.wide(b, out);
-                    self.close_mask(a, b, &s.params)?
+                    self.close_mask(a, b, &s.params, &args[2..])?
                 } else {
-                    self.integer_close(a, b, out, &s.params)?
+                    self.integer_close(a, b, out, &s.params, &args[2..])?
                 };
                 emit!(self, ConvertOp, close, ty)
             }
@@ -1097,14 +1152,12 @@ impl Lower<'_> {
                 emit!(self, ConvertOp, v, ty)
             }
             MaskFill => {
-                let OpParams::Scalar(value) = s.params else {
-                    return Err(unsupported());
-                };
-                if value.dtype() != d {
-                    return Err(unsupported());
-                }
                 let mask = self.mask(args[1], shape(1), out)?;
-                let fill = self.splat(ty, scalar_bits(value));
+                let fill = match s.params {
+                    OpParams::Scalar(v) if v.dtype() == d => self.splat(ty, scalar_bits(v)),
+                    OpParams::None if args.len() == 3 => self.broadcast(args[2], &[], out, d)?,
+                    _ => return Err(unsupported()),
+                };
                 let v = self.broadcast(x, input, out, d)?;
                 emit!(self, SelectOp, mask, fill, v, ty)
             }
@@ -1186,7 +1239,7 @@ impl Lower<'_> {
             | Cosh | Asinh | Acosh | Atanh | Deg2Rad | Rad2Deg | Erf | GeluErf
                 if float =>
             {
-                self.math(s, x, d, ty)?
+                self.math(s, x, d, ty, args.get(1).copied())?
             }
             Sum | SumDims | SumKeepdim | SumAll | Prod | ProdDims | ProdKeepdim | ProdAll
             | Mean | MeanDims | MeanKeepdim | MeanAll | Max | MaxAll | MaxDims | MaxKeepdim
@@ -1289,10 +1342,12 @@ impl Lower<'_> {
 mod view;
 pub(crate) use view::view_module;
 
+mod control;
 pub(crate) mod index_order;
 mod integer;
 mod linalg;
 mod linear_spatial;
+mod loops;
 mod mask_counts;
 mod math;
 mod normalization;

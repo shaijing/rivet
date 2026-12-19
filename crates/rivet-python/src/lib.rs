@@ -33,6 +33,7 @@ fn _rivet(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<tensor::buffer::PyBufferRef>()?;
     m.add_class::<tensor::buffer::PyBufferMut>()?;
     tensor::ad::register(m)?;
+    tensor::control::register(m)?;
     tensor::vmap::register(m)?;
     tensor::ir::register(m)?;
     m.add_class::<tensor::PyExclusiveTensor>()?;

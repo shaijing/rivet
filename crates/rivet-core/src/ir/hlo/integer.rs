@@ -198,6 +198,7 @@ impl Lower<'_> {
         b: Value,
         shape: &[i64],
         p: &OpParams,
+        args: &[Value],
     ) -> Result<Value> {
         let OpParams::Close { rtol, atol, .. } = *p else {
             return Err(invalid("expected tolerances"));
@@ -208,7 +209,7 @@ impl Lower<'_> {
         let a = self.i64_value(a, shape);
         let b = self.i64_value(b, shape);
         let ty = a.get_type(self.ctx);
-        if atol == 0. && rtol == 0. {
+        if args.is_empty() && atol == 0. && rtol == 0. {
             return self.cmp(a, b, DType::I64, Dir::Eq);
         }
         let hi = emit!(self, MaximumOp, a, b, ty);
@@ -221,8 +222,8 @@ impl Lower<'_> {
         let b = self.wide(b, shape);
         let ft = b.get_type(self.ctx);
         let mag = emit!(self, AbsOp, b, ft);
-        let r = self.number(ft, DType::F64, rtol);
-        let t = self.number(ft, DType::F64, atol);
+        let r = self.scalar_or_literal(ft, DType::F64, rtol, args.first());
+        let t = self.scalar_or_literal(ft, DType::F64, atol, args.get(1));
         let rel = emit!(self, MultiplyOp, mag, r, ft);
         let limit = emit!(self, AddOp, t, rel, ft);
         let split = self.number(ft, DType::F64, (1u64 << 63) as f64);

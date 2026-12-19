@@ -68,6 +68,8 @@ if TYPE_CHECKING:
         Tensor,
         TransformContext,
         TransformFrame,
+        cond,
+        fori_loop,
         grad,
         hessian,
         jacfwd,
@@ -77,10 +79,12 @@ if TYPE_CHECKING:
         jvp,
         linearize,
         make_ir,
+        scan,
         trace_jit,
         value_and_grad,
         vjp,
         vmap,
+        while_loop,
     )
 else:
     from ._rivet import (
@@ -99,6 +103,8 @@ else:
         Tensor,
         TransformContext,
         TransformFrame,
+        cond,
+        fori_loop,
         grad,
         hessian,
         jacfwd,
@@ -108,10 +114,12 @@ else:
         jvp,
         linearize,
         make_ir,
+        scan,
         trace_jit,
         value_and_grad,
         vjp,
         vmap,
+        while_loop,
     )
 
 __all__ = [
@@ -147,9 +155,11 @@ __all__ = [
     "UniformTemporalSubsample",
     "VideoSample",
     "VolumeSample",
+    "cond",
     "cuda",
     "delete_dataset",
     "download_dataset",
+    "fori_loop",
     "grad",
     "hessian",
     "hf_arrow_files",
@@ -170,6 +180,7 @@ __all__ = [
     "push_to_hub",
     "read_hf_image_batch",
     "read_image_batch",
+    "scan",
     "scan_arrow",
     "scan_hf",
     "scan_image_folder",
@@ -182,6 +193,7 @@ __all__ = [
     "vision",
     "vjp",
     "vmap",
+    "while_loop",
 ]
 
 

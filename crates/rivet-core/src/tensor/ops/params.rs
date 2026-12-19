@@ -53,6 +53,26 @@ impl OpScalar {
             reason: "unsupported scalar type",
         })
     }
+    /// Preserve the storage bits, including NaN payloads and signed zero.
+    pub fn to_tensor(self, device: &Device) -> crate::Result<crate::Tensor> {
+        with_op_scalar!(self, |v| crate::Tensor::from_slice(&[v], (), device))
+    }
+
+    pub(crate) fn coefficient(v: f64, dtype: DType) -> Self {
+        use half::{bf16, f16};
+        match dtype {
+            DType::U8 => Self::U8(v as u8),
+            DType::U32 => Self::U32(v as u32),
+            DType::I16 => Self::I16(v as i16),
+            DType::I32 => Self::I32(v as i32),
+            DType::I64 => Self::I64(v as i64),
+            DType::F16 => Self::F16(f16::from_f64(v)),
+            DType::BF16 => Self::BF16(bf16::from_f64(v)),
+            DType::F32 => Self::F32(v as f32),
+            DType::F64 => Self::F64(v),
+        }
+    }
+
     pub(crate) fn integer(self) -> Option<i64> {
         Some(match self {
             Self::U8(x) => x.into(),

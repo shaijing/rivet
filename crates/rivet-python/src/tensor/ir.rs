@@ -1,4 +1,4 @@
-//! Python only adapts flat input and output structures. Rust owns the IR.
+//! Python only adapts flat input and nested output structures. Rust owns the IR.
 use super::{
     PyTensor,
     ad::{Callback, Structure, unpack},
@@ -103,7 +103,7 @@ impl Program {
     fn freeze(&self) -> PyResult<FrozenProgram> {
         Ok(FrozenProgram {
             inner: self.inner.freeze().map_err(input_error)?,
-            output: self.output,
+            output: self.output.clone(),
         })
     }
     #[getter]

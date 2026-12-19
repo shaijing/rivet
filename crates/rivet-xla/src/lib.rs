@@ -11,7 +11,9 @@ mod jit;
 
 pub use buffer::XlaBuffer;
 pub use cache::CacheInfo;
-pub use jit::{Jit, JitCache, jit};
+pub use jit::{
+    Jit, JitArg, JitCache, JitOptions, ParameterizedJit, StaticValue, jit, jit_with_options,
+};
 pub use rivet_pjrt::{CpuPoolInfo, ffi};
 
 #[derive(Debug, thiserror::Error)]
@@ -302,16 +304,16 @@ impl XlaClient {
         // Destinations are private to PJRT. Identical exported text and
         // generated plans still share one executable and public signature.
         let key = Sha256::digest(text.as_bytes()).into();
-        let executable = self
-            .cache
-            .get(&(key, InputViews::default()), || match plan {
-                Some(plan) => self.target.client.compile_generated(
-                    text,
-                    plan.outputs()
-                        .map(|s| s.shape.elem_count().saturating_mul(s.dtype.size_in_bytes())),
-                ),
-                None => self.target.client.compile_stablehlo(text),
-            })?;
+        let executable =
+            self.cache
+                .get_with_reason(&(key, InputViews::default()), "module", || match plan {
+                    Some(plan) => self.target.client.compile_generated(
+                        text,
+                        plan.outputs()
+                            .map(|s| s.shape.elem_count().saturating_mul(s.dtype.size_in_bytes())),
+                    ),
+                    None => self.target.client.compile_stablehlo(text),
+                })?;
         Ok((key, executable))
     }
 }
@@ -384,17 +386,21 @@ impl XlaExecutable {
                 && let Some((views, buffers)) = InputViews::collect(inputs.iter())? =>
             {
                 let key = (self.module_key, views);
-                let program = self.client.cache.get(&key, || -> Result<_> {
-                    let text = plan.stablehlo_with_views(
-                        rivet_core::LoweringContext::for_location(Device::Cpu)?,
-                        &key.1,
-                    )?;
-                    Ok(self.client.target.client.compile_generated(
-                        &text,
-                        plan.outputs()
-                            .map(|s| s.shape.elem_count().saturating_mul(s.dtype.size_in_bytes())),
-                    )?)
-                })?;
+                let program =
+                    self.client
+                        .cache
+                        .get_with_reason(&key, "layout", || -> Result<_> {
+                            let text = plan.stablehlo_with_views(
+                                rivet_core::LoweringContext::for_location(Device::Cpu)?,
+                                &key.1,
+                            )?;
+                            Ok(self.client.target.client.compile_generated(
+                                &text,
+                                plan.outputs().map(|s| {
+                                    s.shape.elem_count().saturating_mul(s.dtype.size_in_bytes())
+                                }),
+                            )?)
+                        })?;
                 program.run_refs(buffers.iter().map(|b| b.as_ref()))?
             }
             _ => {

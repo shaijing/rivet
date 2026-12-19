@@ -238,6 +238,23 @@ impl LoweringCall<'_, '_> {
                 let mut offsets = b.splat(ty, 0);
                 let indices = b.i64_value(self.args[1], shape(1));
                 let it = tensor(b.ctx, prefix, element(I64));
+                // Scan histories append a whole row. Keep the same index
+                // validation but avoid an index tensor per output element.
+                if shape(1) == [1]
+                    && a[0] > 0
+                    && matches!(s.params, OpParams::ScatterNd { add: false })
+                {
+                    let idx = emit!(b, ReshapeOp, indices, it);
+                    let idx = b.check_index(idx, &[], a[0], false)?;
+                    let mut starts = vec![b.splat(it, 0); a.len()];
+                    starts[0] = idx;
+                    let mut row = a.to_vec();
+                    row[0] = 1;
+                    let row = tensor(b.ctx, &row, element(d));
+                    let update = emit!(b, ReshapeOp, self.args[2], row);
+                    let output = self.types[s.results.start];
+                    return Ok(emit!(b, DynamicUpdateSliceOp, x, update, starts, output));
+                }
                 for (i, &width) in a.iter().enumerate() {
                     let pos = if i < k {
                         let slice = b.axis_slice(indices, I64, prefix.len(), i as i64, 1);
@@ -309,7 +326,11 @@ impl LoweringCall<'_, '_> {
                     });
                 }
                 let ty = tensor(b.ctx, &target, element(d));
-                b.splat(ty, scalar_bits(value))
+                if let Some(&scalar) = self.args.get(1) {
+                    emit!(b, BroadcastInDimOp, scalar, ty, vec![])
+                } else {
+                    b.splat(ty, scalar_bits(value))
+                }
             }
             OpParams::Slice(_) => b.broadcast(self.args[1], shape(1), &target, d)?,
             _ if self.args.len() == 3 => b.broadcast(self.args[2], shape(2), &target, d)?,

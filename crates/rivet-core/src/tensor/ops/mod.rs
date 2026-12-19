@@ -10,6 +10,7 @@ mod counts;
 pub(crate) mod definition;
 
 mod elementwise;
+mod weak;
 
 pub(crate) use params::with_op_scalar;
 pub use params::{OpParams, OpScalar};
@@ -51,7 +52,9 @@ pub use elementwise::{BinaryOp, CmpOp, UnaryOp};
 pub use factories::{GridIndexing, LinspaceElement};
 pub use linalg::{MatrixSide, TriangularOptions, givens_rotation};
 pub use padding::PadMode;
-pub use primitive::{JetKind, JvpKind, Primitive, PrimitiveId, PrimitiveOp, bind};
+pub use primitive::{
+    JetKind, JvpKind, ParamKind, ParamRule, Primitive, PrimitiveId, PrimitiveOp, bind,
+};
 pub use reductions::ReduceOp;
 pub use registry::{OpId, PRIMITIVES, primitives};
 pub use schema::{OpArity, OpFamily, OpKind, OpOutput, OpSchema};

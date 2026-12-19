@@ -48,6 +48,13 @@ macro_rules! register_ops {
                         {
                             return Err(crate::Error::Ir(format!("{} has side effects", crate::OpId::$id.name())));
                         }
+                        // A closed branch may use only lexical captures. Stage
+                        // it even when all those tensors are already concrete.
+                        if crate::OpId::$id.primitive().ir_kind == crate::IrKind::Direct
+                            && crate::TransformContext::is_region()
+                        {
+                            return crate::tensor::transform::dispatch(self, inputs, params);
+                        }
                         match inputs.check(None) {
                             Ok(_) => crate::backend::dispatch::Execute::execute(self, inputs, params),
                             Err(crate::Error::UnresolvedTracer(_)) => {

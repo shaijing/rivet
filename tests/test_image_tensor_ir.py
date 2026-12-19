@@ -257,8 +257,9 @@ def test_random_image_ir_matches_semantic_streams(device):
     ctx = rv.RandomContext(2**64 - 1, 7)
 
     def augment(x, sample_id):
-        crop = ctx.batch_states(sample_id, "RandomCrop", 1)
-        flip = ctx.batch_states(sample_id, "RandomHorizontalFlip")
+        crop, flip = ctx.batch_states_many(
+            sample_id, [("RandomCrop", 1), "RandomHorizontalFlip"]
+        )
         y, crop = x.image_random_crop(crop, (2, 4), padding=1)
         y, flip = y.image_random_horizontal_flip(flip, 0.37)
         return y, crop, flip
@@ -289,6 +290,27 @@ def test_random_image_ir_matches_semantic_streams(device):
     ):
         for actual, ref in zip(outputs, expected, strict=True):
             np.testing.assert_array_equal(actual.cpu().numpy(), ref)
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda:0"])
+def test_epoch_streams_share_a_single_dispatch(device):
+    if device != "cpu" and not rv.XlaClient.cuda_device_count():
+        pytest.skip("requires PJRT CUDA")
+    ids = [0, 3, 2**64 - 1, 3]
+    samples = tensor(signed_states(ids)).to_device(device)
+    for epoch in [0, 1, 2**64 - 1]:
+        ctx = rv.RandomContext(42, epoch)
+        ops = [("RandomCrop", 1), ("RandomHorizontalFlip", 0)]
+        before = rv.XlaClient.thread_execute_count()
+        states = ctx.batch_states_many(samples, ops)
+        assert rv.XlaClient.thread_execute_count() - before == 1
+        for state, (name, occurrence) in zip(states, ops, strict=True):
+            expected = signed_states(
+                [ctx.stream(i, name, occurrence).state for i in ids]
+            )
+            assert state.device == device
+            np.testing.assert_array_equal(state.cpu().numpy(), expected)
+    assert ctx.batch_states_many(samples, []) == []
 
 
 def test_random_state_reordering_and_nested_maps():

@@ -183,21 +183,8 @@ impl Lower<'_> {
         let row = state.get_type(self.ctx);
         let t = words.get_type(self.ctx);
         let unsigned = tensor(self.ctx, shape, ElementType::Ui64);
-        let op = WhileOp::new(self.ctx, vec![end, words], vec![row, t]);
-        for condition in [true, false] {
-            let region = if condition {
-                op.condition_region(self.ctx)
-            } else {
-                op.body_region(self.ctx)
-            };
-            let block = BasicBlock::new(self.ctx, None, vec![row, t]);
-            block.insert_at_back(region, self.ctx);
-            let [end, words] = [0, 1].map(|i| block.deref(self.ctx).get_argument(i));
-            let mut b = Lower {
-                ctx: self.ctx,
-                block,
-                status: None,
-            };
+        let values = self.while_op(vec![end, words], |b, v, condition| {
+            let (end, words) = (v[0], v[1]);
             let bits = emit!(b, BitcastConvertOp, words, unsigned);
             let threshold = b.splat(unsigned, width.wrapping_neg() % width);
             let rejected = b.cmp(bits, threshold, DType::U32, Dir::Lt)?;
@@ -230,14 +217,9 @@ impl Lower<'_> {
                 let retry = b.cmp(mask, zero, I64, Dir::Ne)?;
                 vec![next, emit!(b, SelectOp, retry, fresh, packed, t)]
             };
-            ReturnOp::new_many(b.ctx, outputs)
-                .get_operation()
-                .insert_at_back(block, b.ctx);
-        }
-        let ptr = op.get_operation();
-        ptr.insert_at_back(self.block, self.ctx);
-        let next = ptr.deref(self.ctx).get_result(0);
-        let accepted = ptr.deref(self.ctx).get_result(1);
+            Ok(outputs)
+        })?;
+        let (next, accepted) = (values[0], values[1]);
         let bits = emit!(self, BitcastConvertOp, accepted, unsigned);
         let w = self.splat(unsigned, width);
         let values = emit!(self, RemainderOp, bits, w, unsigned);
@@ -251,7 +233,7 @@ impl Lower<'_> {
         state: Value,
         prefix: &[i64],
         n: i64,
-        draw: impl FnOnce(&mut Lower<'_>, Value, Option<Value>) -> Result<(Value, Value)>,
+        mut draw: impl FnMut(&mut Lower<'_>, Value, Option<Value>) -> Result<(Value, Value)>,
     ) -> Result<(Value, Value)> {
         if prefix.is_empty() {
             return draw(self, state, None);
@@ -261,70 +243,49 @@ impl Lower<'_> {
         let states = tensor(self.ctx, &[lanes], element(I64));
         let data = tensor(self.ctx, &[lanes, n], element(I64));
         let status = tensor(self.ctx, &[], element(DType::I32));
-        let types = vec![scalar, states, data, status];
         let initial = vec![
             self.splat(scalar, 0),
             emit!(self, ReshapeOp, state, states),
             self.splat(data, 0),
             self.status.unwrap_or_else(|| self.splat(status, 0)),
         ];
-        let op = WhileOp::new(self.ctx, initial, types.clone());
-        let condition = BasicBlock::new(self.ctx, None, types.clone());
-        condition.insert_at_back(op.condition_region(self.ctx), self.ctx);
-        let i = condition.deref(self.ctx).get_argument(0);
-        let mut b = Lower {
-            ctx: self.ctx,
-            block: condition,
-            status: None,
-        };
-        let end = b.splat(scalar, lanes as u64);
-        let more = b.cmp(i, end, I64, Dir::Lt)?;
-        ReturnOp::new_many(b.ctx, vec![more])
-            .get_operation()
-            .insert_at_back(condition, b.ctx);
-        let block = BasicBlock::new(self.ctx, None, types);
-        block.insert_at_back(op.body_region(self.ctx), self.ctx);
-        let [i, seeds, buf, previous] = [0, 1, 2, 3].map(|j| block.deref(self.ctx).get_argument(j));
-        let mut b = Lower {
-            ctx: self.ctx,
-            block,
-            status: None,
-        };
-        let slot = tensor(b.ctx, &[1], element(I64));
-        let seed = emit!(b, DynamicSliceOp, seeds, vec![i], slot, vec![1]);
-        let seed = emit!(b, ReshapeOp, seed, scalar);
-        let (values, next) = draw(&mut b, seed, Some(i))?;
-        let row = tensor(b.ctx, &[1, n], element(I64));
-        let values = emit!(b, ReshapeOp, values, row);
-        let next = emit!(b, ReshapeOp, next, slot);
-        let zero = b.splat(scalar, 0);
-        let one = b.splat(scalar, 1);
-        let checked = b.status.is_some();
-        let result = if let Some(error) = b.status {
-            let ok = b.splat(status, 0);
-            let pass = b.cmp(previous, ok, DType::I32, Dir::Eq)?;
-            emit!(b, SelectOp, pass, error, previous, status)
-        } else {
-            previous
-        };
-        let outputs = vec![
-            emit!(b, AddOp, i, one, scalar),
-            emit!(b, DynamicUpdateSliceOp, seeds, next, vec![i], states),
-            emit!(b, DynamicUpdateSliceOp, buf, values, vec![i, zero], data),
-            result,
-        ];
-        ReturnOp::new_many(b.ctx, outputs)
-            .get_operation()
-            .insert_at_back(block, b.ctx);
-        let ptr = op.get_operation();
-        ptr.insert_at_back(self.block, self.ctx);
-        let ir = ptr.deref(self.ctx);
+        let mut checked = false;
+        let results = self.while_op(initial, |b, v, condition| {
+            let (i, seeds, buf, previous) = (v[0], v[1], v[2], v[3]);
+            if condition {
+                let end = b.splat(scalar, lanes as u64);
+                return Ok(vec![b.cmp(i, end, I64, Dir::Lt)?]);
+            }
+            let slot = tensor(b.ctx, &[1], element(I64));
+            let seed = emit!(b, DynamicSliceOp, seeds, vec![i], slot, vec![1]);
+            let seed = emit!(b, ReshapeOp, seed, scalar);
+            let (values, next) = draw(b, seed, Some(i))?;
+            let row = tensor(b.ctx, &[1, n], element(I64));
+            let values = emit!(b, ReshapeOp, values, row);
+            let next = emit!(b, ReshapeOp, next, slot);
+            let zero = b.splat(scalar, 0);
+            let one = b.splat(scalar, 1);
+            checked = b.status.is_some();
+            let result = if let Some(error) = b.status {
+                let ok = b.splat(status, 0);
+                let pass = b.cmp(previous, ok, DType::I32, Dir::Eq)?;
+                emit!(b, SelectOp, pass, error, previous, status)
+            } else {
+                previous
+            };
+            let outputs = vec![
+                emit!(b, AddOp, i, one, scalar),
+                emit!(b, DynamicUpdateSliceOp, seeds, next, vec![i], states),
+                emit!(b, DynamicUpdateSliceOp, buf, values, vec![i, zero], data),
+                result,
+            ];
+            Ok(outputs)
+        })?;
         if checked {
-            self.status = Some(ir.get_result(3));
+            self.status = Some(results[3]);
         }
-        let next = ir.get_result(1);
-        let values = ir.get_result(2);
-        drop(ir);
+        let next = results[1];
+        let values = results[2];
         let mut shape = prefix.to_vec();
         shape.push(n);
         let t = tensor(self.ctx, &shape, element(I64));
@@ -354,22 +315,9 @@ impl Lower<'_> {
         let count = self.splat(scalar, n as u64);
         // Carry (remaining, state, buffer). A rejected word advances only
         // the RNG. Successful iterations fill a slot or swap a pair.
-        let op = WhileOp::new(self.ctx, vec![count, state, data], vec![scalar, scalar, t]);
         let min = u64::from(width.is_none());
-        for condition in [true, false] {
-            let region = if condition {
-                op.condition_region(self.ctx)
-            } else {
-                op.body_region(self.ctx)
-            };
-            let block = BasicBlock::new(self.ctx, None, vec![scalar, scalar, t]);
-            block.insert_at_back(region, self.ctx);
-            let [remaining, seed, buf] = [0, 1, 2].map(|i| block.deref(self.ctx).get_argument(i));
-            let mut b = Lower {
-                ctx: self.ctx,
-                block,
-                status: None,
-            };
+        let results = self.while_op(vec![count, state, data], |b, v, condition| {
+            let (remaining, seed, buf) = (v[0], v[1], v[2]);
             let results = if condition {
                 let limit = b.splat(scalar, min);
                 vec![b.cmp(remaining, limit, I64, Dir::Gt)?]
@@ -406,13 +354,8 @@ impl Lower<'_> {
                 };
                 vec![emit!(b, SelectOp, ok, i, remaining, scalar), seed, data]
             };
-            ReturnOp::new_many(self.ctx, results)
-                .get_operation()
-                .insert_at_back(block, self.ctx);
-        }
-        let ptr = op.get_operation();
-        ptr.insert_at_back(self.block, self.ctx);
-        let ir = ptr.deref(self.ctx);
-        Ok((ir.get_result(2), ir.get_result(1)))
+            Ok(results)
+        })?;
+        Ok((results[2], results[1]))
     }
 }

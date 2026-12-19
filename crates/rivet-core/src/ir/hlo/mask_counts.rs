@@ -66,7 +66,12 @@ impl LoweringCall<'_, '_> {
                 );
                 let index = emit!(b, IotaOp, full, axis);
                 let matches = b.cmp(expanded, index, I64, Dir::Eq)?;
-                let (on, off) = if let Some((on, off)) = bits {
+                let (on, off) = if self.args.len() == 3 {
+                    (
+                        emit!(b, BroadcastInDimOp, self.args[1], ty, vec![]),
+                        emit!(b, BroadcastInDimOp, self.args[2], ty, vec![]),
+                    )
+                } else if let Some((on, off)) = bits {
                     (b.splat(ty, on), b.splat(ty, off))
                 } else {
                     (b.number(ty, self.specs[dst].dtype, 1.), b.splat(ty, 0))

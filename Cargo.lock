@@ -5250,6 +5250,7 @@ dependencies = [
  "rivet-data",
  "rivet-exec",
  "rivet-plan",
+ "rivet-xla",
  "rustfft",
  "serde_json",
  "tempfile",

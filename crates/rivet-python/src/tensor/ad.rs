@@ -1,4 +1,4 @@
-use super::{PyTensor, input_error};
+use super::{PyTensor, input_error, tree::Tree};
 use pyo3::{
     IntoPyObjectExt,
     exceptions::{PyTypeError, PyValueError},
@@ -7,11 +7,12 @@ use pyo3::{
 };
 use rivet_core::{self as core, Tensor};
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub(super) enum Structure {
     Single,
     Tuple,
     List,
+    Nested(Tree),
 }
 
 pub(super) fn unpack(value: &Bound<'_, PyAny>) -> PyResult<(Structure, Vec<Tensor>)> {
@@ -33,22 +34,35 @@ pub(super) fn unpack(value: &Bound<'_, PyAny>) -> PyResult<(Structure, Vec<Tenso
         .collect::<PyResult<_>>()?;
     Ok((kind, values))
 }
+pub(super) fn unpack_output(value: &Bound<'_, PyAny>) -> PyResult<(Structure, Vec<Tensor>)> {
+    match unpack(value) {
+        Ok(flat) => Ok(flat),
+        Err(err) => {
+            let (tree, leaves) = Tree::read(value)?;
+            if leaves.is_empty() {
+                return Err(err);
+            }
+            Ok((Structure::Nested(tree), leaves))
+        }
+    }
+}
+
 impl Structure {
-    fn read(self, value: &Bound<'_, PyAny>) -> PyResult<Vec<Tensor>> {
-        let (kind, values) = unpack(value)?;
-        if kind != self {
+    fn read(&self, value: &Bound<'_, PyAny>) -> PyResult<Vec<Tensor>> {
+        let (kind, values) = unpack_output(value)?;
+        if kind != *self {
             return Err(PyValueError::new_err(
                 "tangent structure must match the primal structure",
             ));
         }
         Ok(values)
     }
-    pub(super) fn pack(self, py: Python<'_>, values: Vec<Tensor>) -> PyResult<Py<PyAny>> {
+    pub(super) fn pack(&self, py: Python<'_>, values: Vec<Tensor>) -> PyResult<Py<PyAny>> {
         self.pack_items(py, values.into_iter().map(PyTensor::from))
     }
 
     pub(super) fn pack_items<'py, T: IntoPyObject<'py>>(
-        self,
+        &self,
         py: Python<'py>,
         mut items: impl ExactSizeIterator<Item = T>,
     ) -> PyResult<Py<PyAny>> {
@@ -59,6 +73,7 @@ impl Structure {
                 .into_py_any(py),
             Self::Tuple => Ok(PyTuple::new(py, items)?.into_any().unbind()),
             Self::List => Ok(PyList::new(py, items)?.into_any().unbind()),
+            Self::Nested(tree) => tree.pack_items(py, items),
         }
     }
 }
@@ -79,7 +94,7 @@ impl<'a, 'py> Callback<'a, 'py> {
     pub(super) fn call(&mut self, xs: &[Tensor]) -> core::Result<Vec<Tensor>> {
         let result = PyTuple::new(self.f.py(), xs.iter().cloned().map(PyTensor::from))
             .and_then(|args| self.f.call1(args))
-            .and_then(|y| unpack(&y));
+            .and_then(|y| unpack_output(&y));
         let (kind, values) = result.map_err(|err| {
             self.error = Some(err);
             core::Error::InvalidArgument {
@@ -117,8 +132,8 @@ impl LinearMap {
     fn transpose(&self) -> Pullback {
         Pullback {
             inner: self.inner.transpose(),
-            input: self.input,
-            output: self.output,
+            input: self.input.clone(),
+            output: self.output.clone(),
         }
     }
 }
@@ -193,7 +208,7 @@ fn value_and_grad(
     let result = core::value_and_grad(
         |x| {
             let mut values = cb.call(x)?;
-            if let (Structure::Single, Some(y)) = (cb.output, values.pop()) {
+            if let (Structure::Single, Some(y)) = (&cb.output, values.pop()) {
                 return Ok(y);
             }
             Err(core::Error::InvalidArgument {
@@ -211,13 +226,14 @@ fn grad(f: &Bound<'_, PyAny>, primals: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>>
     value_and_grad(f, primals).map(|(_, g)| g)
 }
 impl Structure {
-    fn blocks(self, py: Python<'_>, mut items: Vec<Py<PyAny>>) -> PyResult<Py<PyAny>> {
+    fn blocks(&self, py: Python<'_>, mut items: Vec<Py<PyAny>>) -> PyResult<Py<PyAny>> {
         match self {
             Self::Single => items
                 .pop()
                 .ok_or_else(|| PyValueError::new_err("expected a derivative block")),
             Self::Tuple => Ok(PyTuple::new(py, items)?.into_any().unbind()),
             Self::List => Ok(PyList::new(py, items)?.into_any().unbind()),
+            Self::Nested(tree) => tree.pack_items(py, items.into_iter()),
         }
     }
 }

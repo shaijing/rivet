@@ -28,9 +28,10 @@ impl LoweringCall<'_, '_> {
         let mut row = out.clone();
         row[0] = 1;
         let row_ty = tensor(b.ctx, &row, element(d));
-        let mut rows = Vec::with_capacity(args.len());
+        let fill = args.get(out[0] as usize).copied();
+        let mut rows = Vec::with_capacity(out[0] as usize);
         let mut lengths = Vec::new();
-        for (&i, x) in step.inputs.iter().zip(args) {
+        for (&i, x) in step.inputs.iter().zip(args).take(out[0] as usize) {
             let shape = &shapes[i];
             if step.op == OpId::PadSequence {
                 lengths.push(shape[0] as u64);
@@ -48,12 +49,13 @@ impl LoweringCall<'_, '_> {
                     }
                 })
                 .collect();
-            let y = b.padding(
+            let y = b.padding_with_fill(
                 x,
                 shape,
                 d,
                 sample,
                 &OpParams::PadConstant { padding, value },
+                fill,
             )?;
             rows.push(emit!(b, ReshapeOp, y, row_ty));
         }

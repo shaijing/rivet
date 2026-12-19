@@ -77,6 +77,21 @@ impl PyGenerator {
     }
 }
 
+#[derive(FromPyObject)]
+enum StreamKey {
+    Name(String),
+    NamedOccurrence((String, u32)),
+}
+
+impl From<StreamKey> for OpKey {
+    fn from(key: StreamKey) -> Self {
+        match key {
+            StreamKey::Name(name) => Self::from_parts(&name, 0),
+            StreamKey::NamedOccurrence((name, occurrence)) => Self::from_parts(&name, occurrence),
+        }
+    }
+}
+
 /// Semantic seed derivation for data pipelines. Each call returns a new generator.
 #[pyclass(name = "RandomContext", module = "rivet", frozen)]
 pub(crate) struct PyRandomContext(RandomContext);
@@ -123,6 +138,19 @@ impl PyRandomContext {
         let key = OpKey::from_parts(op, occurrence);
         py.detach(|| SampleContext::batch_states(self.0, &samples.inner, key))
             .map(PyTensor::from)
+            .map_err(to_py_err)
+    }
+
+    /// Derive streams together in order. Keys are names or (name, occurrence) pairs.
+    fn batch_states_many(
+        &self,
+        py: Python<'_>,
+        samples: &PyTensor,
+        ops: Vec<StreamKey>,
+    ) -> PyResult<Vec<PyTensor>> {
+        let keys: Vec<_> = ops.into_iter().map(OpKey::from).collect();
+        py.detach(|| SampleContext::batch_states_many(self.0, &samples.inner, &keys))
+            .map(|states| states.into_iter().map(PyTensor::from).collect())
             .map_err(to_py_err)
     }
 

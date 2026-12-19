@@ -24,6 +24,9 @@ fn info<'py>(
     let def = entry.definition;
     let row = schema(py, def)?;
     row.set_item("name", def.name)?;
+    row.set_item("param_kind", def.param_rule.kind().name())?;
+    row.set_item("param_rule", def.param_rule.name())?;
+    row.set_item("tensor_op", def.param_rule.tensor_op().map(|op| op.name()))?;
     let ffi = def.lowering.and_then(|r| r.vendor_ffi);
     let target = device.lowering_target();
     row.set_item(

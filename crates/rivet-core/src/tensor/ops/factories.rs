@@ -5,7 +5,7 @@ use crate::{bind, primitives};
 use rivet_kernels::factory;
 
 crate::tensor::ops::define_ops! { Factories;
-    109: FullLike => Tensor::full_like, Factory, Fixed(1) -> Tensor [value] => preserve eager(shared all) host(all) jvp(Zero) batch(Elementwise, scalar) ir(Scalar "rivet.full_like") lowering(StableHlo);
+    109: FullLike => Tensor::full_like, Factory, Fixed(1) -> Tensor [value] => preserve eager(shared all) host(all) jvp(Zero) batch(Elementwise, scalar) param(Dynamic) ir(Scalar "rivet.full_like") lowering(StableHlo);
     110: Eye => Tensor::eye, Factory, Fixed(0) -> Tensor [rows, cols, diagonal, dtype, device] => factory eager(cpu all) host(all) jvp(Independent);
     111: Linspace => Tensor::linspace, Factory, Fixed(0) -> Tensor [start, end, steps, endpoint, dtype, device] => factory eager(cpu all) host(all) jvp(Independent);
     112: Meshgrid => Tensor::meshgrid, View, Variadic(1) -> List [indexing] => join jvp(Custom) jet(Recurrence) ir(GridIndexing "rivet.meshgrid") lowering(Decomposition, cpu_all => meshgrid);

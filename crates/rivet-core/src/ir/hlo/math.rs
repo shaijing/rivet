@@ -106,7 +106,14 @@ impl Lower<'_> {
         })
     }
 
-    pub(super) fn math(&mut self, s: &Step, x: Value, d: DType, ty: TypeHandle) -> Result<Value> {
+    pub(super) fn math(
+        &mut self,
+        s: &Step,
+        x: Value,
+        d: DType,
+        ty: TypeHandle,
+        coefficient: Option<Value>,
+    ) -> Result<Value> {
         use OpId::*;
         use std::f64::consts::LN_2;
         let zero = self.splat(ty, 0);
@@ -121,20 +128,30 @@ impl Lower<'_> {
                 emit!(self, SelectOp, neg, up, down, ty)
             }
             Elu | LeakyRelu => {
-                let OpParams::Scalar(OpScalar::F64(alpha)) = s.params else {
-                    return Err(invalid("expected activation coefficient"));
-                };
                 let negative = self.cmp(x, zero, d, Dir::Lt)?;
-                let a = self.number(ty, d, alpha);
                 let v = if s.op == Elu {
                     emit!(self, ExponentialMinusOneOp, x, ty)
                 } else {
                     x
                 };
-                let v = if alpha == 0. {
-                    zero
-                } else {
-                    emit!(self, MultiplyOp, a, v, ty)
+                let v = match (&s.params, coefficient) {
+                    (OpParams::Scalar(OpScalar::F64(alpha)), _) if *alpha == 0.0 => zero,
+                    (OpParams::Scalar(OpScalar::F64(alpha)), _) => {
+                        let a = self.number(ty, d, *alpha);
+                        emit!(self, MultiplyOp, a, v, ty)
+                    }
+                    (OpParams::None, Some(value)) => {
+                        // Preserve the exact zero branch for infinities, even
+                        // when a nonzero slope rounds to zero in the output dtype.
+                        let z = self.splat(value.get_type(self.ctx), 0);
+                        let disabled = self.cmp(value, z, DType::F64, Dir::Eq)?;
+                        let scalar = tensor(self.ctx, &[], element(d));
+                        let a = emit!(self, ConvertOp, value, scalar);
+                        let a = emit!(self, BroadcastInDimOp, a, ty, vec![]);
+                        let product = emit!(self, MultiplyOp, a, v, ty);
+                        emit!(self, SelectOp, disabled, zero, product, ty)
+                    }
+                    _ => return Err(invalid("expected activation coefficient")),
                 };
                 emit!(self, SelectOp, negative, v, x, ty)
             }
@@ -339,7 +356,26 @@ const ERFCX32: &[f64] = &[
 ];
 
 impl Lower<'_> {
-    pub(super) fn nan_to_num(&mut self, x: Value, d: DType, p: &OpParams) -> Result<Value> {
+    pub(super) fn scalar_or_literal(
+        &mut self,
+        ty: TypeHandle,
+        d: DType,
+        literal: f64,
+        operand: Option<&Value>,
+    ) -> Value {
+        match operand {
+            Some(&value) => emit!(self, BroadcastInDimOp, value, ty, vec![]),
+            None => self.number(ty, d, literal),
+        }
+    }
+
+    pub(super) fn nan_to_num(
+        &mut self,
+        x: Value,
+        d: DType,
+        p: &OpParams,
+        values: &[Value],
+    ) -> Result<Value> {
         if d.is_int() {
             return Ok(x);
         }
@@ -359,15 +395,21 @@ impl Lower<'_> {
         };
         let ty = x.get_type(self.ctx);
         let isnan = self.cmp(x, x, d, Dir::Ne)?;
-        let fill = self.number(ty, d, nan);
+        let mut args = values.iter();
+        let fill = self.scalar_or_literal(ty, d, nan, args.next());
         let mut y = emit!(self, SelectOp, isnan, fill, x, ty);
-        for (v, replacement) in [
-            (f64::INFINITY, posinf.unwrap_or(max)),
-            (f64::NEG_INFINITY, neginf.unwrap_or(-max)),
+        for (v, replacement, default) in [
+            (f64::INFINITY, posinf, max),
+            (f64::NEG_INFINITY, neginf, -max),
         ] {
             let inf = self.number(ty, d, v);
             let hit = self.cmp(x, inf, d, Dir::Eq)?;
-            let fill = self.number(ty, d, replacement);
+            let fill = self.scalar_or_literal(
+                ty,
+                d,
+                replacement.unwrap_or(default),
+                replacement.and_then(|_| args.next()),
+            );
             y = emit!(self, SelectOp, hit, fill, y, ty);
         }
         Ok(y)
@@ -473,7 +515,13 @@ impl Lower<'_> {
 }
 
 impl Lower<'_> {
-    pub(super) fn close_mask(&mut self, a: Value, b: Value, params: &OpParams) -> Result<Value> {
+    pub(super) fn close_mask(
+        &mut self,
+        a: Value,
+        b: Value,
+        params: &OpParams,
+        args: &[Value],
+    ) -> Result<Value> {
         use DType::F64;
         let OpParams::Close {
             rtol,
@@ -497,13 +545,13 @@ impl Lower<'_> {
         let finite = emit!(self, AndOp, finite_a, finite_b, pred);
         let delta = emit!(self, SubtractOp, a, b, t);
         let diff = emit!(self, AbsOp, delta, t);
-        let abs_tol = self.number(t, F64, atol);
-        let rel_tol = self.number(t, F64, rtol);
+        let abs_tol = self.scalar_or_literal(t, F64, atol, args.get(1));
+        let rel_tol = self.scalar_or_literal(t, F64, rtol, args.first());
         let rel = emit!(self, MultiplyOp, abs_b, rel_tol, t);
         let limit = emit!(self, AddOp, abs_tol, rel, t);
         let mut close = self.cmp(diff, limit, F64, Dir::Le)?;
         // Opposite finite extremes can overflow both sides. Compare at half scale.
-        if rtol > 0. {
+        if !args.is_empty() || rtol > 0. {
             let diff_inf = self.cmp(diff, inf, F64, Dir::Eq)?;
             let limit_inf = self.cmp(limit, inf, F64, Dir::Eq)?;
             let overflow = emit!(self, AndOp, diff_inf, limit_inf, pred);
@@ -514,7 +562,7 @@ impl Lower<'_> {
             let diff = emit!(self, AbsOp, delta, t);
             let mag = emit!(self, AbsOp, right, t);
             let rel = emit!(self, MultiplyOp, mag, rel_tol, t);
-            let base = self.number(t, F64, atol * 0.5);
+            let base = emit!(self, MultiplyOp, abs_tol, half, t);
             let limit = emit!(self, AddOp, base, rel, t);
             let scaled = self.cmp(diff, limit, F64, Dir::Le)?;
             close = emit!(self, SelectOp, overflow, scaled, close, pred);

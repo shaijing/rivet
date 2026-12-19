@@ -44,6 +44,9 @@ macro_rules! pair {
                     }
                 }
                 fn $scalar(&self, value: &Bound<'_, PyAny>) -> PyResult<Self> {
+                    if let Some(rhs) = Self::scalar_tensor(value)? {
+                        return value.py().detach(|| self.inner.$name(rhs)).map(Self::from).map_err(numeric_error);
+                    }
                     with_scalar!(self.inner.dtype(), value, |v| value.py()
                         .detach(|| self.inner.$scalar(v)))
                     .map(Self::from).map_err(numeric_error)
@@ -92,9 +95,27 @@ impl PyTensor {
             .map_err(numeric_error)
     }
 
-    #[pyo3(signature=(negative_slope=0.01))]
-    fn leaky_relu(&self, py: Python<'_>, negative_slope: f64) -> PyResult<Self> {
-        py.detach(|| self.inner.leaky_relu(negative_slope))
+    #[pyo3(signature=(negative_slope=None))]
+    fn leaky_relu(
+        &self,
+        py: Python<'_>,
+        negative_slope: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        if let Some(value) = negative_slope
+            .map(Self::scalar_tensor)
+            .transpose()?
+            .flatten()
+        {
+            return py
+                .detach(|| self.inner.leaky_relu_tensor(value))
+                .map(Self::from)
+                .map_err(numeric_error);
+        }
+        let slope = negative_slope
+            .map(|x| x.extract())
+            .transpose()?
+            .unwrap_or(0.01);
+        py.detach(|| self.inner.leaky_relu(slope))
             .map(Self::from)
             .map_err(numeric_error)
     }

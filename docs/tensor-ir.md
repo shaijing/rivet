@@ -30,14 +30,97 @@ assert total.shape == (2, 1)
 
 An input can be a tensor, its `spec()` dictionary, or a pair of shape and
 dtype. A tensor supplies only metadata. A list or tuple of specs becomes
-positional arguments. A callback can return one tensor or a flat list or
-tuple of tensors. Repeated results preserve their identity. Both program
+positional arguments. A callback can return a tensor or a nested tree of
+tensors in lists, tuples and string-keyed dictionaries. Repeated results
+preserve their identity. Both program
 classes expose `inputs` and `outputs` as flat lists of specs and support
 `eval(*inputs)` and `__call__(*inputs)`.
 
 A live Python `Program` belongs to the tracing thread. Share the
 `FrozenProgram` across threads. It owns the captured tensors and can
 outlive the original function and Pliron context.
+
+### Structured control flow
+
+Use `rv.fori_loop` to pass an index tensor to a body once during tracing.
+Python integer bounds select a fixed trip count, while tensor bounds allow
+the iteration count to change at runtime. A loop carry must retain the same
+container structure, tensor shapes, dtypes and devices. Dictionary leaves
+are flattened in sorted key order.
+
+```python
+import rivet as rv
+
+@rv.jit
+def accumulate(x, steps):
+    def update(i, carry):
+        return {"total": carry["total"] + i, "initial": carry["initial"]}
+
+    return rv.fori_loop(0, steps, update, {"initial": x, "total": x})
+
+x = rv.Tensor(2, dtype="int64")
+assert accumulate(x, rv.Tensor(4, dtype="int64"))["total"].item() == 8
+
+def prefix(total, item):
+    value = total + item
+    return value, value
+
+total, history = rv.scan(prefix, x, rv.Tensor([1, 2, 3], dtype="int64"))
+assert total.item() == 8
+assert history.numpy().tolist() == [3, 5, 8]
+```
+
+- `rv.scan(f, init, xs)` scans over the leading dimension of every tensor
+  in `xs`. With `reverse=True`, outputs retain the original input ordering.
+  With no `xs`, pass a static `length` and the body receives `None` as its
+  item. Tracing an empty scan still infers the result from one body trace.
+- `rv.while_loop(cond_fun, body_fun, init, max_steps=...)` evaluates a scalar
+  U8 predicate. A still-true condition after the budget raises an error.
+- `rv.cond(pred, true_fun, false_fun, *operands)` traces both branches with
+  the given operands. With a scalar predicate, only the selected branch executes. Both branches
+  must return matching structures and tensor signatures.
+
+Rust exposes `cond`, `fori_loop`, `scan` and `while_loop` in `rivet_core`.
+Its `LoopValue` implementations cover tensors, arrays, vectors and tuples.
+Use `ScanOptions`, `LoopOptions` and `WhileOptions` for the corresponding
+Python keywords. For `while_loop`, passing an `Option<usize>` in place
+of `WhileOptions` sets just the step budget.
+
+Reverse mode through a dynamic `fori_loop` or `while_loop` requires
+`max_steps`. Choose a bound that covers all valid inputs. The reverse pass
+normally reads saved carry values. Set `checkpoint=True` on any loop to
+recompute them from the initial state instead. This saves tape space but
+can take quadratic time in the number of iterations. For a `scan` or a
+statically bounded `fori_loop`, a positive `unroll` factor groups several
+steps in one loop body and handles the remaining steps separately.
+The default tape skips unchanged leaves and write-only history buffers.
+For example, saving a length-N scalar history takes linear space.
+
+Under `vmap`, simple elementwise branches can evaluate both alternatives
+and select by lane. A batched while loop can advance until all lanes stop,
+keeping the previous carry in lanes that already finished. Checked branches
+and other bodies outside the vectorized subset use a device-side scan over
+lanes so errors in inactive paths stay invisible.
+
+```python
+def grow(x, limit):
+    return rv.while_loop(
+        lambda t: t < limit,
+        lambda t: t.square(),
+        x,
+        max_steps=4,
+        checkpoint=True,
+    )
+
+x = rv.Tensor(2.0, dtype="float32")
+limit = rv.Tensor(10.0, dtype="float32")
+assert rv.grad(lambda t: grow(t, limit), x).item() == 32.0
+
+# The same portable module can be compiled by a CPU or CUDA client.
+hlo = rv.make_ir(grow, [x, limit]).stablehlo_ir()
+compiled = rv.XlaClient.cpu().compile_stablehlo(hlo)
+assert compiled(x, limit).item() == 16.0
+```
 
 ## Rust
 
@@ -71,8 +154,13 @@ differentiability requirement. Both execution APIs return `Vec<Tensor>`.
   hides unrelated inner frames and restores them on return or unwind.
 - Each `make_ir` frame owns its builder. Inputs are block arguments.
   An IR tracer holds a frame-local value number. Pliron handles stay in
-  the builder and program. Cross-frame captures and unbound abstract
-  inputs are rejected.
+  the builder and program. Ordinary traces reject unrelated tracers and
+  unbound abstract inputs. A control-flow region lifts values from its
+  enclosing trace to explicit arguments after the carry leaves.
+- Each `rivet.cond`, `rivet.while_loop` or `rivet.scan` instruction holds
+  typed, frozen subprograms. Lowering inlines their operations into
+  StableHLO regions and propagates the first failing runtime check through
+  the selected branch or loop carry. The exported module is self-contained.
 - An `ir(Plain "rivet.sin")` declaration in `define_ops!` generates the
   dialect operation, typed staging rule and typed replay call. Other
   parameter codecs preserve axes, shapes, reduction settings, scalar
@@ -220,8 +308,9 @@ sample IDs as I64 tensors. Keep each ID paired with its image when shuffling.
 context = rv.RandomContext(42, epoch=3)
 
 def augment(image, sample_id):
-    crop = context.batch_states(sample_id, "RandomCrop")
-    flip = context.batch_states(sample_id, "RandomHorizontalFlip")
+    crop, flip = context.batch_states_many(
+        sample_id, ["RandomCrop", "RandomHorizontalFlip"]
+    )
     image, crop = image.image_random_crop(crop, (32, 32), padding=4)
     image, flip = image.image_random_horizontal_flip(flip, probability=0.5)
     return image, crop, flip
@@ -234,6 +323,12 @@ with a `RandomContext`, a tensor of IDs and an `OpKey`. The result preserves
 the IDs' shape and device. Each element contains the same 64 state bits as
 the corresponding Host stream. Repeated IDs replay the same decisions. Use
 the zero-based `occurrence` to distinguish operators of the same kind.
+For multiple keys use `SampleContext::batch_states_many` with a slice of
+`OpKey` values. Python accepts names and `(name, occurrence)` pairs.
+Concrete calls submit one program with scalar operands for the transform
+seed and each operator key. Changing the epoch, global seed or key values
+preserves the specialization when the tensor signature and key count match.
+
 The context in the example is fixed at trace time. To reuse a compiled
 function across epochs, derive the states with `context.with_epoch(epoch)`
 outside the function and pass the two state tensors as runtime inputs.

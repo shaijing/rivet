@@ -9,6 +9,10 @@ pub struct OpInfo {
 
 // "as" selects the canonical registry key. Aliases only affect name lookup.
 macro_rules! define_ops {
+    (@param) => { $crate::ParamRule::Static };
+    (@param Mixed) => { $crate::ParamRule::Mixed };
+    (@param Dynamic) => { $crate::ParamRule::Dynamic };
+    (@param $side:ident $target:ident) => { $crate::ParamRule::$side($crate::OpId::$target) };
     (@cpu_dtypes) => { None };
     (@cpu_dtypes cpu_all) => { Some($crate::ir::dtypes::all) };
     (@cpu_dtypes cpu_float) => { Some($crate::ir::dtypes::float) };
@@ -83,7 +87,7 @@ macro_rules! define_ops {
     (@key $method:ident) => { stringify!($method) };
     (@key $method:ident $key:literal) => { $key };
     ($family:ident; $($(#[$doc:meta])* $slot:literal: $id:ident => $owner:ident::$method:ident $(as $key:literal)? $(aliases [$($alias:literal),+])?,
-        $kind:ident, $arity:ident($($count:tt),+) -> $output:ident [$($param:ident),*] => $rule:ident $(($source:ident))? $(, $forward:ident)? $(eager($target:ident $eager:ident))? $(host($host:ident))? jvp($strategy:ident) $(jet($jet:ident))? $(batch($batch:ident $(, $bt:tt)?))? $(ir($codec:ident $wire:literal) lowering($lower:ident $(kernel($kernel:path))? $(, $cpu:ident)? $(shared($types:ident))? $(=> $emit:ident $(($vendor:ident))?)?))?;)+) => {
+        $kind:ident, $arity:ident($($count:tt),+) -> $output:ident [$($param:ident),*] => $rule:ident $(($source:ident))? $(, $forward:ident)? $(eager($target:ident $eager:ident))? $(host($host:ident))? jvp($strategy:ident) $(jet($jet:ident))? $(batch($batch:ident $(, $bt:tt)?))? $(param($side:ident $($binary:ident)?))? $(ir($codec:ident $wire:literal) lowering($lower:ident $(kernel($kernel:path))? $(, $cpu:ident)? $(shared($types:ident))? $(=> $emit:ident $(($vendor:ident))?)?))?;)+) => {
         mod ir_ops {
             #[allow(unused_imports)]
             use pliron::builtin::op_interfaces::{NOpdsInterface, NResultsInterface};
@@ -128,6 +132,7 @@ macro_rules! define_ops {
                     aliases: &[$($($alias),+)?],
                     family: OpFamily::$family,
                     kind: OpKind::$kind,
+                    param_rule: define_ops!(@param $($side $($binary)?)?),
                     batch_kind: <$crate::primitives::$id as $crate::tensor::batch::BatchRegistration>::BATCH_KIND,
                     jet_kind: <$crate::primitives::$id as $crate::tensor::ad::JetRegistration>::JET_KIND,
                     jvp_kind: $crate::JvpKind::$strategy,
