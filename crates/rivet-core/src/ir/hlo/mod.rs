@@ -109,7 +109,8 @@ impl FrozenProgram {
             .collect();
         let checked = self.steps.iter().any(|s| {
             !s.results.is_empty()
-                && (integer::runtime_check(s, self.specs[s.inputs[0]].dtype).is_some()
+                && (linalg::runtime_check(s).is_some()
+                    || integer::runtime_check(s, self.specs[s.inputs[0]].dtype).is_some()
                     || (s.op == OpId::Powi
                         && power::check_kind(
                             self.specs[s.inputs[0]].dtype,
@@ -301,7 +302,7 @@ impl LoweringCall<'_, '_> {
 
     pub(crate) fn factor(self) -> Result<()> {
         let LoweringPlan::VendorFfi(target) = self.plan else {
-            return self.single();
+            return Err(invalid("expected vendor factorization"));
         };
         let Self {
             b,
@@ -339,14 +340,9 @@ impl LoweringCall<'_, '_> {
 
     pub(crate) fn triangular(self) -> Result<()> {
         let dtype = self.specs[self.step.inputs[0]].dtype;
-        let value = self.b.triangular_solve(
-            self.step,
-            &self.args,
-            self.shapes,
-            dtype,
-            self.lowering,
-            self.plan,
-        )?;
+        let value = self
+            .b
+            .triangular_solve(self.step, &self.args, self.shapes, dtype)?;
         self.finish(value, None)
     }
 
@@ -635,7 +631,20 @@ impl Lower<'_> {
                 emit!(self, SubtractOp, p, q, ty)
             }
             MaxPool2d | AvgPool2d => self.pool(x, &s.params, d, out, ty)?,
-            Cholesky => emit!(self, CholeskyOp, x, ty, true),
+            Cholesky => {
+                let factor = if input.contains(&0) {
+                    x
+                } else {
+                    emit!(self, CholeskyOp, x, ty, true)
+                };
+                self.check_diagonal(
+                    factor,
+                    input,
+                    d,
+                    rivet_pjrt::RuntimeCheck::NotPositiveDefinite,
+                )?;
+                factor
+            }
             Tril | Triu => {
                 let OpParams::Offset(offset) = s.params else {
                     return Err(unsupported());

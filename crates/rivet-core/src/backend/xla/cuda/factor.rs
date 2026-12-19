@@ -21,7 +21,7 @@ macro_rules! handlers {
         }
     };
 }
-handlers!(Cholesky, Lu, Qr, Svd, Eigh);
+handlers!(Lu, Qr, Svd, Eigh);
 
 // Free scratch in stream order, including when a library reports an error.
 struct Scratch {
@@ -68,8 +68,7 @@ impl Call {
         use std::sync::OnceLock;
         static IMAGE: OnceLock<std::result::Result<cudarc::nvrtc::Ptx, String>> = OnceLock::new();
         let (mode, p, l, u) = match self.op {
-            OpId::Cholesky => (0i32, 0, 0, 0),
-            OpId::Qr => (1, 0, 0, self.out[1]),
+            OpId::Qr => (1i32, 0, 0, self.out[1]),
             OpId::Lu => (2, self.out[0], self.out[1], self.out[2]),
             _ => return Err(invalid()),
         };
@@ -180,7 +179,7 @@ fn run(op: OpId, frame: &FfiCallFrame<'_>, stream: FfiStream) -> Result<()> {
 }
 
 macro_rules! routines {
-    ($method:ident,$t:ty,$potrf:ident,$potrf_size:ident,$getrf:ident,$getrf_size:ident,
+    ($method:ident,$t:ty,$getrf:ident,$getrf_size:ident,
      $geqrf:ident,$geqrf_size:ident,$orgqr:ident,$orgqr_size:ident,
      $gesvd:ident,$gesvd_size:ident,$syevd:ident,$syevd_size:ident) => {
         impl Call {
@@ -202,7 +201,6 @@ macro_rules! routines {
                 let size = size_of::<$t>();
                 let count = m as usize * n as usize;
                 let a = match op {
-                    OpId::Cholesky => out[0] as *mut $t,
                     OpId::Eigh => out[1] as *mut $t,
                     OpId::Qr if m >= n => out[0] as *mut $t,
                     _ => tmp.alloc::<$t>(count)?,
@@ -221,12 +219,6 @@ macro_rules! routines {
                         stream
                     ));
                     match op {
-                        OpId::Cholesky => {
-                            check!(solver::$potrf_size(handle, LOWER, n, a, n, &mut len));
-                            let work = tmp.alloc::<$t>(len as usize)?;
-                            check!(solver::$potrf(handle, LOWER, n, a, n, work, len, info));
-                            self.pack(h, a as u64, 0, size == 8)?;
-                        }
                         OpId::Eigh => {
                             let w = out[0] as *mut $t;
                             check!(solver::$syevd_size(
@@ -319,11 +311,6 @@ macro_rules! routines {
                     check!(cu::cuStreamSynchronize(stream));
                 }
                 for value in status {
-                    if value > 0 && op == OpId::Cholesky {
-                        return Err(FfiError::invalid_argument(format!(
-                            "matrix is not positive definite at minor {value}"
-                        )));
-                    }
                     if value < 0 || (value > 0 && op != OpId::Lu) {
                         return Err(FfiError::internal(format!(
                             "cuSOLVER {op} failed with info {value}"
@@ -338,8 +325,6 @@ macro_rules! routines {
 routines!(
     single,
     f32,
-    cusolverDnSpotrf,
-    cusolverDnSpotrf_bufferSize,
     cusolverDnSgetrf,
     cusolverDnSgetrf_bufferSize,
     cusolverDnSgeqrf,
@@ -354,8 +339,6 @@ routines!(
 routines!(
     double,
     f64,
-    cusolverDnDpotrf,
-    cusolverDnDpotrf_bufferSize,
     cusolverDnDgetrf,
     cusolverDnDgetrf_bufferSize,
     cusolverDnDgeqrf,

@@ -273,14 +273,7 @@ fn static_lowering_rules_match_the_registry() {
             (target == Cpu).then_some(HostFfi)
         );
         for op in [OpId::TriangularSolve, OpId::Cholesky] {
-            assert_eq!(
-                strategy(op, target, DType::F32, false),
-                Some(if target == Portable {
-                    StableHlo
-                } else {
-                    VendorFfi
-                })
-            );
+            assert_eq!(strategy(op, target, DType::F32, false), Some(StableHlo));
         }
         assert_eq!(
             strategy(OpId::Svd, target, DType::F64, false),

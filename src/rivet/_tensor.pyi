@@ -573,12 +573,6 @@ class _OpSchema(TypedDict):
     parameters: list[str]
 
 type _LoweringStrategy = Literal["stablehlo", "decomposition", "host_ffi", "vendor_ffi"]
-type _LoweringRule = (
-    _LoweringStrategy
-    | Literal[
-        "vendor_or_stablehlo"
-    ]
-)
 
 class _LoweringPlan(TypedDict):
     strategy: _LoweringStrategy
@@ -588,7 +582,7 @@ class _OpInfo(_OpSchema):
     host_ffi_target: str | None
     host_kernel: str | None
     shared_dtypes: list[str]
-    lowering_rule: _LoweringRule | None
+    lowering_rule: _LoweringStrategy | None
     name: _OpId
     aliases: list[_OpAlias]
     supported_dtypes: list[str]
@@ -629,7 +623,7 @@ class Primitive:
         self,
     ) -> Literal["direct", "capture", "composite", "unsupported", "effectful"]: ...
     @property
-    def lowering_rule(self) -> _LoweringRule | None: ...
+    def lowering_rule(self) -> _LoweringStrategy | None: ...
     def lowering_strategy(
         self,
         *,

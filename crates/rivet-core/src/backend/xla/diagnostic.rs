@@ -8,9 +8,6 @@ pub(super) fn report(e: Error) -> FfiError {
     use Error::*;
     let tag = match &e {
         SingularPivot { index } => format!("pivot:{index}"),
-        NotPositiveDefinite { minor } => format!("minor:{minor}"),
-        SingularMatrix { index } => format!("diag:0:{index}"),
-        BatchedSingularMatrix { batch, index } => format!("diag:{batch}:{index}"),
         InvalidIndex { index, size, .. } => format!("index:{index}:{size}"),
         NegativeIndex { value, .. } => format!("negative:{value}"),
         InvalidClassIndex { label, num_classes } => format!("class:{label}:{num_classes}"),
@@ -33,21 +30,6 @@ pub(super) fn restore(err: rivet_pjrt::Error, id: OpId, dtype: DType) -> Error {
             "pivot" => SingularPivot {
                 index: parts.next()?.parse().ok()?,
             },
-            "minor" => NotPositiveDefinite {
-                minor: parts.next()?.parse().ok()?,
-            },
-            "diag" => {
-                let batch = parts.next()?.parse().ok()?;
-                let index = parts.next()?.parse().ok()?;
-                if matches!(
-                    id,
-                    OpId::BatchTriangularSolve | OpId::BatchTriangularSolveVector
-                ) {
-                    BatchedSingularMatrix { batch, index }
-                } else {
-                    SingularMatrix { index }
-                }
-            }
             "index" => InvalidIndex {
                 op,
                 index: parts.next()?.parse().ok()?,
@@ -69,4 +51,56 @@ pub(super) fn restore(err: rivet_pjrt::Error, id: OpId, dtype: DType) -> Error {
         })
     }
     decode(&err.to_string(), id, dtype).unwrap_or(Error::Pjrt(err))
+}
+
+// Only after a failed device check, recover the location for eager Rust errors.
+// XLA can replace the entire failed factor with NaNs, losing the minor index.
+pub(super) fn matrix_error(id: OpId, xs: &[&crate::Tensor]) -> Option<Error> {
+    use rivet_kernels::lapack::Factor;
+    let a = xs[0];
+    let n = *a.dims().last()?;
+    if id == OpId::Cholesky {
+        let a = a.cpu().ok()?;
+        let err = match a.dtype() {
+            DType::F32 => f32::potrf(n, &mut a.to_vec::<f32>().ok()?),
+            DType::F64 => f64::potrf(n, &mut a.to_vec::<f64>().ok()?),
+            _ => return None,
+        }
+        .err()?;
+        return Some(err.into());
+    }
+    let batched = matches!(
+        id,
+        OpId::BatchTriangularSolve | OpId::BatchTriangularSolveVector
+    );
+    let diagonal = a.diagonal(0, a.rank() - 2, a.rank() - 1).ok()?.cpu().ok()?;
+    let diagonal = if batched {
+        let b = xs[1];
+        let rank = b.rank()
+            - if id == OpId::BatchTriangularSolveVector {
+                1
+            } else {
+                2
+            };
+        let left = crate::Shape::from(&a.dims()[..a.rank() - 2]);
+        let right = crate::Shape::from(&b.dims()[..rank]);
+        let mut shape = left.broadcast_shape_binary_op(&right).ok()?.dims().to_vec();
+        shape.push(n);
+        diagonal.broadcast_as(shape).ok()?
+    } else {
+        diagonal
+    };
+    let pos = match diagonal.dtype() {
+        DType::F32 => diagonal.to_vec::<f32>().ok()?.iter().position(|&v| v == 0.),
+        DType::F64 => diagonal.to_vec::<f64>().ok()?.iter().position(|&v| v == 0.),
+        _ => None,
+    }?;
+    Some(if batched {
+        Error::BatchedSingularMatrix {
+            batch: pos / n,
+            index: pos % n,
+        }
+    } else {
+        Error::SingularMatrix { index: pos }
+    })
 }

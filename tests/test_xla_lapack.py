@@ -7,7 +7,7 @@ import rivet as rv
 
 pytestmark = pytest.mark.skipif(not hasattr(rv, "XlaClient"), reason="requires xla")
 ROUTINES = {
-    "cholesky": "potrf",
+    "cholesky": None,
     "lu": "getrf",
     "qr": "geqrf",
     "svd": "gesvd",
@@ -44,10 +44,15 @@ def test_factorization(op, dtype, tensor):
         a = a.astype(dtype)
         x = tensor(a)
         ir = rv.make_ir(f, x)
-        assert f"rivet_cpu_{ROUTINES[op]}_v1" in ir.stablehlo_ir(target="cpu")
-        if op == "cholesky":
-            assert "stablehlo.cholesky" in ir.stablehlo_ir()
-        assert f"rivet_cuda_{ROUTINES[op]}_v1" in ir.stablehlo_ir(target="cuda")
+        for target in ("cpu", "cuda"):
+            text = ir.stablehlo_ir(target=target)
+            if op == "cholesky":
+                assert "custom_call" not in text
+                if n:
+                    assert "stablehlo.cholesky" in text
+                    assert "stablehlo.cholesky" in ir.stablehlo_ir()
+            else:
+                assert f"rivet_{target}_{ROUTINES[op]}_v1" in text
         for ys in (f(x), compiled(x)):
             assert all(t.device == x.device for t in ys)
             out = [t.cpu().numpy() for t in ys]
@@ -162,7 +167,47 @@ def test_nested_transforms(op, tensor):
     np.testing.assert_allclose(nested.cpu().item(), direct.cpu().item(), atol=1e-9)
 
 
-def test_potrf_failure(tensor):
+def test_cholesky_failure(tensor):
     x = tensor(np.array([[1.0, 0.0], [2.0, 1.0]]))
     with pytest.raises(RuntimeError, match="positive definite"):
         x.cholesky().block_until_ready()
+
+
+def test_checked_solve_and_cholesky(tensor):
+    def solve(a, b):
+        return rv.linalg.triangular_solve(a, b), a.cholesky()
+
+    valid = tensor(np.eye(2))
+    singular = tensor(np.diag([1.0, 0.0]))
+    indefinite = tensor(np.diag([1.0, -1.0]))
+    client = rv.XlaClient.cpu() if valid.device == "cpu" else rv.XlaClient.cuda(0)
+    text = rv.make_ir(solve, [valid, valid]).stablehlo_ir()
+    assert "custom_call" not in text
+    assert "stablehlo.triangular_solve" in text
+    assert "stablehlo.cholesky" in text
+    assert "@rivet_checked_v1" in text
+    # Both checks fail on the singular input. Report the first in graph order.
+    portable = client.compile_stablehlo(text)
+
+    def run_portable(a, b):
+        return portable(a.cpu(), b.cpu())
+
+    for f in (solve, rv.jit(solve), run_portable):
+        with pytest.raises((ValueError, RuntimeError), match="zero diagonal"):
+            f(singular, valid)
+        with pytest.raises(RuntimeError, match="positive definite"):
+            f(indefinite, valid)
+        result, factor = f(valid, valid)
+        np.testing.assert_array_equal(result.cpu().numpy(), np.eye(2))
+        np.testing.assert_array_equal(factor.cpu().numpy(), np.eye(2))
+
+
+def test_unit_diagonal_skips_status(tensor):
+    def solve(a, b):
+        return rv.linalg.triangular_solve(a, b, unit_diagonal=True)
+
+    matrix = tensor(np.array([[np.nan, np.nan], [2.0, 0.0]]))
+    rhs = tensor(np.array([1.0, 4.0]))
+    text = rv.make_ir(solve, [matrix, rhs]).stablehlo_ir()
+    assert "@rivet_checked_v1" not in text
+    np.testing.assert_array_equal(rv.jit(solve)(matrix, rhs).cpu().numpy(), [1.0, 2.0])

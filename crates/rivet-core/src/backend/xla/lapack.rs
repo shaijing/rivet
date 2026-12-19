@@ -21,7 +21,7 @@ macro_rules! handlers {
         }
     };
 }
-handlers!(Cholesky, Lu, Qr, Svd, Eigh);
+handlers!(Lu, Qr, Svd, Eigh);
 
 fn invalid() -> FfiError {
     FfiError::invalid_argument("invalid matrix factorization signature")
@@ -43,7 +43,6 @@ pub(super) fn buffers<'a>(
     }
     let k = m.min(n);
     let shapes: &[&[i64]] = match op {
-        OpId::Cholesky if m == n => &[&[n, n]],
         OpId::Eigh if m == n => &[&[n], &[n, n]],
         OpId::Lu => &[&[m, m], &[m, k], &[k, n]],
         OpId::Qr => &[&[m, k], &[k, n]],
@@ -103,15 +102,13 @@ unsafe fn factor<T: Factor + crate::BufferElement>(
     let input = unsafe { input.input()? }.as_slice();
     let mut out = Vec::with_capacity(buffers.len());
     for (i, b) in buffers.iter_mut().enumerate() {
-        // POTRF, SYEV and tall QR overwrite their input matrix in place.
-        let inplace = matches!((op, i), (OpId::Cholesky, 0) | (OpId::Eigh, 1))
-            || (op == OpId::Qr && i == 0 && m >= n);
+        // SYEV and tall QR overwrite their input matrix in place.
+        let inplace = matches!((op, i), (OpId::Eigh, 1)) || (op == OpId::Qr && i == 0 && m >= n);
         // SAFETY: the overlap check covers input and all other result slots.
         let output = unsafe { b.output(inplace.then_some(input))? };
         out.push(output.into_mut_slice());
     }
     match (op, out.as_mut_slice()) {
-        (OpId::Cholesky, [l]) => T::potrf(n, l),
         (OpId::Eigh, [w, v]) => T::syev(n, v, w),
         (OpId::Qr, [q, r]) if m >= n => T::geqrf(m, n, q, r),
         (OpId::Qr, [q, r]) => {

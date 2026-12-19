@@ -42,7 +42,6 @@ pub enum LoweringPolicy {
     Decomposition,
     HostFfi,
     VendorFfi,
-    VendorOrStableHlo,
 }
 
 impl LoweringPolicy {
@@ -52,7 +51,6 @@ impl LoweringPolicy {
             Self::Decomposition => "decomposition",
             Self::HostFfi => "host_ffi",
             Self::VendorFfi => "vendor_ffi",
-            Self::VendorOrStableHlo => "vendor_or_stablehlo",
         }
     }
 
@@ -67,15 +65,8 @@ impl LoweringPolicy {
         let cpu = ctx.target == Cpu;
         match self {
             Self::HostFfi => cpu.then_some(S::HostFfi),
-            Self::VendorFfi | Self::VendorOrStableHlo
-                if !matches!(dtype, DType::F32 | DType::F64) =>
-            {
-                None
-            }
-            Self::VendorOrStableHlo if ctx.target == Portable => Some(S::StableHlo),
-            Self::VendorFfi | Self::VendorOrStableHlo => {
-                (ctx.target != Portable).then_some(S::VendorFfi)
-            }
+            Self::VendorFfi if !matches!(dtype, DType::F32 | DType::F64) => None,
+            Self::VendorFfi => (ctx.target != Portable).then_some(S::VendorFfi),
             Self::StableHlo => Some(S::StableHlo),
             Self::Decomposition => Some(S::Decomposition),
         }
@@ -146,10 +137,7 @@ impl LoweringRegistration {
         shared_dtypes: &'static [DType],
     ) -> Self {
         assert!(
-            matches!(
-                Op::RULE,
-                LoweringPolicy::VendorFfi | LoweringPolicy::VendorOrStableHlo
-            ) == Op::VENDOR_TARGETS.is_some(),
+            matches!(Op::RULE, LoweringPolicy::VendorFfi) == Op::VENDOR_TARGETS.is_some(),
             "vendor lowering must declare its targets"
         );
         assert!(

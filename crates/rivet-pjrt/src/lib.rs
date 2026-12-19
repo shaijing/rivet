@@ -41,6 +41,10 @@ pub enum RuntimeCheck {
     NegativeExponent = 3,
     #[error("floating bases require a signed 32-bit exponent")]
     ExponentOutOfRange = 4,
+    #[error("triangular matrix has a zero diagonal")]
+    ZeroDiagonal = 5,
+    #[error("matrix is not positive definite")]
+    NotPositiveDefinite = 6,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -377,6 +381,8 @@ impl PjrtExecutable {
                 2 => return Err(RuntimeCheck::RoundingOverflow.into()),
                 3 => return Err(RuntimeCheck::NegativeExponent.into()),
                 4 => return Err(RuntimeCheck::ExponentOutOfRange.into()),
+                5 => return Err(RuntimeCheck::ZeroDiagonal.into()),
+                6 => return Err(RuntimeCheck::NotPositiveDefinite.into()),
                 _ => return Err(Error::Output("unknown runtime status")),
             }
         }

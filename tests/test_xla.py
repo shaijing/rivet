@@ -775,7 +775,7 @@ def test_xla_triangular_solve(platform, dtype):
     check(matrix, np.empty((3, 0), dtype=dtype))
 
 
-def test_cpu_trsm_diagonal():
+def test_cpu_triangular_diagonal():
     a = rv.Tensor([[0.0, 0.0], [2.0, 0.0]], device="cpu")
     b = rv.Tensor([1.0, 4.0], device="cpu")
     np.testing.assert_array_equal(

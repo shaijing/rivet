@@ -67,38 +67,6 @@ pub(super) fn check(id: OpId, xs: &[&Tensor], p: &OpParams) -> Result<Option<Vec
                 return identity();
             }
         }
-        (BatchTriangularSolve, OpParams::Triangular { options })
-            if xs[1].elem_count() == 0 && !options.unit_diagonal =>
-        {
-            // A zero-width RHS can eliminate the call, but the diagonal is
-            // still required to be nonsingular for each active matrix.
-            let specs = xs.iter().map(|t| t.spec().clone()).collect::<Vec<_>>();
-            let plan = crate::ir::primitive_program(id, &specs, p.clone(), None)?;
-            if let Some(s) = plan.outputs().next() {
-                let rank = s.dims().len();
-                let n = x.dims()[x.rank() - 1];
-                let mut shape = s.dims()[..rank - 2].to_vec();
-                shape.extend([n, n]);
-                let a = x.broadcast_as(shape)?;
-                if n != 0 {
-                    for (batch, base) in a.layout()?.block_offsets(rank - 2).enumerate() {
-                        for index in 0..n {
-                            let j = base
-                                + index * a.stride()?[rank - 1]
-                                + index * a.stride()?[rank - 2];
-                            let zero = if dtype == crate::DType::F32 {
-                                a.storage()?.as_slice::<f32>()?[j] == 0.
-                            } else {
-                                a.storage()?.as_slice::<f64>()?[j] == 0.
-                            };
-                            if zero {
-                                return Err(Error::BatchedSingularMatrix { batch, index });
-                            }
-                        }
-                    }
-                }
-            }
-        }
         (Softmax | LogSoftmax | MaskedSoftmax, OpParams::Dim(dim)) => {
             x.dim(*dim as usize)?;
         }

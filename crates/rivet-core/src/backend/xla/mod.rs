@@ -16,7 +16,6 @@ mod lapack;
 
 mod preflight;
 mod primitive;
-mod trsm;
 use crate::host_kernels::CopyLogical;
 use crate::host_kernels::HostElement;
 use once_cell::sync::OnceCell;
@@ -46,7 +45,6 @@ pub fn cpu_client() -> rivet_pjrt::Result<PjrtClient> {
     CLIENT
         .get_or_try_init(|| -> rivet_pjrt::Result<_> {
             let client = PjrtClient::cpu()?;
-            client.register_cpu_handler::<trsm::Trsm>()?;
             lapack::register(&client)?;
             host_ffi::register(&client)?;
             Ok(client)

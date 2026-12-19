@@ -224,6 +224,10 @@ fn execute(location: Device, id: OpId, xs: &[&Tensor], params: OpParams) -> Resu
                 match check {
                     rivet_pjrt::RuntimeCheck::DivisionByZero => Error::DivisionByZero { dtype },
                     rivet_pjrt::RuntimeCheck::RoundingOverflow => Error::RoundingOverflow { dtype },
+                    rivet_pjrt::RuntimeCheck::ZeroDiagonal
+                    | rivet_pjrt::RuntimeCheck::NotPositiveDefinite => {
+                        super::diagnostic::matrix_error(id, xs).unwrap_or(Error::Pjrt(e))
+                    }
                     rivet_pjrt::RuntimeCheck::NegativeExponent
                     | rivet_pjrt::RuntimeCheck::ExponentOutOfRange => {
                         // Preserve the offending value for eager diagnostics. The

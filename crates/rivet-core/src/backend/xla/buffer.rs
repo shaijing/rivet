@@ -120,19 +120,6 @@ impl<'a, T: BufferElement> CpuBuffer<'a, T> {
         // SAFETY: source is initialized and length-checked, destination as above.
         unsafe { self.initialize(source.map(<[T]>::as_ptr)) }
     }
-
-    /// # Safety
-    /// As for initialize. TRSM may reuse its RHS allocation as the output.
-    pub(super) unsafe fn output_from(
-        &mut self,
-        source: &Self,
-    ) -> Result<BufferMut<'_, T>, FfiError> {
-        if self.shape != source.shape {
-            return Err(invalid("host result shape mismatch"));
-        }
-        // SAFETY: no references to the potentially aliased RHS are created.
-        unsafe { self.initialize(Some(source.ptr.as_ptr())) }
-    }
 }
 
 // Retain the typed descriptor until the frame-wide alias check has passed.
@@ -192,7 +179,7 @@ mod tests {
     }
 
     #[test]
-    fn initializes_output_and_handles_rhs_overlap() {
+    fn initializes_output_and_detects_overlap() {
         let mut data = [MaybeUninit::<i32>::uninit(); 4];
         let base = data.as_mut_ptr().cast::<i32>();
         let mut dst = CpuBuffer::from_parts(base, vec![4]).unwrap();
@@ -203,13 +190,9 @@ mod tests {
             dst.output(Some(&[1, 2, 3, 4])).unwrap();
         }
         let src = CpuBuffer::from_parts(base, vec![3]).unwrap();
-        let mut shifted = CpuBuffer::from_parts(base.wrapping_add(1), vec![3]).unwrap();
+        let shifted = CpuBuffer::from_parts(base.wrapping_add(1), vec![3]).unwrap();
         let last = CpuBuffer::from_parts(base.wrapping_add(3), vec![1]).unwrap();
         assert!(src.overlaps(&shifted));
         assert!(!src.overlaps(&last));
-        // SAFETY: the initialized source and writable destination share
-        // two elements, with no live references into either range.
-        let out = unsafe { shifted.output_from(&src).unwrap() };
-        assert_eq!(out.as_slice(), &[1, 2, 3]);
     }
 }

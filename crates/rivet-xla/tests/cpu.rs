@@ -65,7 +65,7 @@ fn standalone_stablehlo() -> Result<()> {
 }
 
 #[test]
-fn cpu_trsm_and_portable_solve() -> Result<()> {
+fn cpu_and_portable_triangular_solve() -> Result<()> {
     use rivet_core::{LoweringContext, LoweringTarget};
     let client = XlaClient::cpu()?;
     let a = Tensor::from_slice(&[2f64, 99., 3., 4.], (2, 2), &Device::Cpu)?;
@@ -84,7 +84,7 @@ fn cpu_trsm_and_portable_solve() -> Result<()> {
         "{portable}"
     );
     assert!(
-        cpu.contains("stablehlo.custom_call") && cpu.contains("rivet_cpu_trsm_v1"),
+        cpu.contains("stablehlo.triangular_solve") && !cpu.contains("custom_call"),
         "{cpu}"
     );
     let inputs = [a, b];

@@ -35,6 +35,14 @@ fn checked_dispatch_hides_only_the_last_scalar() -> Result<()> {
         run(4),
         Err(Error::Check(RuntimeCheck::ExponentOutOfRange))
     ));
+    assert!(matches!(
+        run(5),
+        Err(Error::Check(RuntimeCheck::ZeroDiagonal))
+    ));
+    assert!(matches!(
+        run(6),
+        Err(Error::Check(RuntimeCheck::NotPositiveDefinite))
+    ));
     assert!(matches!(run(99), Err(Error::Output(_))));
     assert_eq!(run(0)?[0].to_bytes()?, 0i32.to_ne_bytes());
     let invalid = module

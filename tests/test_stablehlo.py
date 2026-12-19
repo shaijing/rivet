@@ -97,10 +97,10 @@ def test_triangular_lowering_targets():
     b = rv.Tensor.ones((3, 2))
     plan = rv.make_ir(lambda x, y: rv.linalg.triangular_solve(x, y, upper=True), [a, b])
     for p in (plan, plan.freeze()):
-        assert "stablehlo.triangular_solve" in p.stablehlo_ir()
-        assert "rivet_cuda_trsm_v1" in p.stablehlo_ir(target="cuda")
-        cpu = p.stablehlo_ir(target="cpu")
-        assert "stablehlo.custom_call" in cpu and "rivet_cpu_trsm_v1" in cpu
+        for target in ("cpu", "cuda", "portable"):
+            text = p.stablehlo_ir(target=target)
+            assert "stablehlo.triangular_solve" in text
+            assert "custom_call" not in text
         with pytest.raises(ValueError, match="target"):
             p.stablehlo_ir(target="unknown")
 
@@ -135,12 +135,9 @@ def test_lowering_strategy_matches_export(target):
     assert rv.Primitive("cholesky").lowering_strategy(target=target) == strategy
     plan = rv.make_ir(lambda a: rv.linalg.triangular_solve(a, a, upper=True), x)
     text = plan.stablehlo_ir(target=target)
-    if target == "portable":
-        assert strategy == "stablehlo"
-        assert "stablehlo.triangular_solve" in text
-    else:
-        assert strategy == "vendor_ffi"
-        assert f"rivet_{target}_trsm_v1" in text
+    assert strategy == "stablehlo"
+    assert "stablehlo.triangular_solve" in text
+    assert "custom_call" not in text
 
     topk = rv.Primitive("topk")
     plan = rv.make_ir(lambda a: a.topk(1), x)
@@ -181,12 +178,16 @@ def test_host_ffi_registry_and_dispatch_plan():
     assert "var" not in handlers
     assert rv.Primitive("var").lowering_plan(eager=True)["ffi_target"] is None
     assert rv.Primitive("var").lowering_plan()["ffi_target"] is None
-    for target in ["cpu", "cuda"]:
-        assert rv.Primitive("cholesky").lowering_plan(target=target) == {
-            "strategy": "vendor_ffi",
-            "ffi_target": f"rivet_{target}_potrf_v1",
-        }
-    assert rv.Primitive("cholesky").lowering_plan(target="portable") == {
-        "strategy": "stablehlo",
-        "ffi_target": None,
-    }
+    for name in (
+        "cholesky",
+        "triangular_solve",
+        "triangular_solve_with_options",
+        "batch_triangular_solve",
+        "batch_triangular_solve_vector",
+    ):
+        for target in ("cpu", "cuda", "portable"):
+            for eager in (True, False):
+                assert rv.Primitive(name).lowering_plan(target=target, eager=eager) == {
+                    "strategy": "stablehlo",
+                    "ffi_target": None,
+                }

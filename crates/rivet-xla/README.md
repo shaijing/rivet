@@ -10,7 +10,7 @@ Rust crate nor the Python extension needs JAX. See the
 
 CPU FFI handlers check dtype, extents and alignment before borrowing
 `BufferRef` inputs. They initialize outputs before exposing `BufferMut`.
-TRSM, LAPACK and generic Host FFI handlers write directly into PJRT
+LAPACK and generic Host FFI handlers write directly into PJRT
 output buffers. Individual kernels may allocate numerical workspace.
 
 The first build downloads the native Ryft archive. For an offline build set
@@ -260,8 +260,8 @@ queries read the same static registrations. For example,
 floating-point inputs available on CPU and CUDA.
 `cpu` adds the host dtype contract to eager CPU compilation. `host` keeps
 specialized host execution for eager joins, slicing and einsum.
-The arrow in `lowering(VendorOrStableHlo shared(linalg) => factor(potrf))`
-binds the factorization emitter and the CPU and CUDA POTRF targets.
+The arrow in `lowering(VendorFfi shared(linalg) => factor(getrf))`
+binds the factorization emitter and the CPU and CUDA GETRF targets.
 
 ## Lowering targets and host FFI
 
@@ -297,20 +297,21 @@ slices to the registered adapter. Dynamic kernels check their result
 lengths against the supplied output extents. See the
 [kernel audit](../rivet-kernels/README.md) for registration and ownership.
 
+## Standard linear algebra operations
+
+CPU, CUDA and portable exports use `stablehlo.triangular_solve` and
+`stablehlo.cholesky` for float32 and float64. XLA selects the implementation.
+Re-export graphs that reference the removed TRSM or POTRF custom calls.
+
+Triangular solves broadcast the batch dimensions and reshape vector
+right-hand sides. Non-unit solves check the diagonal for zeros. Cholesky
+reads the lower triangle and checks that the factor has a positive diagonal.
+These checks share one status result per graph. On failure, eager execution
+recovers the failing diagonal or minor for the typed Rust error. If XLA
+rejects a Cholesky factor, eager diagnostics run LAPACK on a host copy
+to identify the minor. This diagnostic never supplies the operation result.
+
 ## Vendor FFI
-
-For float32 and float64 triangular solves, CPU lowering emits
-`stablehlo.custom_call @rivet_cpu_trsm_v1`. Rivet registers this handler
-on CPU client initialization. It calls BLAS STRSM or DTRSM once per
-batch with row-major inputs. StableHLO handles broadcasting and vector
-reshaping. A zero diagonal in a non-unit, nonempty solve raises an error
-that may surface when waiting for the result.
-
-CUDA lowering emits `rivet_cuda_trsm_v1` for cuBLAS STRSM or DTRSM.
-The FFI attribute carries the solve options without a device-to-host
-transfer. Matrices are column-major within each batch. cuBLAS assumes
-a nonsingular triangular factor. Portable exports use
-`stablehlo.triangular_solve`.
 
 Matmul continues to use XLA Dot. Standalone CUDA modules can explicitly
 call `rivet_cuda_gemm_v1` (FFI v4) with two row-major rank-two matrices
@@ -332,13 +333,12 @@ The CPU target emits typed custom calls with row-major results. For an
 
 | Tensor method | CPU routine | Outputs |
 | --- | --- | --- |
-| `cholesky()` | POTRF | Lower triangular factor of a positive definite matrix |
 | `lu()` | GETRF | P (m × m), L (m × k), U (k × n) with A = P L U |
 | `qr()` | GEQRF and ORGQR | Q (m × k), R (k × n) |
 | `svd()` | GESVD | U (m × k), descending singular values (k), Vt (k × n) |
 | `eigh()` | SYEV | Ascending eigenvalues and column eigenvectors |
 
-Cholesky and Eigh read the lower triangle. CUDA uses cuSOLVER POTRF,
+Eigh reads the lower triangle. CUDA uses cuSOLVER
 GETRF, GEQRF with ORGQR, GESVD and SYEVD. Wide SVD operates on the
 transpose and swaps the vector outputs. The CUDA handlers run on the
 PJRT stream with per-thread, per-context library handles. A small NVRTC
@@ -346,9 +346,9 @@ kernel packs triangular factors and permutations on the device. Each
 nonempty factorization waits on its stream to check one or two cuSOLVER
 status integers. Factor matrices remain resident on the GPU.
 
-Portable export supports Cholesky via `stablehlo.cholesky`. Select
-`program.stablehlo_ir(target="cpu")` or `program.stablehlo_ir(target="cuda")`
-for all five factorizations. Compile the resulting text on the matching client.
+For the four vendor factorizations, select
+`program.stablehlo_ir(target="cpu")` or `program.stablehlo_ir(target="cuda")`.
+Compile the resulting text on the matching client.
 
 ```python
 import rivet as rv
@@ -514,6 +514,8 @@ physical result is one scalar `tensor<i32>`.
 | 2 | Integer rounding overflow |
 | 3 | Negative exponent with an integer base |
 | 4 | Exponent outside signed 32-bit range with a floating base |
+| 5 | Zero diagonal in a non-unit triangular solve |
+| 6 | Matrix is not positive definite |
 
 The graph retains the first failing check in program order. It substitutes a safe
 divisor before dividing. No callback is required. A known nonzero scalar

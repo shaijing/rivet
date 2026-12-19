@@ -1,15 +1,9 @@
-// Column-major result packing for cuSOLVER. Mode 0 clears POTRF's upper
-// triangle, mode 1 extracts R before ORGQR and mode 2 expands GETRF.
+// Mode 1 extracts R before ORGQR and mode 2 expands GETRF.
 template<typename T>
 __device__ void pack(int mode, int m, int n, T *a, T *p, T *l, T *u, const int *piv) {
     const long long k = m < n ? m : n;
     const long long start = (long long)blockIdx.x * blockDim.x + threadIdx.x;
     const long long stride = (long long)blockDim.x * gridDim.x;
-    if (mode == 0) {
-        for (long long i = start; i < (long long)m * n; i += stride)
-            if (i % m < i / m) a[i] = 0;
-        return;
-    }
     for (long long i = start; i < k * n; i += stride) {
         const long long row = i % k, col = i / k;
         u[i] = row <= col ? a[row + col * m] : 0;
